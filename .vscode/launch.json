@@ -1,0 +1,23 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "JTAG attach (debug build)",
+            "type": "cppdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/firmware/.build/debug/art-ac-strip.elf",
+            "miDebuggerPath": "${workspaceFolder}/firmware/.toolchain/bin/riscv32-esp-elf-gdb",
+            "miDebuggerServerAddress": "localhost:3333",
+            "MIMode": "gdb",
+            "preLaunchTask": "prepare jtag (debug)",
+            "cwd": "${workspaceFolder}/firmware",
+            "stopAtEntry": false,
+            "setupCommands": [
+                { "text": "set remotetimeout 30" },
+                { "text": "mon reset halt" },
+                { "text": "thb app_main" },
+                { "text": "c" }
+            ]
+        }
+    ]
+}

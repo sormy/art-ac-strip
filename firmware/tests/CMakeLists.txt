@@ -1,0 +1,43 @@
+cmake_minimum_required(VERSION 3.16)
+project(art-ac-strip-tests C)
+
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} --coverage -O0 -g -Wall -Wextra")
+set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} --coverage")
+
+enable_testing()
+
+function(add_tt_test name)
+    add_executable(${name} ${name}.c ${ARGN})
+    target_include_directories(${name} PRIVATE . ../main)
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+# stubs/ is first on the include path so IDF-shaped headers resolve to host stubs.
+function(add_tt_test_stubbed name)
+    add_executable(${name} ${name}.c stubs/stubs.c ${ARGN})
+    target_include_directories(${name} PRIVATE . stubs ../main)
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+add_tt_test(test_ports_sm   ../main/ports_sm.c)
+add_tt_test(test_ble_proto  ../main/ble_proto.c)
+add_tt_test(test_ota_sm     ../main/ota_sm.c)
+
+add_tt_test_stubbed(test_button_sm ../main/button_sm.c)
+add_tt_test_stubbed(test_button    ../main/button.c ../main/button_sm.c)
+add_tt_test_stubbed(test_relay     ../main/relay.c)
+add_tt_test_stubbed(test_led       ../main/led.c)
+add_tt_test_stubbed(test_device_id ../main/device_id.c)
+add_tt_test_stubbed(test_pm        ../main/pm.c)
+target_compile_definitions(test_pm PRIVATE CONFIG_PM_ENABLE=1)
+
+add_tt_test_stubbed(test_config    ../main/config.c stubs/nvs_stub.c stubs/ota_stubs.c)
+add_tt_test_stubbed(test_ota       ../main/ota.c ../main/ota_sm.c stubs/ota_stubs.c)
+
+add_tt_test_stubbed(test_ports     ../main/ports.c ../main/ports_sm.c
+                                   fakes/fake_relay.c fakes/fake_config.c)
+
+add_tt_test_stubbed(test_ble       ../main/ble.c ../main/ble_proto.c
+                                   stubs/ble_stubs.c
+                                   fakes/fake_ports.c fakes/fake_led.c fakes/fake_ota.c)

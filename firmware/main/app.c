@@ -1,0 +1,78 @@
+#include <esp_log.h>
+#include <esp_system.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <nvs_flash.h>
+#include <sdkconfig.h>
+
+#include "ble.h"
+#include "button.h"
+#include "button_sm.h"
+#include "config.h"
+#include "device_id.h"
+#include "led.h"
+#include "ota.h"
+#include "pm.h"
+#include "ports.h"
+#include "relay.h"
+
+static const char *TAG = "app";
+
+static void nvs_bootstrap(void) {
+    esp_err_t err = nvs_flash_init();
+    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_ERROR_CHECK(nvs_flash_erase());
+        err = nvs_flash_init();
+    }
+    ESP_ERROR_CHECK(err);
+}
+
+static void on_button_gesture(button_gesture_t gesture) {
+    switch (gesture) {
+    case BTN_SHORT:
+#if CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS
+        if (ble_pairing_open()) ble_cancel_pairing();   // otherwise a short press does nothing
+#endif
+        break;
+    case BTN_ARMED_PAIRING:
+        led_set_pattern(LED_BREATHE);      // live "release now to pair"
+        break;
+    case BTN_ARMED_FACTORY:
+        led_set_pattern(LED_SLOW_BLINK);   // live "release now to factory-reset"
+        break;
+    case BTN_PAIRING:
+        ble_enter_pairing_window();        // keeps the slow blink, opens the window
+        break;
+    case BTN_FACTORY:
+        ESP_LOGW(TAG, "factory reset");
+        (void)config_factory_reset();      // LED already breathing from BTN_ARMED_FACTORY
+        esp_restart();
+        break;
+    default:
+        break;
+    }
+}
+
+void app_main(void) {
+    nvs_bootstrap();
+    ESP_ERROR_CHECK(led_init());     // LED HW up early (D9 OD) while BOOT may be held
+    ESP_ERROR_CHECK(relay_init());   // all relays driven OFF before any state is resolved
+
+    if (CONFIG_APP_BOOT_DELAY_MS > 0) {
+        vTaskDelay(pdMS_TO_TICKS(CONFIG_APP_BOOT_DELAY_MS));
+    }
+    ESP_LOGI(TAG, "boot");
+
+    ESP_ERROR_CHECK(config_init());
+    ESP_ERROR_CHECK(ports_init());   // resolve default/last state, then drive relays to it
+
+    ESP_ERROR_CHECK(ota_init());     // confirm a pending image; cache version for the BLE char
+    ESP_ERROR_CHECK(device_id_init());
+    ESP_ERROR_CHECK(ble_init(device_id_get()));
+    if (config_firmware_changed()) ble_announce_gatt_change();   // firmware updated → re-discover GATT
+
+    button_set_gesture_cb(on_button_gesture);
+    ESP_ERROR_CHECK(button_init());
+
+    ESP_ERROR_CHECK(pm_init());
+}

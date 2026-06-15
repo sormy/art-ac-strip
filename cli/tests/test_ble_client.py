@@ -1,0 +1,279 @@
+"""Tests for the bleak wrapper, with bleak's client/scanner faked.
+
+The fake records GATT traffic and serves canned reads, so every StripClient method, `scan`, and
+`connect` is exercised on host — the wire format itself is `protocol`'s job (tested there)."""
+import asyncio
+
+import pytest
+
+from art_ac_strip_cli import ble_client, protocol as proto
+from art_ac_strip_cli.protocol import Defaults, PortDefault
+
+
+class FakeClient:
+    """Stands in for bleak's BleakClient: records writes, serves canned reads."""
+
+    def __init__(self, address: str = "AA:BB:CC:DD:EE:FF", disconnected_callback=None) -> None:
+        self.address = address
+        self.disconnected_callback = disconnected_callback
+        self.mtu_size = 23
+        self.reads: dict[str, bytes] = {}
+        self.writes: list[tuple[str, bytes, bool]] = []
+        self.notify: dict[str, object] = {}
+        self.connect_calls = 0
+        self.disconnect_calls = 0
+        self.disconnect_raises = False
+        self.fail_reboot_write = False
+
+    async def connect(self) -> None:
+        self.connect_calls += 1
+
+    async def disconnect(self) -> None:
+        self.disconnect_calls += 1
+        if self.disconnect_raises:
+            raise RuntimeError("disconnect boom")
+
+    async def read_gatt_char(self, uuid: str) -> bytes:
+        return self.reads[uuid]
+
+    async def write_gatt_char(self, uuid: str, data: bytes, response: bool = False) -> None:
+        self.writes.append((uuid, bytes(data), response))
+        if self.fail_reboot_write and bytes(data) == proto.encode_ota_reboot():
+            raise RuntimeError("link dropped before reboot ACK")
+
+    async def start_notify(self, uuid: str, cb) -> None:
+        self.notify[uuid] = cb
+
+
+@pytest.fixture
+def fake() -> FakeClient:
+    return FakeClient()
+
+
+@pytest.fixture
+def strip(fake: FakeClient) -> ble_client.StripClient:
+    return ble_client.StripClient(fake, asyncio.Event())
+
+
+# ---- reads -----------------------------------------------------------------
+
+async def test_address_passthrough(strip, fake) -> None:
+    assert strip.address == fake.address
+
+
+async def test_read_serial_decodes_utf8(strip, fake) -> None:
+    fake.reads[proto.CHR_DIS_SERIAL] = b"art-ac-strip-test"
+    assert await strip.read_serial() == "art-ac-strip-test"
+
+
+async def test_read_version(strip, fake) -> None:
+    fake.reads[proto.CHR_FW_REVISION] = b"1.2.3"
+    assert await strip.read_version() == "1.2.3"
+
+
+async def test_read_status_decodes_mask(strip, fake) -> None:
+    fake.reads[proto.CHR_PORTS] = bytes([0x05])
+    assert await strip.read_status() == 0x05
+
+
+async def test_read_defaults_decodes(strip, fake) -> None:
+    d = Defaults([PortDefault.ON, PortDefault.OFF, PortDefault.LAST,
+                  PortDefault.SYSTEM, PortDefault.OFF, PortDefault.OFF], PortDefault.ON)
+    fake.reads[proto.CHR_DEFAULTS] = proto.encode_defaults(d)
+    got = await strip.read_defaults()
+    assert got.per_port == d.per_port and got.system == d.system
+
+
+# ---- writes ----------------------------------------------------------------
+
+async def test_set_port_writes_encoded_request(strip, fake) -> None:
+    await strip.set_port(2, True)
+    assert fake.writes == [(proto.CHR_PORTS, proto.encode_set_port(2, True), True)]
+
+
+async def test_toggle(strip, fake) -> None:
+    await strip.toggle(1)
+    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_toggle(1), True)
+
+
+async def test_set_mask(strip, fake) -> None:
+    await strip.set_mask(0x07)
+    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_set_mask(0x07), True)
+
+
+async def test_all_on(strip, fake) -> None:
+    await strip.all_on()
+    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_all_on(), True)
+
+
+async def test_all_off(strip, fake) -> None:
+    await strip.all_off()
+    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_all_off(), True)
+
+
+async def test_write_defaults(strip, fake) -> None:
+    d = Defaults([PortDefault.OFF] * 6, PortDefault.OFF)
+    await strip.write_defaults(d)
+    assert fake.writes[-1] == (proto.CHR_DEFAULTS, proto.encode_defaults(d), True)
+
+
+async def test_set_default_read_modify_writes_one_port(strip, fake) -> None:
+    fake.reads[proto.CHR_DEFAULTS] = proto.encode_defaults(Defaults([PortDefault.OFF] * 6, PortDefault.OFF))
+    await strip.set_default(3, PortDefault.LAST)
+    uuid, payload, response = fake.writes[-1]
+    assert uuid == proto.CHR_DEFAULTS and response is True
+    written = proto.decode_defaults(payload)
+    assert written.per_port[3] == PortDefault.LAST
+    assert written.per_port[0] == PortDefault.OFF        # others untouched
+
+
+async def test_set_default_rejects_bad_port_before_io(strip, fake) -> None:
+    with pytest.raises(ValueError):
+        await strip.set_default(99, PortDefault.ON)
+    assert fake.writes == []
+
+
+async def test_set_system_default_read_modify_writes_system(strip, fake) -> None:
+    fake.reads[proto.CHR_DEFAULTS] = proto.encode_defaults(Defaults([PortDefault.OFF] * 6, PortDefault.OFF))
+    await strip.set_system_default(PortDefault.LAST)
+    assert proto.decode_defaults(fake.writes[-1][1]).system == PortDefault.LAST
+
+
+# ---- notify ----------------------------------------------------------------
+
+async def test_subscribe_status_decodes_and_forwards(strip, fake) -> None:
+    got: list[int] = []
+    await strip.subscribe_status(got.append)
+    fake.notify[proto.CHR_PORTS](None, bytearray([0x05]))
+    assert got == [0x05]
+
+
+async def test_subscribe_status_swallows_bad_payload(strip, fake) -> None:
+    got: list[int] = []
+    await strip.subscribe_status(got.append)
+    fake.notify[proto.CHR_PORTS](None, bytearray())      # wrong length → ProtocolError swallowed
+    assert got == []
+
+
+# ---- update_firmware -------------------------------------------------------
+
+async def test_update_firmware_sequence_and_chunks(strip, fake, tmp_path) -> None:
+    image = bytes(range(50))
+    path = tmp_path / "fw.bin"
+    path.write_bytes(image)
+    fake.mtu_size = 23                                    # chunk = max(20, 23-3) = 20
+    strip.disconnected.set()                             # reboot confirmed at once
+    seen: list[tuple[int, int]] = []
+
+    rebooted = await strip.update_firmware(str(path), lambda s, t: seen.append((s, t)))
+
+    assert rebooted is True
+    assert fake.writes[0] == (proto.CHR_OTA_CTRL, proto.encode_ota_begin(50), True)
+    data = [w for w in fake.writes if w[0] == proto.CHR_OTA_DATA]
+    assert [len(w[1]) for w in data] == [20, 20, 10]
+    assert b"".join(w[1] for w in data) == image
+    assert (proto.CHR_OTA_CTRL, proto.encode_ota_end(), True) in fake.writes
+    assert fake.writes[-1] == (proto.CHR_OTA_CTRL, proto.encode_ota_reboot(), True)
+    assert seen == [(20, 50), (40, 50), (50, 50)]
+
+
+async def test_update_firmware_reboot_write_raises_but_link_drops(strip, fake, tmp_path) -> None:
+    path = tmp_path / "fw.bin"
+    path.write_bytes(b"\x00" * 10)
+    fake.fail_reboot_write = True                        # device resets before it can ACK
+    strip.disconnected.set()
+    assert await strip.update_firmware(str(path)) is True
+
+
+async def test_update_firmware_reports_not_rebooted(strip, fake, tmp_path, monkeypatch) -> None:
+    path = tmp_path / "fw.bin"
+    path.write_bytes(b"\x00" * 10)
+    fake.mtu_size = 0                                    # exercises the `mtu_size or 23` fallback
+
+    async def instant_timeout(awaitable, timeout):
+        awaitable.close()
+        raise asyncio.TimeoutError
+
+    monkeypatch.setattr(ble_client.asyncio, "wait_for", instant_timeout)
+    assert await strip.update_firmware(str(path)) is False
+
+
+# ---- scan ------------------------------------------------------------------
+
+class _Dev:
+    def __init__(self, name, address):
+        self.name = name
+        self.address = address
+
+
+class _Adv:
+    def __init__(self, local_name, manufacturer_data):
+        self.local_name = local_name
+        self.manufacturer_data = manufacturer_data
+
+
+def _patch_scanner(monkeypatch, results: dict) -> None:
+    class FakeScanner:
+        @staticmethod
+        async def discover(timeout, return_adv):
+            return results
+    monkeypatch.setattr(ble_client, "BleakScanner", FakeScanner)
+
+
+async def test_scan_filters_sorts_and_decodes(monkeypatch) -> None:
+    _patch_scanner(monkeypatch, {
+        "CC": (_Dev("art-ac-strip-bb", "CC"), _Adv("art-ac-strip-bb", {proto.ADV_COMPANY_ID: bytes([0x03])})),
+        "AA": (_Dev(None, "AA"), _Adv("art-ac-strip-aa", {})),
+        "ZZ": (_Dev("other-device", "ZZ"), _Adv("other-device", {})),       # filtered: wrong prefix
+        "BB": (_Dev(None, "BB"), _Adv(None, {})),                            # filtered: no name
+    })
+    found = await ble_client.scan(1.0)
+    assert [f.address for f in found] == ["AA", "CC"]
+    assert found[0].name == "art-ac-strip-aa" and found[0].status_mask is None
+    assert found[1].status_mask == 0x03
+
+
+async def test_scan_falls_back_to_device_name(monkeypatch) -> None:
+    _patch_scanner(monkeypatch, {"AA": (_Dev("art-ac-strip-dev", "AA"), _Adv(None, {}))})
+    found = await ble_client.scan()
+    assert found[0].name == "art-ac-strip-dev"
+
+
+# ---- connect ---------------------------------------------------------------
+
+def _patch_client(monkeypatch, created: dict, **client_attrs) -> None:
+    class FakeBleak(FakeClient):
+        def __init__(self, address, disconnected_callback=None):
+            super().__init__(address, disconnected_callback)
+            for k, v in client_attrs.items():
+                setattr(self, k, v)
+            created["client"] = self
+    monkeypatch.setattr(ble_client, "BleakClient", FakeBleak)
+
+
+async def test_connect_yields_client_and_disconnects(monkeypatch) -> None:
+    created: dict = {}
+    _patch_client(monkeypatch, created)
+    async with ble_client.connect("AA:BB") as strip:
+        assert isinstance(strip, ble_client.StripClient)
+        assert strip.address == "AA:BB"
+        assert created["client"].connect_calls == 1
+    assert created["client"].disconnect_calls == 1
+
+
+async def test_connect_disconnect_callback_sets_event(monkeypatch) -> None:
+    created: dict = {}
+    _patch_client(monkeypatch, created)
+    async with ble_client.connect("AA") as strip:
+        assert not strip.disconnected.is_set()
+        created["client"].disconnected_callback(created["client"])   # simulate the peripheral dropping
+        await asyncio.sleep(0)                                        # let call_soon_threadsafe run
+        assert strip.disconnected.is_set()
+
+
+async def test_connect_suppresses_disconnect_error(monkeypatch) -> None:
+    created: dict = {}
+    _patch_client(monkeypatch, created, disconnect_raises=True)
+    async with ble_client.connect("AA"):        # exiting must not raise despite the disconnect error
+        pass
+    assert created["client"].disconnect_calls == 1

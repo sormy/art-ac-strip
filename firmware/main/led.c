@@ -1,0 +1,142 @@
+#include "led.h"
+
+#include <stdbool.h>
+
+#include <driver/gpio.h>
+#include <driver/ledc.h>
+#include <esp_check.h>
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <sdkconfig.h>
+
+#include "pins.h"
+
+#define TICK_MS              10
+#define TASK_NAME            "led"
+#define TASK_STACK           2560
+#define TASK_PRIO            3
+#define LEDC_MODE            LEDC_LOW_SPEED_MODE
+#define LEDC_TIMER           LEDC_TIMER_0
+#define LEDC_CHANNEL         LEDC_CHANNEL_0
+#define LEDC_FREQ_HZ         5000
+#define LEDC_RES_BITS        LEDC_TIMER_8_BIT
+#define LEDC_DUTY_FULL       (1U << LEDC_RES_BITS)   // 256 = true 100% on 8-bit timer
+#define BRIGHTNESS_MAX       255u
+
+#define SLOW_HALF_TICKS      50    // 500 ms on / 500 ms off
+#define FAST_HALF_TICKS      10    // 100 ms on / 100 ms off
+#define BREATHE_HALF_TICKS   100   // 1 s ramp each way
+#define BREATHE_PERIOD_TICKS (2 * BREATHE_HALF_TICKS)
+
+#define DOUBLE_BLINK_ON_TICKS     8    // 80 ms per blip
+#define DOUBLE_BLINK_GAP_TICKS    12   // 120 ms between the pair
+#define DOUBLE_BLINK_REST_TICKS   60   // 600 ms pause after the pair
+#define DOUBLE_BLINK_PAIR_TICKS   (2 * DOUBLE_BLINK_ON_TICKS + DOUBLE_BLINK_GAP_TICKS)
+#define DOUBLE_BLINK_PERIOD_TICKS (DOUBLE_BLINK_PAIR_TICKS + DOUBLE_BLINK_REST_TICKS)
+
+#if CONFIG_APP_LED_ACTIVE_HIGH
+#define LED_OUTPUT_INVERT 0       // GPIO HIGH lights the LED; duty == brightness directly
+#else
+#define LED_OUTPUT_INVERT 1       // GPIO LOW lights the LED (sink); invert so duty == brightness
+#endif
+
+static const char *TAG = "led";
+
+static volatile led_pattern_t s_pattern;   // written by callers, read by the tick
+static led_pattern_t          s_applied;   // owned by the tick
+static uint16_t               s_tick;
+
+static void apply(uint8_t brightness) {
+    uint32_t duty = (brightness == BRIGHTNESS_MAX) ? LEDC_DUTY_FULL : brightness;
+    esp_err_t err = ledc_set_duty(LEDC_MODE, LEDC_CHANNEL, duty);
+    if (err == ESP_OK) err = ledc_update_duty(LEDC_MODE, LEDC_CHANNEL);
+    if (err != ESP_OK) ESP_LOGW(TAG, "ledc: %s", esp_err_to_name(err));
+}
+
+static uint8_t breathe_brightness(uint16_t tick) {
+    uint16_t phase = tick % BREATHE_PERIOD_TICKS;
+    uint16_t ramp  = (phase < BREATHE_HALF_TICKS) ? phase : (BREATHE_PERIOD_TICKS - phase);
+    return (uint8_t)((uint32_t)ramp * BRIGHTNESS_MAX / BREATHE_HALF_TICKS);
+}
+
+static uint8_t double_blink_brightness(uint16_t tick) {
+    uint16_t phase = tick % DOUBLE_BLINK_PERIOD_TICKS;
+    bool lit = phase < DOUBLE_BLINK_ON_TICKS
+            || (phase >= DOUBLE_BLINK_ON_TICKS + DOUBLE_BLINK_GAP_TICKS && phase < DOUBLE_BLINK_PAIR_TICKS);
+    return lit ? BRIGHTNESS_MAX : 0;
+}
+
+void led_set_pattern(led_pattern_t pattern) {
+    s_pattern = pattern;
+}
+
+void led_pattern_tick(void) {
+    if (s_pattern != s_applied) {
+        s_applied = s_pattern;
+        s_tick = 0;
+    }
+    uint8_t brightness;
+    switch (s_applied) {
+    case LED_SOLID:        brightness = BRIGHTNESS_MAX; break;
+    case LED_SLOW_BLINK:   brightness = (s_tick / SLOW_HALF_TICKS) & 1u ? 0 : BRIGHTNESS_MAX; break;
+    case LED_FAST_BLINK:   brightness = (s_tick / FAST_HALF_TICKS) & 1u ? 0 : BRIGHTNESS_MAX; break;
+    case LED_BREATHE:      brightness = breathe_brightness(s_tick); break;
+    case LED_DOUBLE_BLINK: brightness = double_blink_brightness(s_tick); break;
+    case LED_OFF:
+    default:               brightness = 0; break;
+    }
+    apply(brightness);
+    s_tick++;
+}
+
+static void led_task(void *arg) {
+    (void)arg;
+    while (true) {
+        led_pattern_tick();
+        vTaskDelay(pdMS_TO_TICKS(TICK_MS));
+    }
+}
+
+esp_err_t led_init(void) {
+    s_pattern = LED_OFF;
+    s_applied = LED_OFF;
+    s_tick    = 0;
+
+    ledc_timer_config_t timer = {
+        .speed_mode      = LEDC_MODE,
+        .duty_resolution = LEDC_RES_BITS,
+        .timer_num       = LEDC_TIMER,
+        .freq_hz         = LEDC_FREQ_HZ,
+        .clk_cfg         = LEDC_USE_RC_FAST_CLK,
+    };
+    ESP_RETURN_ON_ERROR(ledc_timer_config(&timer), TAG, "ledc_timer_config");
+
+    ledc_channel_config_t ch = {
+        .gpio_num   = BOARD_LED,
+        .speed_mode = LEDC_MODE,
+        .channel    = LEDC_CHANNEL,
+        .timer_sel  = LEDC_TIMER,
+        .duty       = 0,
+        .hpoint     = 0,
+        .intr_type  = LEDC_INTR_DISABLE,
+        .flags.output_invert = LED_OUTPUT_INVERT,
+    };
+    ESP_RETURN_ON_ERROR(ledc_channel_config(&ch), TAG, "ledc_channel_config");
+
+#if !CONFIG_APP_LED_ACTIVE_HIGH
+    // Active-low LED can pull low only; open-drain coexists with the BOOT pin (D9) and
+    // lets the external pull-up (LED + R to 3V3) give the OFF level. Active-high needs push-pull.
+    ESP_RETURN_ON_ERROR(gpio_od_enable(BOARD_LED), TAG, "gpio_od_enable");
+#endif
+
+#if CONFIG_APP_LED_ENABLE
+    if (xTaskCreate(led_task, TASK_NAME, TASK_STACK, NULL, TASK_PRIO, NULL) != pdPASS) {
+        return ESP_ERR_NO_MEM;
+    }
+    ESP_LOGI(TAG, "init (enabled)");
+#else
+    ESP_LOGI(TAG, "init (disabled, LED idle)");
+#endif
+    return ESP_OK;
+}

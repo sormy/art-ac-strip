@@ -1,0 +1,331 @@
+import asyncio
+import contextlib
+
+import pytest
+
+from art_ac_strip_cli import ble_client, cli, protocol as proto, tui
+from art_ac_strip_cli.protocol import PortDefault
+
+
+class FakeStrip:
+    def __init__(self) -> None:
+        self.address = "AA:BB:CC:DD:EE:FF"
+        self.mask = 0
+        self.defaults = proto.Defaults([PortDefault.OFF] * 6, PortDefault.OFF)
+        self.serial = "art-ac-strip-test"
+        self.version = "1.2.3"
+        self.serial_raises = False
+        self.ota_path: str | None = None
+        self.ota_calls = 0
+        self.ota_fail_times = 0            # raise on this many leading attempts, then succeed
+        self.ota_rebooted = True           # what update_firmware reports (link dropped?)
+        self.disconnected = asyncio.Event()
+        self.calls: list[tuple] = []
+
+    async def read_serial(self) -> str:
+        if self.serial_raises:
+            raise RuntimeError("no DIS")
+        return self.serial
+
+    async def read_version(self) -> str:
+        return self.version
+
+    async def update_firmware(self, path, progress=None) -> bool:
+        self.ota_calls += 1
+        if self.ota_calls <= self.ota_fail_times:
+            raise RuntimeError("disconnected")
+        self.ota_path = path
+        if progress:
+            progress(1, 1)
+        return self.ota_rebooted
+
+    async def read_status(self) -> int:
+        return self.mask
+
+    async def read_defaults(self) -> proto.Defaults:
+        return proto.Defaults(list(self.defaults.per_port), self.defaults.system)
+
+    # Validate inputs through the proto encoders exactly like the real StripClient,
+    # so bad ports/masks raise here as they would on the wire.
+    async def set_port(self, port: int, on: bool) -> None:
+        proto.encode_set_port(port, on)
+        self.calls.append(("set_port", port, on))
+
+    async def toggle(self, port: int) -> None:
+        proto.encode_toggle(port)
+        self.calls.append(("toggle", port))
+
+    async def set_mask(self, mask: int) -> None:
+        proto.encode_set_mask(mask)
+        self.calls.append(("set_mask", mask))
+
+    async def all_on(self) -> None:
+        self.calls.append(("all_on",))
+
+    async def all_off(self) -> None:
+        self.calls.append(("all_off",))
+
+    async def set_default(self, port: int, value: PortDefault) -> None:
+        self.calls.append(("set_default", port, value))
+
+    async def set_system_default(self, value: PortDefault) -> None:
+        self.calls.append(("set_system_default", value))
+
+
+@pytest.fixture
+def strip(monkeypatch) -> FakeStrip:
+    s = FakeStrip()
+
+    @contextlib.asynccontextmanager
+    async def fake_connect(address: str):
+        yield s
+
+    monkeypatch.setattr(ble_client, "connect", fake_connect)
+    return s
+
+
+def patch_scan(monkeypatch, found: list[ble_client.Found]) -> None:
+    async def fake_scan(timeout: float):
+        return found
+    monkeypatch.setattr(ble_client, "scan", fake_scan)
+
+
+# ---- pure renderers --------------------------------------------------------
+
+def test_render_status() -> None:
+    out = cli.render_status("art-ac-strip-aa", 0x05, proto.Defaults(
+        [PortDefault.ON, PortDefault.OFF, PortDefault.LAST,
+         PortDefault.SYSTEM, PortDefault.OFF, PortDefault.OFF], PortDefault.ON))
+    assert "art-ac-strip-aa   2/6 outlets on" in out
+    assert "  0   ON     ON" in out
+    assert "  2   ON     LAST" in out
+    assert "  1   off    OFF" in out
+    assert "  3   off    SYSTEM" in out
+    assert "system default: ON" in out
+
+
+def test_render_status_fallback_name() -> None:
+    out = cli.render_status("", 0, proto.Defaults([PortDefault.OFF] * 6, PortDefault.OFF))
+    assert out.startswith("art-ac-strip   0/6 outlets on")
+
+
+def test_render_scan_empty() -> None:
+    assert cli.render_scan([]) == "no art-ac-strip devices found"
+
+
+def test_render_scan_with_and_without_status() -> None:
+    out = cli.render_scan([ble_client.Found("art-ac-strip-aa", "AA:BB", 0x05),
+                           ble_client.Found("art-ac-strip-bb", "CC:DD", None)])
+    assert "art-ac-strip-aa  @AA:BB   outlets ●○●○○○" in out
+    assert "art-ac-strip-bb  @CC:DD   status: n/a" in out
+
+
+def test_parse_mask_accepts_hex_and_decimal() -> None:
+    assert cli._parse_mask("0x07") == 7
+    assert cli._parse_mask("7") == 7
+
+
+def test_describe_error_uses_message_when_present() -> None:
+    assert cli.describe_error(RuntimeError("boom")) == "boom"
+
+
+def test_describe_error_names_empty_exception() -> None:
+    assert cli.describe_error(TimeoutError()) == "TimeoutError"
+
+
+def test_describe_error_surfaces_cause_of_blank_exception() -> None:
+    try:
+        try:
+            raise OSError("link dropped")
+        except OSError as cause:
+            raise RuntimeError() from cause   # blank message, but a useful cause
+    except RuntimeError as e:
+        assert cli.describe_error(e) == "RuntimeError: link dropped"
+
+
+# ---- dispatch --------------------------------------------------------------
+
+def test_status_default_command_reads_only(strip, capsys) -> None:
+    strip.mask = 0x05
+    assert cli.main(["-a", "AA", "status"]) == 0
+    assert strip.calls == []
+    assert "2/6 outlets on" in capsys.readouterr().out
+
+
+def test_no_subcommand_defaults_to_status(strip) -> None:
+    assert cli.main(["-a", "AA"]) == 0
+
+
+@pytest.mark.parametrize("argv,expected", [
+    (["on", "2"],       ("set_port", 2, True)),
+    (["off", "4"],      ("set_port", 4, False)),
+    (["toggle", "1"],   ("toggle", 1)),
+    (["all-on"],        ("all_on",)),
+    (["all-off"],       ("all_off",)),
+    (["mask", "0x07"],  ("set_mask", 7)),
+    (["default", "3", "last"], ("set_default", 3, PortDefault.LAST)),
+    (["default", "2", "default"], ("set_default", 2, PortDefault.SYSTEM)),
+    (["default-policy", "on"], ("set_system_default", PortDefault.ON)),
+])
+def test_commands_dispatch(strip, argv, expected) -> None:
+    assert cli.main(["-a", "AA", *argv]) == 0
+    assert expected in strip.calls
+
+
+def test_command_prints_status_after(strip, capsys) -> None:
+    cli.main(["-a", "AA", "on", "0"])
+    assert "outlets on" in capsys.readouterr().out
+
+
+def test_serial_read_failure_falls_back(strip, capsys) -> None:
+    strip.serial_raises = True
+    assert cli.main(["-a", "AA"]) == 0
+    assert "art-ac-strip   " in capsys.readouterr().out
+
+
+def test_bad_mask_returns_error(strip, capsys) -> None:
+    assert cli.main(["-a", "AA", "mask", "0xFF"]) == 1
+    assert "error:" in capsys.readouterr().err
+
+
+def test_connect_error_returns_1(monkeypatch, capsys) -> None:
+    @contextlib.asynccontextmanager
+    async def boom(address: str):
+        raise RuntimeError("connect failed")
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(ble_client, "connect", boom)
+    assert cli.main(["-a", "AA", "on", "1"]) == 1
+    assert "error: connect failed" in capsys.readouterr().err
+
+
+def test_scan_command(monkeypatch, capsys) -> None:
+    patch_scan(monkeypatch, [ble_client.Found("art-ac-strip-aa", "AA:BB", 0x01)])
+    assert cli.main(["scan"]) == 0
+    assert "art-ac-strip-aa" in capsys.readouterr().out
+
+
+def test_status_scans_and_picks_single(monkeypatch, strip) -> None:
+    patch_scan(monkeypatch, [ble_client.Found("art-ac-strip-x", "XX", None)])
+    assert cli.main([]) == 0
+
+
+def test_no_devices_returns_2(monkeypatch) -> None:
+    patch_scan(monkeypatch, [])
+    assert cli.main([]) == 2
+
+
+def test_multiple_devices_prompts(monkeypatch, strip) -> None:
+    patch_scan(monkeypatch, [ble_client.Found("a", "AA", None),
+                             ble_client.Found("b", "BB", None)])
+    monkeypatch.setattr("builtins.input", lambda _: "1")
+    assert cli.main([]) == 0
+
+
+def test_multiple_devices_invalid_pick_returns_2(monkeypatch) -> None:
+    patch_scan(monkeypatch, [ble_client.Found("a", "AA", None),
+                             ble_client.Found("b", "BB", None)])
+    monkeypatch.setattr("builtins.input", lambda _: "nope")
+    assert cli.main([]) == 2
+
+
+def test_keyboard_interrupt_returns_130(monkeypatch) -> None:
+    def boom(coro):
+        coro.close()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(cli.asyncio, "run", boom)
+    assert cli.main(["scan"]) == 130
+
+
+def test_version_command(strip, capsys) -> None:
+    strip.version = "9.9.9"
+    assert cli.main(["-a", "AA", "version"]) == 0
+    assert capsys.readouterr().out.strip() == "9.9.9"
+
+
+def test_ota_command_pushes_file(strip, tmp_path, capsys) -> None:
+    fw = tmp_path / "art-ac-strip.bin"
+    fw.write_bytes(b"\x00" * 1024)
+    assert cli.main(["-a", "AA", "ota", str(fw)]) == 0
+    assert strip.ota_path == str(fw)
+    assert "rebooting" in capsys.readouterr().err
+
+
+def test_ota_missing_file_returns_1(strip, capsys) -> None:
+    assert cli.main(["-a", "AA", "ota", "/no/such/file.bin"]) == 1
+    assert "no such file" in capsys.readouterr().err
+
+
+async def _no_sleep(_seconds) -> None:
+    pass
+
+
+def test_ota_retries_then_succeeds(strip, tmp_path, monkeypatch, capsys) -> None:
+    fw = tmp_path / "fw.bin"
+    fw.write_bytes(b"\x00" * 64)
+    strip.ota_fail_times = 1                      # first attempt drops, second succeeds
+    monkeypatch.setattr(cli.asyncio, "sleep", _no_sleep)
+    assert cli.main(["-a", "AA", "ota", str(fw)]) == 0
+    assert strip.ota_calls == 2
+    assert strip.ota_path == str(fw)
+    assert "reconnecting" in capsys.readouterr().err
+
+
+def test_ota_gives_up_after_attempts(strip, tmp_path, monkeypatch, capsys) -> None:
+    fw = tmp_path / "fw.bin"
+    fw.write_bytes(b"\x00" * 64)
+    strip.ota_fail_times = 99                     # never succeeds
+    monkeypatch.setattr(cli.asyncio, "sleep", _no_sleep)
+    assert cli.main(["-a", "AA", "ota", str(fw)]) == 1
+    assert strip.ota_calls == cli._OTA_ATTEMPTS
+    assert "failed after" in capsys.readouterr().err
+
+
+def test_ota_hints_power_cycle_when_reboot_unconfirmed(strip, tmp_path, capsys) -> None:
+    fw = tmp_path / "fw.bin"
+    fw.write_bytes(b"\x00" * 64)
+    strip.ota_rebooted = False                    # link never dropped → reboot unconfirmed
+    assert cli.main(["-a", "AA", "ota", str(fw)]) == 0
+    assert "power-cycle" in capsys.readouterr().err
+
+
+def test_hold_returns_when_link_drops(strip, capsys) -> None:
+    strip.disconnected.set()                 # peer already gone → _hold returns at once
+    assert cli.main(["-a", "AA", "hold"]) == 0
+    assert "holding link" in capsys.readouterr().err
+
+
+def test_hold_pings_then_link_drops(strip, monkeypatch) -> None:
+    reads = []
+
+    async def fake_read() -> str:
+        reads.append(1)
+        return "1.0"
+
+    async def stop_sleep(_) -> None:         # one keep-alive ping, then the peer drops
+        strip.disconnected.set()
+
+    strip.read_version = fake_read
+    monkeypatch.setattr(cli.asyncio, "sleep", stop_sleep)
+    assert cli.main(["-a", "AA", "hold"]) == 0
+    assert reads == [1]
+
+
+def test_hold_stops_on_read_error(strip) -> None:
+    async def boom() -> str:
+        raise RuntimeError("link gone")
+
+    strip.read_version = boom
+    assert cli.main(["-a", "AA", "hold"]) == 0
+
+
+def test_ui_command_dispatches(strip, monkeypatch) -> None:
+    seen = []
+
+    async def fake_run(s):
+        seen.append(s)
+
+    monkeypatch.setattr(tui, "run", fake_run)
+    assert cli.main(["-a", "AA", "ui"]) == 0
+    assert seen == [strip]

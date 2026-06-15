@@ -1,0 +1,10 @@
+# Name,   Type, SubType,  Offset,   Size,     Flags
+nvs,      data, nvs,      0x9000,   0x6000,
+otadata,  data, ota,      0xF000,   0x2000,
+phy_init, data, phy,      0x11000,  0x1000,
+ota_0,    app,  ota_0,    0x20000,  0x1D0000,
+ota_1,    app,  ota_1,    0x1F0000, 0x1D0000,
+coredump, data, coredump, 0x3C0000, 0x40000,
+# 24K nvs + 8K otadata + 4K phy + two ~1.8 MB OTA app slots + 256K coredump = 4 MB.
+# Dropping the single 'factory' slot for ota_0/ota_1 is a flash-layout change: the first
+# OTA-capable build must be flashed once over USB/JTAG; updates after that go over BLE.

@@ -1,0 +1,42 @@
+[project]
+name = "art-ac-strip-cli"
+version = "0.1.0"
+description = "Simple CLI for the art-ac-strip BLE smart power strip."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "bleak>=0.22",
+]
+
+[project.scripts]
+art-ac-strip = "art_ac_strip_cli.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/art_ac_strip_cli"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    "pytest-asyncio>=0.23",
+    "coverage[toml]>=7",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.coverage.run]
+branch = true
+source = ["src/art_ac_strip_cli"]
+omit = [
+    "src/art_ac_strip_cli/__main__.py",   # `python -m` entry shim; runs only as __main__
+]
+
+[tool.coverage.report]
+fail_under = 95
+show_missing = true

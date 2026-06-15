@@ -1,0 +1,6 @@
+.toolchain/
+.build/
+build/
+sdkconfig
+sdkconfig.old
+.cache/

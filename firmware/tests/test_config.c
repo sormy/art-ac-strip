@@ -1,0 +1,148 @@
+#include <string.h>
+#include "tinytest.h"
+#include "config.h"
+#include "ports_sm.h"
+#include "nvs.h"
+#include "esp_app_desc.h"
+
+extern esp_app_desc_t g_stub_app_desc;
+
+extern int g_stub_nvs_open_err;
+extern int g_stub_nvs_erase_all_calls;
+extern int g_stub_nvs_flash_erase_calls;
+void nvs_stub_reset(void);
+
+static void seed(const char *key, const void *val, size_t len) {
+    nvs_handle_t h;
+    nvs_open("acstrip", NVS_READWRITE, &h);
+    nvs_set_blob(h, key, val, len);
+}
+static void seed_u8(const char *key, uint8_t v) {
+    nvs_handle_t h;
+    nvs_open("acstrip", NVS_READWRITE, &h);
+    nvs_set_u8(h, key, v);
+}
+
+static void test_first_boot_defaults_inherit_system(void) {
+    nvs_stub_reset();
+    TT_ASSERT_EQ(config_init(), ESP_OK);
+    TT_ASSERT_EQ(config_get_last_state(), 0);
+    TT_ASSERT_EQ(config_get_system_default(), PORT_DEFAULT_OFF);   // Kconfig factory default
+    port_default_t d[PORTS_COUNT];
+    config_get_defaults(d);
+    for (int i = 0; i < PORTS_COUNT; i++) TT_ASSERT_EQ(d[i], PORT_DEFAULT_SYSTEM);
+}
+
+static void test_system_default_roundtrip_and_persist(void) {
+    nvs_stub_reset();
+    config_init();
+    TT_ASSERT_EQ(config_set_system_default(PORT_DEFAULT_LAST_STATE), ESP_OK);
+    TT_ASSERT_EQ(config_get_system_default(), PORT_DEFAULT_LAST_STATE);
+    TT_ASSERT_EQ(config_init(), ESP_OK);                          // reload from NVS
+    TT_ASSERT_EQ(config_get_system_default(), PORT_DEFAULT_LAST_STATE);
+}
+
+static void test_system_default_rejects_system_value(void) {
+    nvs_stub_reset();
+    config_init();
+    config_set_system_default(PORT_DEFAULT_SYSTEM);               // not a valid system policy
+    TT_ASSERT_EQ(config_get_system_default(), PORT_DEFAULT_OFF);  // clamped to off
+}
+
+static void test_init_propagates_open_error(void) {
+    nvs_stub_reset();
+    g_stub_nvs_open_err = ESP_FAIL;
+    TT_ASSERT_EQ(config_init(), ESP_FAIL);
+}
+
+static void test_defaults_roundtrip(void) {
+    nvs_stub_reset();
+    config_init();
+    port_default_t in[PORTS_COUNT] = {
+        PORT_DEFAULT_ON, PORT_DEFAULT_OFF, PORT_DEFAULT_LAST_STATE,
+        PORT_DEFAULT_OFF, PORT_DEFAULT_ON, PORT_DEFAULT_LAST_STATE };
+    TT_ASSERT_EQ(config_set_defaults(in), ESP_OK);
+    port_default_t out[PORTS_COUNT];
+    config_get_defaults(out);
+    TT_ASSERT(memcmp(in, out, sizeof in) == 0);
+}
+
+static void test_last_state_roundtrip_and_mask(void) {
+    nvs_stub_reset();
+    config_init();
+    TT_ASSERT_EQ(config_set_last_state(0x15), ESP_OK);
+    TT_ASSERT_EQ(config_get_last_state(), 0x15);
+    TT_ASSERT_EQ(config_set_last_state(0xFF), ESP_OK);
+    TT_ASSERT_EQ(config_get_last_state(), PORTS_MASK_ALL);   // high bits dropped
+}
+
+static void test_values_persist_across_reinit(void) {
+    nvs_stub_reset();
+    config_init();
+    port_default_t in[PORTS_COUNT] = {
+        PORT_DEFAULT_LAST_STATE, PORT_DEFAULT_ON, PORT_DEFAULT_OFF,
+        PORT_DEFAULT_OFF, PORT_DEFAULT_OFF, PORT_DEFAULT_ON };
+    config_set_defaults(in);
+    config_set_last_state(0x0A);
+
+    TT_ASSERT_EQ(config_init(), ESP_OK);   // re-open with schema present
+    port_default_t out[PORTS_COUNT];
+    config_get_defaults(out);
+    TT_ASSERT(memcmp(in, out, sizeof in) == 0);
+    TT_ASSERT_EQ(config_get_last_state(), 0x0A);
+}
+
+static void test_corrupt_default_byte_loads_off(void) {
+    nvs_stub_reset();
+    seed_u8("schema", 2);                            // current SCHEMA_VERSION
+    uint8_t bad[PORTS_COUNT] = {5, 1, 0, 0, 0, 0};   // byte 0 invalid (> SYSTEM)
+    seed("defaults", bad, sizeof bad);
+    TT_ASSERT_EQ(config_init(), ESP_OK);
+    port_default_t d[PORTS_COUNT];
+    config_get_defaults(d);
+    TT_ASSERT_EQ(d[0], PORT_DEFAULT_OFF);
+    TT_ASSERT_EQ(d[1], PORT_DEFAULT_ON);
+}
+
+static void test_schema_mismatch_resets(void) {
+    nvs_stub_reset();
+    seed_u8("schema", 99);
+    seed_u8("laststate", 0x3F);
+    TT_ASSERT_EQ(config_init(), ESP_OK);
+    TT_ASSERT(g_stub_nvs_erase_all_calls >= 1);
+    TT_ASSERT_EQ(config_get_last_state(), 0);
+}
+
+static void test_factory_reset_erases_flash(void) {
+    nvs_stub_reset();
+    config_init();
+    config_set_last_state(0x1F);
+    TT_ASSERT_EQ(config_factory_reset(), ESP_OK);
+    TT_ASSERT_EQ(g_stub_nvs_flash_erase_calls, 1);
+}
+
+static void test_firmware_changed_tracks_build_id(void) {
+    nvs_stub_reset();
+    memset(g_stub_app_desc.app_elf_sha256, 0xAB, sizeof g_stub_app_desc.app_elf_sha256);
+    config_init();
+    TT_ASSERT(config_firmware_changed());          // first sight of this build
+    TT_ASSERT(!config_firmware_changed());          // same build → no change
+    TT_ASSERT_EQ(config_init(), ESP_OK);            // reload; id persisted
+    TT_ASSERT(!config_firmware_changed());
+    memset(g_stub_app_desc.app_elf_sha256, 0xCD, sizeof g_stub_app_desc.app_elf_sha256);
+    TT_ASSERT(config_firmware_changed());           // new build id → change again
+}
+
+TT_MAIN(
+    TT_RUN(test_first_boot_defaults_inherit_system);
+    TT_RUN(test_system_default_roundtrip_and_persist);
+    TT_RUN(test_system_default_rejects_system_value);
+    TT_RUN(test_init_propagates_open_error);
+    TT_RUN(test_defaults_roundtrip);
+    TT_RUN(test_last_state_roundtrip_and_mask);
+    TT_RUN(test_values_persist_across_reinit);
+    TT_RUN(test_corrupt_default_byte_loads_off);
+    TT_RUN(test_schema_mismatch_resets);
+    TT_RUN(test_factory_reset_erases_flash);
+    TT_RUN(test_firmware_changed_tracks_build_id);
+)

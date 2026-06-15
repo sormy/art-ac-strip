@@ -1,0 +1,75 @@
+{
+    "version": "2.0.0",
+    "options": { "cwd": "${workspaceFolder}/firmware" },
+    "tasks": [
+        {
+            "label": "build (debug)",
+            "type": "shell",
+            "command": "make build",
+            "group": { "kind": "build", "isDefault": true },
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "build (release)",
+            "type": "shell",
+            "command": "make release build",
+            "group": "build",
+            "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "flash",
+            "type": "shell",
+            "command": "make flash",
+            "problemMatcher": []
+        },
+        {
+            "label": "flash (release)",
+            "type": "shell",
+            "command": "make release flash",
+            "problemMatcher": []
+        },
+        {
+            "label": "flash + monitor",
+            "type": "shell",
+            "command": "make flash monitor",
+            "problemMatcher": []
+        },
+        {
+            "label": "openocd (debug)",
+            "type": "shell",
+            "command": "make openocd",
+            "isBackground": true,
+            "problemMatcher": {
+                "pattern": {
+                    "regexp": "^(\\S+):(\\d+):\\s+(.*)$",
+                    "file": 1, "location": 2, "message": 3
+                },
+                "background": {
+                    "activeOnStart": true,
+                    "beginsPattern": "Open On-Chip Debugger",
+                    "endsPattern": "Listening on port 3333 for gdb connections"
+                }
+            }
+        },
+        {
+            "label": "prepare jtag (debug)",
+            "dependsOrder": "sequence",
+            "dependsOn": ["build (debug)", "openocd (debug)"],
+            "problemMatcher": []
+        },
+        {
+            "label": "test",
+            "type": "shell",
+            "command": "make test",
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": []
+        },
+        {
+            "label": "coverage",
+            "type": "shell",
+            "command": "make coverage",
+            "group": "test",
+            "problemMatcher": []
+        }
+    ]
+}

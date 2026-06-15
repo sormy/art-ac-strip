@@ -1,0 +1,144 @@
+"""Factories for BLE test data and a mocked connected client."""
+
+from __future__ import annotations
+
+import contextlib
+from unittest.mock import AsyncMock, patch
+
+from bleak.backends.device import BLEDevice
+from bleak.backends.scanner import AdvertisementData
+from habluetooth import BluetoothServiceInfoBleak
+from homeassistant.const import CONF_ADDRESS
+from homeassistant.core import HomeAssistant
+
+from custom_components.art_ac_strip.const import (
+    ADV_COMPANY_ID,
+    CONF_PORT_COUNT,
+    DOMAIN,
+    NAME_PREFIX,
+)
+
+from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+ADDRESS = "40:4C:CA:F4:E5:A2"
+NAME = f"{NAME_PREFIX}f4e5a2"
+SLUG = "art_ac_strip_f4e5a2"  # device name slugified, prefixes every entity_id
+
+
+def ble_device(address: str = ADDRESS, name: str = NAME) -> BLEDevice:
+    return BLEDevice(address, name, {})
+
+
+def service_info(
+    address: str = ADDRESS, name: str = NAME, mask: int | None = None
+) -> BluetoothServiceInfoBleak:
+    mfr = {} if mask is None else {ADV_COMPANY_ID: bytes([mask])}
+    adv = AdvertisementData(
+        local_name=name,
+        manufacturer_data=mfr,
+        service_data={},
+        service_uuids=[],
+        tx_power=-50,
+        rssi=-60,
+        platform_data=(),
+    )
+    return BluetoothServiceInfoBleak(
+        name=name,
+        address=address,
+        rssi=-60,
+        manufacturer_data=mfr,
+        service_data={},
+        service_uuids=[],
+        source="local",
+        device=ble_device(address, name),
+        advertisement=adv,
+        connectable=True,
+        time=0.0,
+        tx_power=-50,
+    )
+
+
+class FakeClient:
+    """Minimal connected client: records writes, replays status/defaults reads."""
+
+    def __init__(self, status: int = 0, defaults: bytes = bytes(7)) -> None:
+        self._status = status
+        self._defaults = bytes(defaults)
+        self.advert_mask: int | None = None
+        self.written: list[tuple[str, bytes]] = []
+        self.disconnected = False
+
+    async def write_gatt_char(self, uuid: str, payload: bytes, response: bool) -> None:
+        from custom_components.art_ac_strip import const
+
+        self.written.append((uuid, bytes(payload)))
+        if uuid == const.CHR_DEFAULTS:
+            self._defaults = bytes(payload)
+        elif uuid == const.CHR_PORTS:
+            self._apply_port_op(payload)
+
+    def _apply_port_op(self, payload: bytes) -> None:
+        from custom_components.art_ac_strip import const
+
+        op, arg, value = payload
+        if op == const.OP_SET_PORT:
+            bit = 1 << arg
+            self._status = self._status | bit if value else self._status & ~bit
+        elif op == const.OP_ALL_ON:
+            self._status = const.PORTS_MASK_ALL
+        elif op == const.OP_ALL_OFF:
+            self._status = 0
+
+    async def read_gatt_char(self, uuid: str) -> bytes:
+        from custom_components.art_ac_strip.const import CHR_DEFAULTS
+
+        if uuid == CHR_DEFAULTS:
+            return self._defaults
+        return bytes([self._status])
+
+    async def disconnect(self) -> None:
+        self.disconnected = True
+
+
+async def setup_integration(
+    hass: HomeAssistant,
+    mock_ble: FakeClient,
+    *,
+    port_count: int = 6,
+    mask: int | None = None,
+    defaults: bytes = bytes(7),
+) -> MockConfigEntry:
+    """Set up the integration against the `mock_ble` fixture's connection."""
+    mock_ble._status = mask or 0
+    mock_ble._defaults = bytes(defaults)
+    mock_ble.advert_mask = mask
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        unique_id=ADDRESS,
+        title=NAME,
+        data={CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: port_count},
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    return entry
+
+
+@contextlib.contextmanager
+def patch_ble(client: FakeClient):
+    """Keep BLE mocked for a whole test: device handle, advert, connection."""
+    with (
+        patch(
+            "homeassistant.components.bluetooth.async_ble_device_from_address",
+            return_value=ble_device(),
+        ),
+        patch(
+            "homeassistant.components.bluetooth.async_last_service_info",
+            side_effect=lambda *a, **k: service_info(mask=client.advert_mask),
+        ),
+        patch(
+            "custom_components.art_ac_strip.device.establish_connection",
+            AsyncMock(return_value=client),
+        ),
+    ):
+        yield client

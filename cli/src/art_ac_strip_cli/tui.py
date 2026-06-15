@@ -1,0 +1,165 @@
+"""Tiny interactive terminal UI: arrow-key control over the 6 outlets, live.
+
+`render` and `decode_key` are pure and tested. `run` drives a raw terminal +
+bleak and is IO — excluded from the coverage gate. Unix terminals only.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from enum import Enum, auto
+
+from . import ble_client, protocol as proto
+from .protocol import PortDefault
+
+
+class Action(Enum):
+    NONE = auto()
+    LEFT = auto()
+    RIGHT = auto()
+    ON = auto()
+    OFF = auto()
+    TOGGLE = auto()
+    ALL_ON = auto()
+    ALL_OFF = auto()
+    CYCLE_DEFAULT = auto()    # cycle the selected port's power-on policy
+    CYCLE_SYSTEM = auto()     # cycle the system-default policy
+    QUIT = auto()
+
+
+_KEYS = {
+    b"\x1b[D": Action.LEFT,   b"h": Action.LEFT,
+    b"\x1b[C": Action.RIGHT,  b"l": Action.RIGHT,
+    b"\x1b[A": Action.ON,     b"k": Action.ON,
+    b"\x1b[B": Action.OFF,    b"j": Action.OFF,
+    b" ": Action.TOGGLE,      b"\r": Action.TOGGLE,  b"\n": Action.TOGGLE,
+    b"a": Action.ALL_ON,
+    b"o": Action.ALL_OFF,
+    b"d": Action.CYCLE_DEFAULT,
+    b"s": Action.CYCLE_SYSTEM,
+    b"q": Action.QUIT,        b"\x1b": Action.QUIT,  b"\x03": Action.QUIT,
+}
+
+_DEFAULT_LABEL = {
+    PortDefault.OFF: "off", PortDefault.ON: "on",
+    PortDefault.LAST: "last", PortDefault.SYSTEM: "default",
+}
+
+# A port cycles through all four policies; the system default can't itself be SYSTEM.
+_PORT_POLICY_CYCLE = (PortDefault.OFF, PortDefault.ON, PortDefault.LAST, PortDefault.SYSTEM)
+_SYSTEM_POLICY_CYCLE = (PortDefault.OFF, PortDefault.ON, PortDefault.LAST)
+
+
+def decode_key(data: bytes) -> Action:
+    return _KEYS.get(data, Action.NONE)
+
+
+def _next_in(cycle: tuple[PortDefault, ...], current: PortDefault) -> PortDefault:
+    return cycle[(cycle.index(current) + 1) % len(cycle)]
+
+
+def next_port_policy(current: PortDefault) -> PortDefault:
+    return _next_in(_PORT_POLICY_CYCLE, current)
+
+
+def next_system_policy(current: PortDefault) -> PortDefault:
+    return _next_in(_SYSTEM_POLICY_CYCLE, current)
+
+
+def _port_default_label(policy: PortDefault, system: PortDefault) -> str:
+    if policy is PortDefault.SYSTEM:
+        return f"default → {_DEFAULT_LABEL[system]}"   # inherits the system policy
+    return _DEFAULT_LABEL[policy]
+
+
+def render(serial: str, mask: int, defaults: proto.Defaults, selected: int) -> str:
+    states = proto.port_states(mask)
+    cells = []
+    for i in range(proto.PORTS_COUNT):
+        cell = f"[{i}:{'ON ' if states[i] else 'off'}]"
+        cells.append(f">{cell}<" if i == selected else f" {cell} ")
+    return "\n".join([
+        f"{serial or 'art-ac-strip'}   {sum(states)}/{proto.PORTS_COUNT} on",
+        "".join(cells),
+        f"port {selected} power-on: {_port_default_label(defaults.per_port[selected], defaults.system)}"
+        f"   (system default: {_DEFAULT_LABEL[defaults.system]})",
+        "←/→ select  ↑/↓ on/off  space toggle  a/o all  d default  s system  q quit",
+    ])
+
+
+async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
+    import termios
+    import tty
+
+    if not sys.stdin.isatty():
+        raise RuntimeError("interactive mode needs a terminal")
+
+    serial = ""
+    try:
+        serial = await strip.read_serial()
+    except Exception:                                   # noqa: BLE001 — DIS optional
+        serial = ""
+    defaults = await strip.read_defaults()
+    state = {"mask": await strip.read_status(), "selected": 0}
+
+    loop = asyncio.get_running_loop()
+    fd = sys.stdin.fileno()
+    old_attrs = termios.tcgetattr(fd)
+    quit_evt = asyncio.Event()
+
+    def draw() -> None:
+        sys.stdout.write("\x1b[H\x1b[J" + render(serial, state["mask"], defaults, state["selected"]) + "\n")
+        sys.stdout.flush()
+
+    def on_status(mask: int) -> None:
+        state["mask"] = mask
+        draw()
+
+    async def apply(action: Action) -> None:
+        sel = state["selected"]
+        if action is Action.ON:       await strip.set_port(sel, True)
+        elif action is Action.OFF:    await strip.set_port(sel, False)
+        elif action is Action.TOGGLE: await strip.toggle(sel)
+        elif action is Action.ALL_ON: await strip.all_on()
+        elif action is Action.ALL_OFF: await strip.all_off()
+        elif action is Action.CYCLE_DEFAULT:            # power-on policy only — doesn't switch the outlet
+            defaults.per_port[sel] = next_port_policy(defaults.per_port[sel])
+            await strip.write_defaults(defaults)
+        elif action is Action.CYCLE_SYSTEM:
+            defaults.system = next_system_policy(defaults.system)
+            await strip.write_defaults(defaults)
+        state["mask"] = await strip.read_status()       # notify also refreshes; this covers no-ops
+        draw()
+
+    def on_key() -> None:
+        action = decode_key(os.read(fd, 8))
+        if action is Action.QUIT:
+            quit_evt.set()
+        elif action is Action.LEFT:
+            state["selected"] = (state["selected"] - 1) % proto.PORTS_COUNT
+            draw()
+        elif action is Action.RIGHT:
+            state["selected"] = (state["selected"] + 1) % proto.PORTS_COUNT
+            draw()
+        elif action is not Action.NONE:
+            asyncio.create_task(apply(action))
+
+    await strip.subscribe_status(on_status)
+    tty.setcbreak(fd)
+    sys.stdout.write("\x1b[?25l")                       # hide cursor
+    loop.add_reader(fd, on_key)
+    waiters = [asyncio.ensure_future(quit_evt.wait()),
+               asyncio.ensure_future(strip.disconnected.wait())]
+    try:
+        draw()
+        await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)   # quit key or link drop
+    finally:
+        for w in waiters:
+            w.cancel()
+        loop.remove_reader(fd)
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
+        sys.stdout.write("\x1b[?25h\n")                 # show cursor
+        sys.stdout.flush()
+    if strip.disconnected.is_set() and not quit_evt.is_set():
+        raise ConnectionError("connection lost")
