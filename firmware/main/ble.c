@@ -95,13 +95,15 @@ static uint8_t  s_own_addr_type;
 static char     s_device_name[DEVICE_ID_LEN];
 static uint8_t  s_status_byte;                 // current port bitmask, mirrored into adv
 
-static volatile bool   s_pairing_open;
 static volatile bool   s_ota_active;   // an OTA transfer is open → LED double-blinks
 static volatile bool   s_fault;        // a detected fault latches the LED to fast-blink until reconnect
 static volatile bool   s_gatt_changed; // force bonded peers to re-discover the GATT after an update
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+static volatile bool      s_pairing_open;
 static esp_timer_handle_t s_pairing_timer;
 #if CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND
 static int (*s_default_store_write)(int obj_type, const union ble_store_value *val);
+#endif
 #endif
 
 typedef struct {
@@ -359,7 +361,9 @@ static int on_gap_event(struct ble_gap_event *event, void *arg);
 static void update_connection_led(void) {
     if (s_fault)                   led_set_pattern(LED_FAST_BLINK);   // detected fault, latched
     else if (s_ota_active)         led_set_pattern(LED_DOUBLE_BLINK); // OTA flash in progress
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
     else if (s_pairing_open)       led_set_pattern(LED_BREATHE);      // pairing window open
+#endif
     else if (connection_count())   led_set_pattern(LED_SOLID);        // ≥1 client connected
     else                           led_set_pattern(LED_OFF);          // idle / advertising
 }
@@ -511,6 +515,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
     return 0;
 }
 
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
 static void close_pairing_window(const char *why) {
     if (!s_pairing_open) return;
     s_pairing_open = false;
@@ -552,6 +557,7 @@ void ble_enter_pairing_window(void) {
 void ble_cancel_pairing(void) { close_pairing_window("cancelled"); }
 
 bool ble_pairing_open(void) { return s_pairing_open; }
+#endif  // CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
 
 void ble_announce_gatt_change(void) {
     s_gatt_changed = true;
@@ -585,9 +591,11 @@ esp_err_t ble_init(const char *device_name) {
     for (size_t i = 0; i < MAX_CLIENTS; i++) s_conns[i] = BLE_HS_CONN_HANDLE_NONE;
     s_status_byte = ports_get_state();
     s_fault = false;
-    s_pairing_open = false;
     s_ota_active = false;
     s_gatt_changed = false;
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+    s_pairing_open = false;
+#endif
 
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) { ESP_LOGE(TAG, "nimble_port_init err=%d", err); return err; }
@@ -607,7 +615,7 @@ esp_err_t ble_init(const char *device_name) {
 #if CONFIG_BT_NIMBLE_NVS_PERSIST
     if (ble_hs_cfg.store_write_cb == NULL) ble_store_config_init();   // persist bonds across reboots
 #endif
-#if CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED && CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND
     if (ble_hs_cfg.store_write_cb != NULL) {
         s_default_store_write = ble_hs_cfg.store_write_cb;
         ble_hs_cfg.store_write_cb = on_store_write;
@@ -621,10 +629,12 @@ esp_err_t ble_init(const char *device_name) {
 
     ports_set_event_cb(on_ports_event);
 
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
     const esp_timer_create_args_t targs = { .callback = pairing_timeout, .name = "ble_pair" };
     if (esp_timer_create(&targs, &s_pairing_timer) != ESP_OK) {
         ESP_LOGW(TAG, "pairing timer create failed; window won't auto-close");
     }
+#endif
 
     nimble_port_freertos_init(host_task);
 

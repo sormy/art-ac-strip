@@ -22,35 +22,13 @@ stock Tuya CB2S Wi-Fi module. Local BLE control, no Wi-Fi/cloud. Protocol:
 
 ## Controls and indicators
 
-One button, three gestures (hold thresholds are Kconfig knobs):
+The button gestures and LED patterns are in the [primary README](../README.md#controls-and-indicators).
+Firmware-specific notes:
 
-| Gesture     | Hold   | Action                                      |
-| ----------- | ------ | ------------------------------------------- |
-| Short press | < 2 s  | cancel pairing if open; else nothing        |
-| Medium hold | 2–10 s | pairing mode (60 s, or until one bonds)     |
-| Long hold   | ≥ 10 s | factory reset — wipe config + bonds, reboot |
-
-The LED is a **release cue**: at 2 s it starts breathing (release → pair); hold to 10 s and it
-switches to a slow blink (release → factory reset). The action fires on release, matching the
-pattern shown.
-
-Status LED (green, D9):
-
-| Pattern      | State                               |
-| ------------ | ----------------------------------- |
-| Off          | idle / advertising                  |
-| Solid        | client connected                    |
-| Breathe      | pairing (armed at 2 s, window open) |
-| Double-blink | OTA flash in progress               |
-| Fast blink   | fault — latched until reconnect     |
-| Slow blink   | factory-reset armed (at 10 s)       |
-
-Disable the LED with `CONFIG_APP_LED_ENABLE=n`. A hard crash halts the LED task (the strip just
-reboots). The 6 outlet LEDs are wired straight to the relays (no GPIO); the power/surge LEDs are
-hardware-only.
-
-Pairing ends on the first of: a new bond (`CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND`), a short press
-(`CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS`), or the `CONFIG_APP_BLE_PAIRING_WINDOW_SEC` timeout.
+- Hold thresholds (2 s / 10 s), the pairing window, and the LED enable are Kconfig knobs.
+- Pairing ends on the first of: a new bond (`CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND`), a short press
+  (`CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS`), or the `CONFIG_APP_BLE_PAIRING_WINDOW_SEC` timeout.
+- A hard crash halts the LED task — the strip just reboots rather than lying with a stale pattern.
 
 ## Power
 
@@ -106,4 +84,4 @@ Modules: `relay` ← `ports`/`ports_sm` ← `ble`/`ble_proto`; `config` (NVS); `
 
 - [`BLE.md`](../docs/BLE.md) — GATT services, payloads, validation, security
 - [`HARDWARE.md`](../docs/HARDWARE.md) — teardown, rework, GPIO map, mains safety
-- [ESP-IDF v6.0](https://docs.espressif.com/projects/esp-idf/en/v6.0/esp32c3/)
+- [ESP-IDF v6.0.1](https://docs.espressif.com/projects/esp-idf/en/v6.0.1/esp32c3/)

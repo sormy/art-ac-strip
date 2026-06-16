@@ -92,10 +92,11 @@ class StripDevice:
 
     @contextlib.asynccontextmanager
     async def _connect(self) -> AsyncIterator[BleakClientWithServiceCache]:
-        # Control chars need an encrypted (bonded) link. HA can't initiate BLE
-        # pairing, so the bond must exist already (see README); we just use it.
-        # The whole connect + GATT exchange is bounded so a stalled read (e.g. an
-        # unencrypted link) can't wedge the lock and block every other operation.
+        # Mode-agnostic: an `open` strip needs no bond, a `bonding_required` one
+        # needs a bond to already exist (HA can't initiate pairing — see README).
+        # Either way we just connect and run GATT; the OS supplies the bond when the
+        # device demands encryption. The whole exchange is bounded so a stalled read
+        # (e.g. a bonded link with no bond) can't wedge the lock for every operation.
         async with self._lock, asyncio.timeout(OP_TIMEOUT):
             _LOGGER.debug("%s: connecting", self.address)
             client = await establish_connection(
@@ -114,7 +115,7 @@ class StripDevice:
                 _LOGGER.debug("%s: disconnected", self.address)
 
     async def async_read_defaults(self) -> None:
-        """Read `defaults` — sets the port count and power-on policies. Needs a bonded link."""
+        """Read `defaults` — sets the port count and power-on policies."""
         async with self._connect() as client:
             self._set_defaults(await client.read_gatt_char(CHR_DEFAULTS))
 

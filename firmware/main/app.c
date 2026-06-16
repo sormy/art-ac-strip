@@ -29,6 +29,7 @@ static void nvs_bootstrap(void) {
 
 static void on_button_gesture(button_gesture_t gesture) {
     switch (gesture) {
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
     case BTN_SHORT:
 #if CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS
         if (ble_pairing_open()) ble_cancel_pairing();   // otherwise a short press does nothing
@@ -37,11 +38,12 @@ static void on_button_gesture(button_gesture_t gesture) {
     case BTN_ARMED_PAIRING:
         led_set_pattern(LED_BREATHE);      // live "release now to pair"
         break;
+    case BTN_PAIRING:
+        ble_enter_pairing_window();        // keeps the breathe, opens the window
+        break;
+#endif
     case BTN_ARMED_FACTORY:
         led_set_pattern(LED_SLOW_BLINK);   // live "release now to factory-reset"
-        break;
-    case BTN_PAIRING:
-        ble_enter_pairing_window();        // keeps the slow blink, opens the window
         break;
     case BTN_FACTORY:
         ESP_LOGW(TAG, "factory reset");

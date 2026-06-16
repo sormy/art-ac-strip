@@ -1,66 +1,147 @@
 # art-ac-strip
 
-**A reliable, local power strip: no Wi-Fi, no cloud, no Thread — just BLE.** The best part is no part:
-fewer moving parts, so an outlet switches the instant you ask.
+**A power strip that does exactly one thing and refuses to phone home about it.** No Wi-Fi, no
+cloud, no Thread, no Matter, no monthly "smart home" newsletter — just Bluetooth and a relay that
+clicks when you tell it to. The best part is no part: nothing to subscribe to, nothing to go down at
+2 a.m., no server in another country deciding whether your lamp may turn on tonight.
 
-ESP-IDF firmware that turns a Seeed **XIAO ESP32-C3** into a relay controller over an **open,
-documented GATT API** that any BLE central can drive (phone, home-automation hub, another ESP32);
-the included Python CLI is just a reference client.
+Under the hood it's ESP-IDF firmware that turns a Seeed **XIAO ESP32-C3** into a relay controller
+behind an **open, documented GATT API** any BLE central can drive — your phone, your home-automation
+hub, another ESP32 you had lying around feeling unloved. The included Python CLI is just a reference
+client; the protocol is the product.
 
-Use it on your own hardware, or as a drop-in **brain for an existing smart AC power strip** — cheap
-(~$30) 6 smart outlet Chinese strips are a great base: desolder the stock Tuya cloud module, wire in
-the XIAO, and you have full local control in under an hour.
+> ⚠️ **Mains voltage.** The relay side switches live AC, which does not care how good a programmer
+> you are. Keep the strip unplugged during the rework. Full wiring + safety notes in
+> [`docs/HARDWARE.md`](docs/HARDWARE.md).
 
-**Donor strip, 3 steps**: desolder the stock module → flash the XIAO over USB → wire it to the same
-pads. Done. (Map the pads first — [`docs/HARDWARE.md`](docs/HARDWARE.md).)
+## Why this exists
 
-> 💡 **VS Code**: build / flash / JTAG-debug / test tasks ship in `.vscode/` (open the repo root).
+Somewhere out there is a $30 Chinese smart strip whose stock firmware wants your Wi-Fi password, an
+account, an app with 200 reviews averaging 2.1 stars, and a sporting chance to join a botnet. This
+project performs a lobotomy: desolder the Tuya cloud module, wire in a XIAO, and walk away with a
+strip that takes orders only from devices in your own home — over a protocol you can actually read.
 
-> ⚠️ **Mains voltage.** The relay side switches live AC — keep the strip unplugged during the
-> rework. Wiring + safety notes in [`docs/HARDWARE.md`](docs/HARDWARE.md).
+Total time: under an hour. Total cloud dependencies afterward: zero. Total feelings hurt: one Tuya
+module's.
+
+Somewhere in a warehouse, a Tuya CB2S wifi chip sits soldered to a power strip, blissfully unaware
+that you are coming for it with a desoldering iron and a NimBLE GATT vendetta.
+
+**Donor strip, 3 steps:** desolder the stock module → flash the XIAO over USB → wire it to the same
+pads. Done. (Meter the pads first, unless you enjoy surprises —
+[`docs/HARDWARE.md`](docs/HARDWARE.md).)
+
+## What to buy
+
+The **reference donor** is the **Yozisital** 8-outlet station (Amazon
+[`B0DZWLRKGW`](https://www.amazon.com/dp/B0DZWLRKGW)) — 6 smart outlets, 2 always-on, 2 USB-C, 2
+USB-A, running a Tuya **CB2S** module that's begging to be evicted. It's the one strip we've
+actually cut open and documented end to end, so the wiring just works.
+
+Any **6-relay strip with one LED and one button** comes along quietly with minor tweaks — relay
+GPIOs in `firmware/main/pins.h`, relay/LED polarity in Kconfig/`led.c`. A different outlet count
+needs the firmware's `PORTS_COUNT` **and** matching `RELAY_GPIO[]`, plus the CLI's `PORTS_COUNT`
+(`cli/…/protocol.py`) — capped at 8, because the status byte is exactly one byte and we refuse to
+apologise for it. Details: [`docs/HARDWARE.md`](docs/HARDWARE.md).
+
+## Quick start
+
+Boxed strip → couch-controlled outlets, five steps:
+
+1. **Transplant** — evict the stock module, wire in the XIAO. The one step with mains and solder, so
+   it gets adult supervision: [`docs/HARDWARE.md`](docs/HARDWARE.md).
+
+2. **Flash** (USB cable, just this once — after that it's decorative):
+
+   ```sh
+   cd firmware && make bootstrap && make release flash
+   ```
+
+3. **Pair** — hold the button till the LED breathes, connect. (Hold _too_ long and you factory-reset
+   a strip you've never used. Pace yourself.)
+
+4. **Boss it around:**
+
+   ```sh
+   cd cli && make sync
+   uv run art-ac-strip ui     # arrow-key control
+   ```
+
+   Home Assistant finds it on its own ([`hass/`](hass/)); rolling your own client?
+   [`docs/BLE.md`](docs/BLE.md).
+
+5. **Update later** — `cd firmware && make ota`. New firmware over the air, cable still in the
+   drawer.
 
 ## Features
 
-- **Deliberately minimal** — no Wi-Fi, cloud, Matter, Thread or border router; just BLE and the
-  on-device button. Reuses the strip's hardware — swap the module, keep the rest.
-- **Per-outlet control** — read, write and notify each of the 6 outlets; changes push live (including
-  the physical button).
-- **Power-on policy** — per outlet: ON, OFF, or LAST state, with an inheritable global default.
-- **Open BLE protocol** — fully documented GATT; any BLE central can drive it.
-- **Python CLI** — reference client: scan, switch, set defaults, OTA update.
-- **Home Assistant** — HACS custom component with BLE auto-discovery and live push.
+- **Aggressively minimal** — no Wi-Fi, cloud, Matter, Thread, or border router. Just BLE and a
+  single button that handles pairing and factory reset (not the outlets — the outlets are BLE's
+  job). Reuses the strip's own hardware — swap the brain, keep the body.
+- **Per-outlet control** — read, write, and notify each of the 6 outlets; flip one over BLE and
+  every subscribed client hears about it before the relay's done clicking.
+- **Power-on policy** — per outlet: ON, OFF, or "whatever you were doing before the power blinked,"
+  with an inheritable global default for the indecisive.
+- **Open BLE protocol** — fully documented GATT, no reverse-engineering required. Any BLE central
+  can drive it; see [`docs/BLE.md`](docs/BLE.md).
+- **Three security moods** — from "properly bonded" to "open bench toy" to a no-bond HMAC handshake
+  that actually works with Home Assistant. The whole spectrum is in
+  [`docs/SECURITY.md`](docs/SECURITY.md).
+- **Python CLI** — reference client: scan, switch, set defaults, push OTA updates.
+- **Home Assistant** — HACS custom component with BLE auto-discovery and live push, no bonding dance
+  required.
+
+## Controls and indicators
+
+The entire user interface is one button and one green LED. There is no app to install, no QR code to
+scan, no account — just a button that does three things depending on how long you can commit to
+pressing it:
+
+| Gesture     | Hold   | Action                                              |
+| ----------- | ------ | --------------------------------------------------- |
+| Short press | < 2 s  | cancel pairing if it's open; otherwise does nothing |
+| Medium hold | 2–10 s | open pairing mode (60 s, or until one client bonds) |
+| Long hold   | ≥ 10 s | factory reset — wipe config + bonds, then reboot    |
+
+The button changes outlets for exactly nobody — that's BLE's job. It only handles pairing and the
+nuclear option.
+
+The LED tells you what the button is _about_ to do, so you can let go in time. At 2 s it starts
+breathing (release now → pairing); keep holding to 10 s and it drops to a slow blink (release now →
+factory reset). The action fires on release, matching whatever the LED was just doing — so the strip
+always warns you before it forgets your life.
+
+| LED pattern  | What it means                             |
+| ------------ | ----------------------------------------- |
+| Off          | idle / advertising                        |
+| Solid        | a client is connected                     |
+| Breathe      | pairing armed (held to 2 s, window open)  |
+| Double-blink | OTA flash in progress                     |
+| Fast blink   | fault — latched until a client reconnects |
+| Slow blink   | factory-reset armed (held to 10 s)        |
+
+That green status LED is the only light the firmware drives; the outlet and power/surge LEDs are
+pure hardware (wiring details in [`docs/HARDWARE.md`](docs/HARDWARE.md)).
 
 ## Hardware
 
-- **MCU:** Seeed XIAO ESP32-C3 (drop-in for CB2S module if used).
-- Designed for a strip whose **6 relays + 1 status LED + 1 button** are driven directly from 3.3 V
-  GPIO (no I/O expander or shift register).
-
-## Compatibility
-
-Tested:
-
-- ✅ **Yozisital** 8-outlet station — 6 smart + 2 non-smart outlets, 2 USB-C, 2 USB-A (Amazon
-  `B0DZWLRKGW`). Replaces its Tuya **CB2S** module.
-
-Any **6-relay strip with one LED and one button** should work with only wiring/config tweaks — relay
-GPIOs in `firmware/main/pins.h`, relay/LED polarity in Kconfig/`led.c`. A different outlet count
-needs the firmware's `PORTS_COUNT` **and** matching `RELAY_GPIO[]` entries, plus the CLI's
-`PORTS_COUNT` (`cli/…/protocol.py`) — max 8 (status is a 1-byte mask). See
-[`docs/HARDWARE.md`](docs/HARDWARE.md).
+- **MCU:** Seeed XIAO ESP32-C3 (drops straight into the CB2S module's footprint).
+- Built for a strip whose **6 relays + 1 status LED + 1 button** hang directly off 3.3 V GPIO — no
+  I/O expander, no shift register, no drama.
 
 ## Contents
 
 - [`firmware/`](firmware/) — ESP-IDF firmware; build/flash/usage inside.
-- [`cli/`](cli/) — Python CLI; reference/debug BLE client, not required at runtime, contains OTA
-  update CLI.
+- [`cli/`](cli/) — Python CLI; reference/debug BLE client, not required at runtime, includes the OTA
+  updater.
 - [`hass/`](hass/) — Home Assistant integration (HACS custom component), BLE auto-discovery + live
   push.
-- [`docs/BLE.md`](docs/BLE.md) — BLE protocol: GATT services, payload formats, validation, security,
-  OTA.
-- [`docs/HARDWARE.md`](docs/HARDWARE.md) — hardware: teardown, CB2S rework, GPIO map, relay drive,
-  mains safety.
+- [`docs/BLE.md`](docs/BLE.md) — the BLE protocol: GATT services, payload formats, validation, OTA.
+- [`docs/SECURITY.md`](docs/SECURITY.md) — the three security modes and an honest, wrench-aware
+  threat model.
+- [`docs/HARDWARE.md`](docs/HARDWARE.md) — teardown, CB2S rework, GPIO map, relay drive, and the
+  mains safety you will actually read.
 
 ## License
 
-MIT.
+MIT. Do what you like; the smoke is on you.
