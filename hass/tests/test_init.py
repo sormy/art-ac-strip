@@ -1,7 +1,8 @@
 """Setup / unload and entity-creation tests."""
 
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
+import pytest
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
@@ -9,6 +10,10 @@ from custom_components.art_ac_strip.const import DOMAIN
 from tests.helpers import ADDRESS, setup_integration
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+
+class _StopLoop(Exception):
+    """Sentinel raised from a patched sleep to break an otherwise-infinite poll loop."""
 
 
 async def test_setup_creates_switches_and_selects(
@@ -42,3 +47,143 @@ async def test_unload(hass: HomeAssistant, mock_ble) -> None:
     assert await hass.config_entries.async_unload(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.state is ConfigEntryState.NOT_LOADED
+
+
+async def test_poll_defaults_heals_and_retries_on_failure() -> None:
+    """A failed defaults read is swallowed, the link is healed, and the loop retries sooner."""
+    from bleak.exc import BleakError
+    from custom_components.art_ac_strip import _poll_defaults
+    from custom_components.art_ac_strip.const import DEFAULTS_RETRY_INTERVAL
+
+    class FakeDevice:
+        defaults = None
+        address = ADDRESS
+
+        def __init__(self) -> None:
+            self.heals = 0
+
+        async def async_load_defaults(self) -> None:
+            raise BleakError("link wedged")
+
+        async def async_reset_connection(self) -> None:
+            self.heals += 1
+
+    device = FakeDevice()
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+        raise _StopLoop   # break the otherwise-infinite poll after one tick
+
+    with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
+        with pytest.raises(_StopLoop):
+            await _poll_defaults(device)  # type: ignore[arg-type]
+    assert device.heals == 1                         # failure healed the wedged link
+    assert sleeps == [DEFAULTS_RETRY_INTERVAL]        # not loaded → retry sooner
+
+
+async def test_poll_defaults_populates_then_relaxes() -> None:
+    """A successful read populates the selects; once loaded the loop polls on the relaxed cadence."""
+    from custom_components.art_ac_strip import _poll_defaults
+    from custom_components.art_ac_strip.const import DEFAULTS_POLL_INTERVAL
+
+    class FakeDevice:
+        address = ADDRESS
+
+        def __init__(self) -> None:
+            self.defaults: object | None = None
+
+        async def async_load_defaults(self) -> None:
+            self.defaults = object()
+
+        async def async_reset_connection(self) -> None:
+            raise AssertionError("must not heal on a successful read")
+
+    device = FakeDevice()
+    sleeps: list[float] = []
+
+    async def fake_sleep(delay: float) -> None:
+        sleeps.append(delay)
+        raise _StopLoop
+
+    with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
+        with pytest.raises(_StopLoop):
+            await _poll_defaults(device)  # type: ignore[arg-type]
+    assert device.defaults is not None
+    assert sleeps == [DEFAULTS_POLL_INTERVAL]         # loaded → relaxed cadence
+
+
+async def test_poll_status_pulls_when_advert_absent() -> None:
+    """No advert refreshes status for a grace → pull it over a connection; failure heals + retries."""
+    from bleak.exc import BleakError
+    from custom_components.art_ac_strip import _poll_status
+
+    class FakeDevice:
+        address = ADDRESS
+        advert_count = 0   # never moves → adverts absent
+
+        def __init__(self) -> None:
+            self.mask: int | None = None
+            self.pulls = 0
+            self.heals = 0
+
+        async def async_load_status(self) -> None:
+            self.pulls += 1
+            if self.pulls == 1:
+                raise BleakError("link wedged")   # first tick fails → must heal + retry
+            self.mask = 0b0101
+
+        async def async_reset_connection(self) -> None:
+            self.heals += 1
+
+    device = FakeDevice()
+    ticks = 0
+
+    async def fake_sleep(_delay: float) -> None:
+        nonlocal ticks
+        ticks += 1
+        if ticks == 3:
+            raise _StopLoop   # sleep tops the loop: 3 ticks ⇒ 2 pull cycles, then break
+
+    with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
+        with pytest.raises(_StopLoop):
+            await _poll_status(device)  # type: ignore[arg-type]
+    assert device.pulls == 2          # retried after the first failure
+    assert device.heals == 1          # healed the wedged link
+    assert device.mask == 0b0101      # second pull landed
+
+
+async def test_poll_status_skips_pull_when_advert_fresh() -> None:
+    """A fresh advert (advert_count moved during the wait) clears the need to pull."""
+    from custom_components.art_ac_strip import _poll_status
+
+    class FakeDevice:
+        address = ADDRESS
+
+        def __init__(self) -> None:
+            self.advert_count = 0
+            self.pulls = 0
+
+        async def async_load_status(self) -> None:
+            self.pulls += 1
+
+    device = FakeDevice()
+
+    async def fake_sleep(_delay: float) -> None:
+        device.advert_count += 1   # an advert arrives during every wait → always fresh
+        if device.advert_count >= 3:
+            raise _StopLoop
+
+    with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
+        with pytest.raises(_StopLoop):
+            await _poll_status(device)  # type: ignore[arg-type]
+    assert device.pulls == 0   # never pulled — adverts kept state fresh
+
+
+async def test_remove_entry_clears_bond(hass: HomeAssistant, mock_ble) -> None:
+    """Removing the device must forget the host's BlueZ bond — no stale pairing left behind."""
+    entry = await setup_integration(hass, mock_ble)
+    with patch("custom_components.art_ac_strip.remove_bond", AsyncMock()) as remove:
+        await hass.config_entries.async_remove(entry.entry_id)
+        await hass.async_block_till_done()
+    remove.assert_awaited_once_with(ADDRESS)

@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import os
 import sys
+import termios
+import tty
 from enum import Enum, auto
 
 from . import ble_client, protocol as proto
@@ -89,9 +91,6 @@ def render(serial: str, mask: int, defaults: proto.Defaults, selected: int) -> s
 
 
 async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
-    import termios
-    import tty
-
     if not sys.stdin.isatty():
         raise RuntimeError("interactive mode needs a terminal")
 

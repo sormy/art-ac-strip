@@ -14,15 +14,19 @@
 #define BLE_HS_ADV_F_DISC_GEN    0x02
 #define BLE_HS_ADV_F_BREDR_UNSUP 0x04
 
+#define BLE_ATT_ERR_INSUFFICIENT_AUTHEN 0x05
 #define BLE_ATT_ERR_REQ_NOT_SUPPORTED  0x06
 #define BLE_ATT_ERR_INSUFFICIENT_RES   0x11
 
 #define BLE_ERR_CONN_REJ_RESOURCES  0x0D
+#define BLE_ERR_REM_USER_CONN_TERM  0x13
 #define BLE_ERR_CONN_TERM_LOCAL     0x16
 
 #define BLE_HS_IO_NO_INPUT_OUTPUT   3
 #define BLE_SM_PAIR_KEY_DIST_ENC    0x01
 #define BLE_SM_PAIR_KEY_DIST_ID     0x02
+
+typedef struct { uint8_t type; uint8_t val[6]; } ble_addr_t;
 
 union ble_store_value;
 

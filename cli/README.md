@@ -103,28 +103,25 @@ port 2 power-on: off   (system default: off)
 
 Unix terminals only (uses the stdlib raw-terminal API; no extra dependency).
 
-## Pairing
+## Pairing / auth
 
-The firmware requires a **bonded (encrypted) link** to read or switch outlets (Just Works pairing).
-On first use, put the strip in pairing mode (medium-hold its button → LED breathes), then run any
-command — the OS pairs and bonds, and later runs reconnect automatically. `scan` needs no pairing.
+Which step you need depends on the firmware's security mode (see [`../docs/SECURITY.md`](../docs/SECURITY.md)):
 
-(If you flashed the firmware with `CONFIG_APP_BLE_SECURITY=open` for bench testing, no pairing is
-needed.)
+- **`bonding_required`** (default): the OS handles it. Medium-hold the button (LED breathes), run any
+  command, and the OS pairs + bonds; later runs reconnect on their own.
+- **`open`**: nothing — anyone can control.
+- **`open+hmac`**: enroll a secret once, then every command authenticates with it automatically:
 
-## Layout
+  ```sh
+  # medium-hold the button first (LED breathes), then:
+  uv run art-ac-strip enroll                 # generates a secret, writes it, saves it locally
+  uv run art-ac-strip enroll --key <64-hex>  # or enroll a key you chose (share it with HASS)
+  uv run art-ac-strip on 2                   # later commands pick the saved secret up automatically
+  ```
 
-```
-cli/
-├── pyproject.toml
-├── Makefile
-├── src/art_ac_strip_cli/
-│   ├── protocol.py     # wire-format mirror of firmware/main/ble_proto.{h,c}; pure
-│   ├── ble_client.py   # bleak wrapper — scan, connect, read/write
-│   ├── cli.py          # argparse commands + rendering
-│   └── __main__.py     # `python -m art_ac_strip_cli`
-└── tests/              # protocol, cli, tui, ble_client (bleak faked)
-```
+  The secret lives in `~/.config/art-ac-strip/secrets.json` (per address). Override per-invocation with
+  `--key <hex>` or `$ART_AC_STRIP_KEY`. `scan` needs no auth in any mode.
+
 
 ## Tests
 
@@ -136,9 +133,3 @@ make coverage       # pytest + ≥95% branch coverage gate on the pure modules
 `protocol`, `cli`, `tui` and `ble_client` are all under the gate — `ble_client` is tested with bleak's
 client/scanner faked. Only `__main__.py` (the `python -m` shim) is omitted.
 
-## Troubleshooting
-
-- **macOS**: first run prompts for Bluetooth permission — grant it to your terminal.
-- **Linux**: needs BlueZ ≥ 5.55; pairing is managed by `bluetoothd`.
-- **No devices found**: confirm the firmware is advertising (`make monitor` in `../firmware` shows
-  `advertising as art-ac-strip-XXXXXX`).

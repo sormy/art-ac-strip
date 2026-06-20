@@ -27,7 +27,9 @@ PROFILE := release
 endif
 
 BUILD_DIR := .build/$(PROFILE)
-SDKCFG := sdkconfig.defaults;sdkconfig.defaults.$(PROFILE)
+# Append EXTRA_SDKCFG=<file> to override config (e.g. a security mode) without touching the
+# committed defaults. Use a distinct BUILD_DIR per override — idf caches sdkconfig per build dir.
+SDKCFG := sdkconfig.defaults;sdkconfig.defaults.$(PROFILE)$(if $(EXTRA_SDKCFG),;$(EXTRA_SDKCFG))
 
 GCOVR := $(ROOT)/.toolchain/venv/bin/gcovr
 # Apple Clang's coverage data needs `llvm-cov gcov`; on Linux, gcc's `gcov` works.
@@ -64,6 +66,9 @@ monitor: ## open serial monitor (Ctrl-] to exit)
 	@echo ">>> monitor $(PROFILE) → $(BUILD_DIR)"
 	$(call idf,idf.py -B $(BUILD_DIR) monitor)
 
+menuconfig: ## interactive config (edits BUILD_DIR/sdkconfig, not the committed defaults)
+	$(call idf,idf.py -B $(BUILD_DIR) -D SDKCONFIG=$(BUILD_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(SDKCFG)" menuconfig)
+
 openocd: ## start openocd against PROFILE's build dir
 	@echo ">>> openocd $(PROFILE) → $(BUILD_DIR)"
 	$(call idf,idf.py -B $(BUILD_DIR) openocd)
@@ -71,10 +76,14 @@ openocd: ## start openocd against PROFILE's build dir
 erase: ## erase flash
 	$(call idf,idf.py -B $(BUILD_DIR) erase-flash)
 
-ota: ## build release + push it over BLE via the cli (ADDRESS=AA:BB:.. optional)
+# OTA always pushes a release image; a per-mode build dir keeps EXTRA_SDKCFG overrides from
+# colliding in idf's per-dir sdkconfig cache.
+OTA_DIR := .build/release$(if $(EXTRA_SDKCFG),-$(notdir $(EXTRA_SDKCFG)))
+OTA_CFG := sdkconfig.defaults;sdkconfig.defaults.release$(if $(EXTRA_SDKCFG),;$(EXTRA_SDKCFG))
+ota: ## build release + push it over BLE via the cli (ADDRESS=, EXTRA_SDKCFG= for a non-default mode)
 	@echo ">>> ota: build release → push over BLE"
-	$(call idf,idf.py -B .build/release -D SDKCONFIG=.build/release/sdkconfig -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.release" build)
-	@cd ../cli && uv run art-ac-strip $(if $(ADDRESS),-a $(ADDRESS),) ota $(ROOT)/.build/release/art-ac-strip.bin
+	$(call idf,idf.py -B $(OTA_DIR) -D SDKCONFIG=$(OTA_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(OTA_CFG)" build)
+	@cd ../cli && uv run art-ac-strip $(if $(ADDRESS),-a $(ADDRESS),) ota $(ROOT)/$(OTA_DIR)/art-ac-strip.bin
 
 clean: ## remove build outputs
 	@rm -rf .build sdkconfig sdkconfig.old

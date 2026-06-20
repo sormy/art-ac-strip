@@ -26,6 +26,13 @@ static int stub_store_write(int obj_type, const union ble_store_value *val) {
 }
 void ble_store_config_init(void) { ble_hs_cfg.store_write_cb = stub_store_write; }
 
+int g_stub_delete_peer_calls = 0;
+int ble_store_util_delete_peer(const ble_addr_t *peer_id_addr) {
+    (void)peer_id_addr;
+    g_stub_delete_peer_calls++;
+    return 0;
+}
+
 // ---- mbuf helpers ----------------------------------------------------------
 int g_stub_mbuf_alloc_fail = 0;
 
@@ -141,6 +148,16 @@ int ble_gap_update_params(uint16_t conn_handle, const struct ble_gap_upd_params 
     (void)conn_handle; (void)p;
     g_stub_update_params_calls++;
     return g_stub_update_params_err;
+}
+int g_stub_conn_bonded = 0;
+int ble_gap_conn_find(uint16_t conn_handle, struct ble_gap_conn_desc *out_desc) {
+    (void)conn_handle;
+    if (out_desc) {
+        struct ble_gap_conn_desc d = {0};
+        d.sec_state.bonded = (uint8_t)g_stub_conn_bonded;
+        *out_desc = d;
+    }
+    return 0;
 }
 
 // ---- ble_svc_gap / ble_svc_gatt -------------------------------------------

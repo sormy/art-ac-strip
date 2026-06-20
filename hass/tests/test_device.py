@@ -1,6 +1,11 @@
 """Unit tests for the device layer: advertisement decode + write payloads."""
 
+import asyncio
+
 import pytest
+from bleak.exc import BleakError
+
+from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from custom_components.art_ac_strip import const, device
 from custom_components.art_ac_strip.device import StripDevice
@@ -14,14 +19,37 @@ class FakeBLEDevice:
 class FakeClient:
     """Records writes and replays a canned status read."""
 
-    def __init__(self, status: int, defaults: bytes = bytes(7)) -> None:
+    def __init__(
+        self,
+        status: int,
+        defaults: bytes = bytes(7),
+        counter: int | None = None,     # set → strip exposes CHR_COUNTER (open+hmac), at this value
+        has_ports: bool = True,         # cleared → simulate incomplete GATT discovery
+    ) -> None:
         self._status = status
         self._defaults = bytes(defaults)
+        self._counter = counter
+        self._has_ports = has_ports
         self.written: list[tuple[str, bytes]] = []
         self.disconnected = False
+        self.is_connected = True        # held-connection model checks this on reuse
 
     async def pair(self) -> bool:
         return True
+
+    class _Services:
+        def __init__(self, has_counter: bool, has_ports: bool) -> None:
+            self._has_counter = has_counter
+            self._has_ports = has_ports
+
+        def get_characteristic(self, uuid: str):
+            if uuid == const.CHR_PORTS:
+                return object() if self._has_ports else None
+            return object() if (self._has_counter and uuid == const.CHR_COUNTER) else None
+
+    @property
+    def services(self) -> "FakeClient._Services":
+        return FakeClient._Services(self._counter is not None, self._has_ports)
 
     async def write_gatt_char(self, uuid: str, payload: bytes, response: bool) -> None:
         self.written.append((uuid, bytes(payload)))
@@ -29,12 +57,22 @@ class FakeClient:
             self._defaults = bytes(payload)
 
     async def read_gatt_char(self, uuid: str) -> bytes:
+        if uuid == const.CHR_COUNTER and self._counter is not None:
+            return self._counter.to_bytes(const.COUNTER_LEN, "little")
         if uuid == const.CHR_DEFAULTS:
             return self._defaults
         return bytes([self._status])
 
+    async def start_notify(self, uuid: str, callback) -> None:
+        # the strip pushes the current value on subscribe (mirrors the firmware notify_initial)
+        if uuid == const.CHR_DEFAULTS:
+            callback(None, bytearray(self._defaults))
+        elif uuid == const.CHR_PORTS:
+            callback(None, bytearray([self._status]))
+
     async def disconnect(self) -> None:
         self.disconnected = True
+        self.is_connected = False
 
 
 @pytest.fixture
@@ -42,8 +80,11 @@ def dev() -> StripDevice:
     return StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")
 
 
-def adv(mask: int | None) -> dict[int, bytes]:
-    return {} if mask is None else {const.ADV_COMPANY_ID: bytes([mask])}
+def adv(mask: int | None, bonding: int = 0) -> dict[int, bytes]:
+    # mfg payload: byte 0 = security mode, byte 1 = status (omitted when mask is None)
+    if mask is None:
+        return {const.ADV_COMPANY_ID: bytes([bonding])}
+    return {const.ADV_COMPANY_ID: bytes([bonding, mask])}
 
 
 def test_initial_state_unknown(dev: StripDevice) -> None:
@@ -106,13 +147,14 @@ def fake_connect(monkeypatch):
     return make
 
 
-async def test_set_port_on_writes_payload_and_reads_back(dev, fake_connect) -> None:
+async def test_set_port_writes_payload_and_holds_connection(dev, fake_connect) -> None:
     fake_connect(0b000100)
     await dev.set_port(2, True)
     client = fake_connect.holder["client"]
     assert client.written == [(const.CHR_PORTS, bytes([const.OP_SET_PORT, 2, 1]))]
+    assert not client.disconnected            # held for reuse, not dropped per command
+    await dev.async_shutdown()                # released (and idle timer cancelled) on shutdown
     assert client.disconnected
-    assert dev.mask == 0b000100
 
 
 async def test_set_port_off_payload(dev, fake_connect) -> None:
@@ -131,14 +173,12 @@ async def test_all_on_payload(dev, fake_connect) -> None:
     fake_connect(const.PORTS_MASK_ALL)
     await dev.all_on()
     assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_ON, 0, 0])
-    assert dev.mask == const.PORTS_MASK_ALL
 
 
 async def test_all_off_payload(dev, fake_connect) -> None:
     fake_connect(0)
     await dev.all_off()
     assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_OFF, 0, 0])
-    assert dev.mask == 0
 
 
 def test_default_port_count(dev: StripDevice) -> None:
@@ -153,10 +193,37 @@ def patch_connect(monkeypatch, client: FakeClient) -> None:
     monkeypatch.setattr(device, "establish_connection", _connect)
 
 
+async def test_control_signs_command_against_counter(monkeypatch) -> None:
+    secret = bytes(range(32))
+    client = FakeClient(0, counter=41)                          # strip's current replay counter
+    patch_connect(monkeypatch, client)
+    dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123", secret)
+    await dev.set_port(0, True)
+    command = bytes([const.OP_SET_PORT, 0, 1])
+    assert (const.CHR_PORTS, device.sign_command(secret, 42, command)) in client.written  # resumes at +1
+
+
+async def test_control_without_key_fails_fast(monkeypatch) -> None:
+    client = FakeClient(0, counter=0)                           # strip offers CHR_COUNTER...
+    patch_connect(monkeypatch, client)
+    dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")   # ...but we hold no key
+    with pytest.raises(ConfigEntryAuthFailed):                  # readable, triggers reauth
+        await dev.set_port(0, True)
+    assert not any(uuid == const.CHR_PORTS for uuid, _ in client.written)
+
+
+async def test_read_defaults_without_key_is_allowed(monkeypatch) -> None:
+    client = FakeClient(0, defaults=bytes(7), counter=0)        # counter char present
+    patch_connect(monkeypatch, client)
+    dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")   # no key, but a read signs nothing
+    await dev.async_load_defaults()                            # must not raise
+    assert dev.defaults is not None
+
+
 async def test_read_defaults_sets_count_and_policies(dev, monkeypatch) -> None:
     # 1 system byte (LAST_STATE) + 8 per-port bytes → 8 ports.
     patch_connect(monkeypatch, FakeClient(0, defaults=bytes([2, 1, 0, 3, 3, 3, 3, 2, 1])))
-    await dev.async_read_defaults()
+    await dev.async_load_defaults()
     assert dev.port_count == 8
     assert dev.defaults is not None
     assert dev.defaults.system == 2
@@ -166,8 +233,8 @@ async def test_read_defaults_sets_count_and_policies(dev, monkeypatch) -> None:
 async def test_set_port_default_uses_cached_defaults(dev, monkeypatch) -> None:
     client = FakeClient(0, defaults=bytes([1, 0, 0, 0, 0, 0, 0]))
     patch_connect(monkeypatch, client)
-    await dev.async_read_defaults()  # cache populated; set must not re-read
-    await dev.set_port_default(2, const.PORT_POLICY_OPTIONS["Strip default"])
+    await dev.async_load_defaults()  # cache populated; set must not re-read
+    await dev.set_port_default(2, const.PORT_POLICY_OPTIONS["Default"])
     assert client.written[-1] == (const.CHR_DEFAULTS, bytes([1, 0, 0, 3, 0, 0, 0]))
     assert dev.defaults is not None
     assert dev.defaults.per_port[2] == 3
@@ -184,7 +251,7 @@ async def test_set_system_default_reads_first_when_unknown(dev, monkeypatch) -> 
 async def test_set_system_default_uses_cached_defaults(dev, monkeypatch) -> None:
     client = FakeClient(0, defaults=bytes([0, 1, 2, 0, 0, 0, 0]))
     patch_connect(monkeypatch, client)
-    await dev.async_read_defaults()  # cache populated; set must not re-read
+    await dev.async_load_defaults()  # cache populated; set must not re-read
     await dev.set_system_default(const.SYSTEM_POLICY_OPTIONS["On"])
     assert client.written[-1] == (const.CHR_DEFAULTS, bytes([1, 1, 2, 0, 0, 0, 0]))
     assert dev.defaults is not None
@@ -200,18 +267,129 @@ async def test_set_port_default_reads_first_when_unknown(dev, monkeypatch) -> No
     assert dev.defaults.per_port[0] == 1
 
 
-async def test_disconnect_runs_even_if_read_fails(dev, monkeypatch) -> None:
+async def test_incomplete_discovery_fails_fast(dev, monkeypatch) -> None:
+    # Link dropped mid-discovery: control characteristic absent → raise, never misread
+    # as "open" and add a dead device. Guards every op (here: detect).
+    patch_connect(monkeypatch, FakeClient(0, has_ports=False))
+    with pytest.raises(BleakError):
+        await dev.async_detect_mode()
+
+
+async def test_detect_mode_hmac_when_counter_char_present(dev, monkeypatch) -> None:
+    patch_connect(monkeypatch, FakeClient(0, counter=0))
+    assert await dev.async_detect_mode() == "hmac"
+
+
+async def test_detect_mode_open_when_no_counter_char(dev, monkeypatch) -> None:
+    # no counter char → open (bonding is detected from the advert, never here)
+    patch_connect(monkeypatch, FakeClient(0))
+    assert await dev.async_detect_mode() == "open"
+
+
+def test_advert_requires_bonding() -> None:
+    from custom_components.art_ac_strip.device import advert_requires_bonding
+
+    assert advert_requires_bonding({const.ADV_COMPANY_ID: bytes([1, 0])}) is True
+    assert advert_requires_bonding({const.ADV_COMPANY_ID: bytes([0, 5])}) is False
+    assert advert_requires_bonding({}) is False
+
+
+async def test_load_status_sets_mask(dev, monkeypatch) -> None:
+    # async_load_status SUBSCRIBES; the strip pushes the current mask on subscribe (never a read).
+    patch_connect(monkeypatch, FakeClient(0b0101))
+    await dev.async_load_status()
+    assert dev.mask == 0b0101
+
+
+async def test_load_status_subscribes_once_per_connection(dev, monkeypatch) -> None:
+    """Re-loading on a held connection must not re-subscribe — that's what keeps the 10 s poll cheap."""
+    client = FakeClient(0b0011)
+    subscribes = 0
+    real = client.start_notify
+
+    async def counting(uuid, cb):
+        nonlocal subscribes
+        if uuid == const.CHR_PORTS:
+            subscribes += 1
+        await real(uuid, cb)
+
+    client.start_notify = counting  # type: ignore[method-assign]
+    patch_connect(monkeypatch, client)
+    await dev.async_load_status()
+    await dev.async_load_status()
+    assert subscribes == 1
+    assert dev.mask == 0b0011
+
+
+async def test_failed_write_drops_the_connection(dev, monkeypatch) -> None:
     client = FakeClient(0)
 
-    async def boom(_uuid):
-        raise RuntimeError("read failed")
+    async def boom(_uuid, _payload, response):
+        raise BleakError("write failed")
 
-    client.read_gatt_char = boom  # type: ignore[method-assign]
+    client.write_gatt_char = boom  # type: ignore[method-assign]
 
     async def _connect(_cls, _ble, _name, **_kw):
+        client.is_connected = True   # re-established each retry attempt
         return client
 
     monkeypatch.setattr(device, "establish_connection", _connect)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(BleakError):                  # exhausts retries, then raises
         await dev.all_off()
+    assert client.disconnected                       # dead link is dropped, not held
+
+
+def _patch_silent_subscribe(monkeypatch, client: FakeClient) -> None:
+    """start_notify succeeds but the strip never pushes the initial value → the wait stalls."""
+    async def silent(_uuid, _cb):
+        return
+
+    client.start_notify = silent       # type: ignore[method-assign]
+
+    async def _connect(_cls, _ble, _name, **_kw):
+        client.is_connected = True     # re-established on each retry
+        return client
+
+    monkeypatch.setattr(device, "establish_connection", _connect)
+
+
+async def test_stalled_subscribe_clears_the_connection(dev, monkeypatch) -> None:
+    """If the initial notify never arrives, the load must drop the link (not hang forever)."""
+    monkeypatch.setattr(device, "READ_TIMEOUT", 0.01)
+    client = FakeClient(0)
+    _patch_silent_subscribe(monkeypatch, client)
+    with pytest.raises(BleakError):                  # exhausts retries, then raises "timed out"
+        await dev.async_load_defaults()
+    assert client.disconnected
+
+
+async def test_external_cancel_mid_load_clears_the_connection(dev, monkeypatch) -> None:
+    """An outer cancellation while waiting for the initial notify must still clear the link."""
+    client = FakeClient(0)
+    _patch_silent_subscribe(monkeypatch, client)
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.02):
+            await dev.async_load_defaults()
+    assert client.disconnected
+
+
+async def test_bond_times_out_instead_of_hanging(dev, monkeypatch) -> None:
+    """A stalled pair during setup must time out and drop the link, not hang the config flow."""
+    monkeypatch.setattr(device, "BOND_TIMEOUT", 0.01)
+    monkeypatch.setattr(device.sys, "platform", "darwin")   # skip the BlueZ agent path
+    client = FakeClient(0)
+
+    async def hang_pair() -> bool:
+        await asyncio.sleep(10)
+        return True
+
+    client.pair = hang_pair  # type: ignore[method-assign]
+
+    async def _connect(_cls, _ble, _name, **_kw):
+        client.is_connected = True
+        return client
+
+    monkeypatch.setattr(device, "establish_connection", _connect)
+    with pytest.raises(TimeoutError):
+        await dev.async_bond()
     assert client.disconnected

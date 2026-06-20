@@ -4,34 +4,94 @@ Exposes the six outlets of an [art-ac-strip](../README.md) as Home Assistant **s
 over BLE.
 
 - Auto-discovered by name (`art-ac-strip-*`).
-- State comes from the advertised status byte — no BLE connection is held open. A short connection
-  is opened only to switch an outlet.
+- State comes from the advertised status byte — no connection is needed to read it. Control opens a
+  connection and reuses it for follow-up commands, dropping it after ~30 s idle and retrying
+  transient drops.
 - Talks through Home Assistant's own Bluetooth (local adapter or ESPHome proxy).
 - Uses only stable HA APIs, so it survives HA updates.
 
 ## Requirements
 
 - Home Assistant 2026.1+ with the Bluetooth integration set up.
-- Control needs a **bonded** link (firmware default `bonding_required`). Home Assistant cannot
-  initiate BLE pairing, so you must bond the strip to the host's Bluetooth adapter **once, before
-  adding it** — see [Bonding](#bonding) below. This needs a **local adapter** (not an ESPHome proxy,
-  which can't carry bonding). For a proxy-only setup, build the firmware with
-  `CONFIG_APP_BLE_SECURITY=open`. See [docs/BLE.md](../docs/BLE.md).
+- One of the strip's security modes (see [docs/SECURITY.md](../docs/SECURITY.md)):
+  - **`bonding_required`** — the firmware **default** and the strongest mode: a one-time bond, done
+    right in the setup flow (the integration bonds natively — no `bluetoothctl`, no `make bond`). The
+    bond stays on one controller and can't roam, so for a strip that moves between adapters/proxies,
+    bond each — read [Bonding](#bonding-bonding_required-firmware-only).
+  - **`open+hmac`** — opt-in: plaintext link gated by an HMAC key, so **no bonding** and it roams
+    freely across adapters and ESPHome proxies. Enroll a key once with the CLI, paste it at setup.
+  - **`open`** — no auth, no key; anyone in range can switch outlets. Bench/trusted only. Just add
+    it.
 
-## Bonding
+## Setting the key (`open+hmac`)
 
-Run **once** before adding the integration. Requires SSH access to the HA host with key auth (no
-password), and `bluetoothctl` on the host (present on HA OS).
+An `open+hmac` strip won't switch outlets until it knows a shared secret. Enroll one with the CLI
+(hold the strip's button so the LED breathes, then `art-ac-strip enroll`), and paste the **same
+hex** into the **Key** field when you add the integration. That's it — no `make bond`, no
+`bluetoothctl`.
+
+If you add the integration without the key (or with a stale one), control fails and HA pops a
+**re-authenticate** dialog asking for it — paste the key there and you're set.
+
+## Bonding (`bonding_required` — the default)
+
+> The default firmware. (Built `open+hmac` or `open` instead? Use the key / just-add notes above and
+> skip this section.)
+
+Adding a `bonding_required` strip shows a **Bond** dialog. Hold the strip's button ~2 s (LED
+breathes, opens the 60 s pairing window) and submit; the integration registers a Just-Works agent on
+the host's BlueZ and pairs. If the host already holds the bond (e.g. a re-add), setup skips straight
+to adding — no pairing screen. Bonds persist across reboots; a factory reset wipes the strip's bonds.
+
+Roaming across controllers:
+
+- **One fixed adapter → bond once, done.** If the strip sits in one place reached best by a single
+  adapter, the bond from setup is all you need. No re-pairing, ever.
+- **Multiple adapters / proxies → bond each.** A bond is per-controller: the link key lives on the
+  adapter (or ESPHome proxy — presumed, untested) that paired, and HA routes by signal strength with
+  no per-device pinning. So if the strip or an adapter moves and HA picks a controller that isn't
+  bonded, control fails. To make roaming work, bond **every** controller that can reach the strip:
+  move the strip near each one, **⋮ → Reconfigure**, repeat. Once all are bonded, any of them takes
+  over seamlessly.
+- (`open+hmac` needs none of this — the key rides each command, so it roams across every adapter and
+  proxy after a single enrollment.)
+
+**Re-pairing in place** — **⋮ → Reconfigure**, hold the strip's button until the LED breathes, then
+submit. It re-establishes the credential **in place** — keeping the device, its entities, and
+automations — and never re-asks for the key. When you need it:
+
+- **bonding** — after a factory reset, or to bond another adapter for roaming (above). Clears the
+  stale host bond and re-pairs.
+- **open+hmac** — only after a factory reset (which wipes the strip's key table); re-enrolls the key
+  the integration already holds. Not needed for roaming — it roams without bonding.
+
+(Removing and re-adding the device also works.)
+
+Fallback if HA can't pair on your host — bond over SSH (needs key-auth SSH and `bluetoothctl`):
 
 ```sh
 make bond              # uses HOST=root@homeassistant; auto-detects the strip
 # make bond MAC=40:4C:CA:F4:E5:A2   # if auto-detect can't find it
 ```
 
-When prompted, **hold the strip's button ~2 s** so the LED breathes (opens the 60 s pairing window);
-the script registers a Just-Works agent and retries `pair` + `trust` until the bond sticks. `trust`
-makes BlueZ reconnect automatically, and the bond persists across reboots. A firmware factory-reset
-wipes bonds — re-run `make bond` if you reset the strip.
+### Private status (optional)
+
+The strip advertises its outlet on/off state so any scanner reads it without connecting — handy, but
+on a bonded (encrypted) strip it leaks the very state the link is meant to protect. Build the
+firmware with the advert off to keep state private (the flag is general, but privacy matters most
+here):
+
+```sh
+# firmware sdkconfig (or an EXTRA_SDKCFG overlay)
+CONFIG_APP_ADV_STATUS_BYTE=n
+```
+
+This integration still tracks state with the advert off — it **subscribes** to `CHR_PORTS` notify
+over the connection instead of reading from the advert, so switches refresh on every change (the
+strip pushes the current value on subscribe, then each change after). The CLI is the same: `subscribe`
+streams the live notifications. No advert, no leak. (Default is on — fast, no connection needed; turn
+it off only when you want the privacy. Notify, not a read: a read of an encrypted char on an unbonded
+link wedges BlueZ, so the integration never reads — it subscribes.)
 
 ## Install (manual)
 
@@ -40,7 +100,7 @@ Run on the Home Assistant host, from your config directory (the one with `config
 ```sh
 cd /config   # or wherever configuration.yaml lives
 mkdir -p custom_components
-git clone --depth 1 --filter=blob:none --sparse https://github.com/art-sormy/art-ac-strip /tmp/art-ac-strip
+git clone --depth 1 --filter=blob:none --sparse https://github.com/sormy/art-ac-strip /tmp/art-ac-strip
 git -C /tmp/art-ac-strip sparse-checkout set hass/custom_components/art_ac_strip
 cp -r /tmp/art-ac-strip/hass/custom_components/art_ac_strip custom_components/
 rm -rf /tmp/art-ac-strip
@@ -56,7 +116,7 @@ Re-pull the folder, overwriting the installed copy, then restart:
 
 ```sh
 cd /config
-git clone --depth 1 --filter=blob:none --sparse https://github.com/art-sormy/art-ac-strip /tmp/art-ac-strip
+git clone --depth 1 --filter=blob:none --sparse https://github.com/sormy/art-ac-strip /tmp/art-ac-strip
 git -C /tmp/art-ac-strip sparse-checkout set hass/custom_components/art_ac_strip
 rm -rf custom_components/art_ac_strip
 cp -r /tmp/art-ac-strip/hass/custom_components/art_ac_strip custom_components/
@@ -94,30 +154,55 @@ make coverage   # tests + ≥95% gate across all modules
 
 ## Debugging
 
-Enable debug logging by adding to `configuration.yaml` and restarting:
+**Live, no restart** — _Developer Tools → Actions_, call `logger.set_level`:
+
+```yaml
+action: logger.set_level
+data:
+  custom_components.art_ac_strip: debug
+  bleak.backends.bluezdbus.client: debug   # BlueZ ReadValue/WriteValue + InProgress retries
+```
+
+**Persistent** — add to `configuration.yaml` and restart:
 
 ```yaml
 logger:
   logs:
     custom_components.art_ac_strip: debug
+    bleak.backends.bluezdbus.client: debug
     habluetooth: info
 ```
 
-This logs each connection and outlet write (`connecting` / `connected` / `writing ports …` /
-`ports now …` / `disconnected`). Watch the log over SSH:
+What you'll see (all `debug`, except failures which are `warning`):
+
+- **Setup** — `detected mode <m>`, `already bonded, skipping pairing`, `bonded`, `key enrolled`,
+  `reconfigure detected mode …` / `re-bonded` / `re-enrolled key`.
+- **Runtime** — `connecting` → `connected [open+hmac signing | open+hmac (no key) | open/bonded]`,
+  `writing ports …`, `disconnected`, `op timed out (n/3)`.
+- **Background state** — `power-on defaults loaded` (selects populate, logged once), and
+  `status poll failing (no advert)` (logged once per outage, not every tick).
+
+Watch it over SSH:
 
 ```sh
-ssh root@homeassistant 'ha core logs -f' | grep -iE 'art_ac_strip|d05e|bleak'
+ssh root@homeassistant 'ha core logs -f' | grep -iE 'art_ac_strip|d05e|bleak|InProgress'
 ```
 
 Common failures:
 
-- `Remote peer disconnected` / `insufficient authentication` on a read or write — the strip isn't
-  bonded. Run `make bond` (see [Bonding](#bonding)).
+- `insufficient authentication` on a write — `open+hmac` strip with a missing/wrong key. HA should
+  prompt to re-authenticate; enter the enrolled key (see
+  [Setting the key](#setting-the-key-openhmac)). On a `bonding_required` strip it instead means no
+  bond — re-add the integration to bond.
 - `TimeoutError` / `could not connect` — out of range, or the host's adapter is busy. Move closer,
   or check no other client holds the connection.
 - Switches stay `unavailable` — no status advert reaching HA (check the adapter, or that the
   firmware has `CONFIG_APP_ADV_STATUS_BYTE` enabled).
+- **(Bonding) re-add/re-bond fails — control dead, reads stuck** — after removing a
+  `bonding_required` device, adding it back may leave reads wedged (`org.bluez.Error.InProgress`):
+  BlueZ can keep an interrupted read pending and never clears it on reconnect. **Power-cycle the
+  whole Home Assistant host** (not just the integration or `ha core restart` — bluetoothd lives in
+  the host) to clear it, then re-add. See [bluez#21](https://github.com/bluez/bluez/issues/21).
 
 ## Entities
 
@@ -129,5 +214,5 @@ Common failures:
   follow.
 
 The outlet count is chosen during setup (default 6, max 8). Select values are read from the
-`defaults` characteristic once bonded; power-on policy changes take effect on the next power-up, not
-immediately.
+`defaults` characteristic on first connect; power-on policy changes take effect on the next
+power-up, not immediately.

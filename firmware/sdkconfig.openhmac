@@ -1,0 +1,5 @@
+# Build the open+hmac security mode — plaintext link, control writes signed (overrides the
+# bonding_required default). HMAC is off by default now, so enable it explicitly.
+# Usage: make release flash EXTRA_SDKCFG=sdkconfig.openhmac BUILD_DIR=.build/openhmac
+CONFIG_APP_BLE_SECURITY_OPEN=y
+CONFIG_APP_BLE_HMAC_AUTH=y

@@ -1,3 +1,4 @@
+import argparse
 import asyncio
 import contextlib
 
@@ -45,6 +46,9 @@ class FakeStrip:
     async def read_defaults(self) -> proto.Defaults:
         return proto.Defaults(list(self.defaults.per_port), self.defaults.system)
 
+    async def enroll(self, secret: bytes) -> None:
+        self.calls.append(("enroll", bytes(secret)))
+
     # Validate inputs through the proto encoders exactly like the real StripClient,
     # so bad ports/masks raise here as they would on the wire.
     async def set_port(self, port: int, on: bool) -> None:
@@ -77,7 +81,7 @@ def strip(monkeypatch) -> FakeStrip:
     s = FakeStrip()
 
     @contextlib.asynccontextmanager
-    async def fake_connect(address: str):
+    async def fake_connect(address: str, secret: bytes | None = None, *, require_auth: bool = False):
         yield s
 
     monkeypatch.setattr(ble_client, "connect", fake_connect)
@@ -190,7 +194,7 @@ def test_bad_mask_returns_error(strip, capsys) -> None:
 
 def test_connect_error_returns_1(monkeypatch, capsys) -> None:
     @contextlib.asynccontextmanager
-    async def boom(address: str):
+    async def boom(address: str, secret: bytes | None = None, *, require_auth: bool = False):
         raise RuntimeError("connect failed")
         yield  # pragma: no cover
 
@@ -329,3 +333,68 @@ def test_ui_command_dispatches(strip, monkeypatch) -> None:
     monkeypatch.setattr(tui, "run", fake_run)
     assert cli.main(["-a", "AA", "ui"]) == 0
     assert seen == [strip]
+
+
+# ---- open+hmac: secret resolution + enroll ---------------------------------
+
+def _args(**kw):
+    return argparse.Namespace(**kw)
+
+
+def test_resolve_secret_prefers_key_flag(monkeypatch) -> None:
+    monkeypatch.setenv("ART_AC_STRIP_KEY", "bb" * 32)
+    monkeypatch.setattr(cli.keystore, "load", lambda _a: b"\xcc" * 32)
+    assert cli._resolve_secret(_args(key="aa" * 32), "AA") == b"\xaa" * 32
+
+
+def test_resolve_secret_falls_back_to_env(monkeypatch) -> None:
+    monkeypatch.setenv("ART_AC_STRIP_KEY", "bb" * 32)
+    monkeypatch.setattr(cli.keystore, "load", lambda _a: b"\xcc" * 32)
+    assert cli._resolve_secret(_args(key=None), "AA") == b"\xbb" * 32
+
+
+def test_resolve_secret_falls_back_to_keystore(monkeypatch) -> None:
+    monkeypatch.delenv("ART_AC_STRIP_KEY", raising=False)
+    monkeypatch.setattr(cli.keystore, "load", lambda _a: b"\xcc" * 32)
+    assert cli._resolve_secret(_args(key=None), "AA") == b"\xcc" * 32
+
+
+def test_resolve_secret_none_when_unknown(monkeypatch) -> None:
+    monkeypatch.delenv("ART_AC_STRIP_KEY", raising=False)
+    monkeypatch.setattr(cli.keystore, "load", lambda _a: None)
+    assert cli._resolve_secret(_args(key=None), "AA") is None
+
+
+def test_enroll_writes_secret_and_saves(strip, monkeypatch) -> None:
+    saved = {}
+    monkeypatch.setattr(cli.keystore, "save", lambda addr, sec: saved.update(addr=addr, sec=sec))
+    key = "ab" * 32
+    assert cli.main(["-a", "AA", "--key", key, "enroll"]) == 0
+    assert ("enroll", bytes.fromhex(key)) in strip.calls
+    assert saved == {"addr": "AA", "sec": bytes.fromhex(key)}
+
+
+def test_enroll_generates_when_no_key(strip, monkeypatch) -> None:
+    saved = {}
+    monkeypatch.setattr(cli.keystore, "save", lambda addr, sec: saved.update(sec=sec))
+    assert cli.main(["-a", "AA", "enroll"]) == 0
+    assert len(saved["sec"]) == proto.AUTH_SECRET_LEN          # a fresh random secret was made
+    assert ("enroll", saved["sec"]) in strip.calls
+
+
+def test_enroll_table_full_message(strip, monkeypatch, capsys) -> None:
+    async def boom(secret):
+        raise RuntimeError("Insufficient Resources (0x11)")
+    strip.enroll = boom
+    monkeypatch.setattr(cli.keystore, "save", lambda *a: None)
+    assert cli.main(["-a", "AA", "enroll"]) == 1
+    assert "key table is full" in capsys.readouterr().err
+
+
+def test_enroll_generic_failure_hints_button(strip, monkeypatch, capsys) -> None:
+    async def boom(secret):
+        raise RuntimeError("disconnected")
+    strip.enroll = boom
+    monkeypatch.setattr(cli.keystore, "save", lambda *a: None)
+    assert cli.main(["-a", "AA", "enroll"]) == 1
+    assert "hold the button" in capsys.readouterr().err

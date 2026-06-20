@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import StripConfigEntry
@@ -32,17 +31,14 @@ class _PolicySelect(SelectEntity):
     """Shared base: maps policy bytes to/from option labels."""
 
     _attr_has_entity_name = True
+    _attr_icon = "mdi:power"        # power-on policy
 
     def __init__(self, device: StripDevice, options: dict[str, int]) -> None:
         self._device = device
         self._options = options
         self._labels = {value: label for label, value in options.items()}
         self._attr_options = list(options)
-        self._attr_device_info = DeviceInfo(
-            connections={(CONNECTION_BLUETOOTH, device.address)},
-            name=device.name,
-            manufacturer="art-ac-strip",
-        )
+        self._attr_device_info = device.device_info
 
     def _policy(self) -> int | None:  # overridden per entity
         return None
@@ -80,7 +76,7 @@ class PortDefaultSelect(_PolicySelect):
 
 
 class SystemDefaultSelect(_PolicySelect):
-    """Strip-level power-on policy that "Strip default" outlets follow."""
+    """Strip-level power-on policy that "Default" outlets follow."""
 
     def __init__(self, device: StripDevice) -> None:
         super().__init__(device, SYSTEM_POLICY_OPTIONS)

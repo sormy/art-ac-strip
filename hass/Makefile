@@ -25,12 +25,16 @@ coverage: ## Tests + coverage gate (≥95%, whole integration)
 bond: ## Bond the strip to the HA host adapter (open pairing window first; MAC= optional)
 	ssh $(HOST) "bash -s -- $(MAC)" < scripts/bond.sh
 
+unbond: ## Remove the strip's bond/trust/cache from the HA host adapter — also clears stale GATT (MAC= optional)
+	ssh $(HOST) "bash -s -- $(MAC)" < scripts/unbond.sh
+
 deploy: ## Copy the integration to a remote HA host (HOST=, CONFIG=) and restart
 	ssh $(HOST) "rm -rf $(CONFIG)/$(COMPONENT) && mkdir -p $(CONFIG)/$(COMPONENT)"
-	scp -r $(COMPONENT)/. $(HOST):$(CONFIG)/$(COMPONENT)/
+	tar -C $(COMPONENT) --exclude='__pycache__' --exclude='*.pyc' -cf - . \
+		| ssh $(HOST) "tar -C $(CONFIG)/$(COMPONENT) -xf -"
 	ssh $(HOST) "ha core restart" || echo "Restart HA manually (no 'ha' CLI on host)"
 
 clean: ## Drop caches
 	rm -rf .pytest_cache .coverage htmlcov
 
-.PHONY: help sync test coverage clean deploy
+.PHONY: help sync test coverage clean deploy bond unbond

@@ -26,27 +26,24 @@ async def test_switch_unavailable_without_advert(hass: HomeAssistant, mock_ble) 
     assert hass.states.get("switch.art_ac_strip_f4e5a2_outlet_1").state == STATE_UNAVAILABLE
 
 
-async def test_turn_on_writes_and_updates(hass: HomeAssistant, mock_ble) -> None:
+async def test_turn_on_writes_command(hass: HomeAssistant, mock_ble) -> None:
+    # State display is advert-driven (test_switch_state_from_advert); here we only check the write.
     await setup_integration(hass, mock_ble, mask=0)
-    client = mock_ble
     await hass.services.async_call(
         "switch",
         SERVICE_TURN_ON,
         {ATTR_ENTITY_ID: "switch.art_ac_strip_f4e5a2_outlet_3"},
         blocking=True,
     )
-    assert (CHR_PORTS, bytes([OP_SET_PORT, 2, 1])) in client.written
-    assert hass.states.get("switch.art_ac_strip_f4e5a2_outlet_3").state == STATE_ON
+    assert (CHR_PORTS, bytes([OP_SET_PORT, 2, 1])) in mock_ble.written
 
 
-async def test_turn_off_writes_and_updates(hass: HomeAssistant, mock_ble) -> None:
+async def test_turn_off_writes_command(hass: HomeAssistant, mock_ble) -> None:
     await setup_integration(hass, mock_ble, mask=0b111111)
-    client = mock_ble
     await hass.services.async_call(
         "switch",
         SERVICE_TURN_OFF,
         {ATTR_ENTITY_ID: "switch.art_ac_strip_f4e5a2_outlet_1"},
         blocking=True,
     )
-    assert (CHR_PORTS, bytes([OP_SET_PORT, 0, 0])) in client.written
-    assert hass.states.get("switch.art_ac_strip_f4e5a2_outlet_1").state == STATE_OFF
+    assert (CHR_PORTS, bytes([OP_SET_PORT, 0, 0])) in mock_ble.written

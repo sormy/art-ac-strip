@@ -5,6 +5,7 @@
 #include <nvs_flash.h>
 #include <sdkconfig.h>
 
+#include "auth.h"
 #include "ble.h"
 #include "button.h"
 #include "button_sm.h"
@@ -29,7 +30,7 @@ static void nvs_bootstrap(void) {
 
 static void on_button_gesture(button_gesture_t gesture) {
     switch (gesture) {
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#if APP_BLE_ENROLLMENT_WINDOW
     case BTN_SHORT:
 #if CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS
         if (ble_pairing_open()) ble_cancel_pairing();   // otherwise a short press does nothing
@@ -47,7 +48,7 @@ static void on_button_gesture(button_gesture_t gesture) {
         break;
     case BTN_FACTORY:
         ESP_LOGW(TAG, "factory reset");
-        (void)config_factory_reset();      // LED already breathing from BTN_ARMED_FACTORY
+        ESP_ERROR_CHECK_WITHOUT_ABORT(config_factory_reset());   // never silently leave storage intact
         esp_restart();
         break;
     default:
@@ -66,6 +67,9 @@ void app_main(void) {
     ESP_LOGI(TAG, "boot");
 
     ESP_ERROR_CHECK(config_init());
+#if CONFIG_APP_BLE_HMAC_AUTH
+    ESP_ERROR_CHECK(auth_init());    // load enrolled secrets before BLE comes up
+#endif
     ESP_ERROR_CHECK(ports_init());   // resolve default/last state, then drive relays to it
 
     ESP_ERROR_CHECK(ota_init());     // confirm a pending image; cache version for the BLE char

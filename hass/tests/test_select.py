@@ -16,7 +16,7 @@ from tests.helpers import setup_integration
 OUTLET1 = "select.art_ac_strip_f4e5a2_outlet_1_power_on"
 SYSTEM = "select.art_ac_strip_f4e5a2_default_power_on"
 
-# byte 0 = system policy On; per-port = Off, On, Last state, Strip default, ...
+# byte 0 = system policy On; per-port = Off, On, Last state, Default, ...
 DEFAULTS = bytes([1, 0, 1, 2, 3, 3, 3])
 
 
@@ -35,11 +35,11 @@ async def test_select_outlet_option_writes(hass: HomeAssistant, mock_ble) -> Non
     await hass.services.async_call(
         SELECT_DOMAIN,
         SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: OUTLET1, ATTR_OPTION: "Strip default"},
+        {ATTR_ENTITY_ID: OUTLET1, ATTR_OPTION: "Default"},
         blocking=True,
     )
     assert (CHR_DEFAULTS, bytes([1, 3, 1, 2, 3, 3, 3])) in mock_ble.written
-    assert hass.states.get(OUTLET1).state == "Strip default"
+    assert hass.states.get(OUTLET1).state == "Default"
 
 
 async def test_select_system_option_writes(hass: HomeAssistant, mock_ble) -> None:

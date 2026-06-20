@@ -1,5 +1,7 @@
 # art-ac-strip
 
+<img src="logo.png" alt="art-ac-strip" width="256px" align="left" style="padding: 1em">
+
 **A power strip that does exactly one thing and refuses to phone home about it.** No Wi-Fi, no
 cloud, no Thread, no Matter, no monthly "smart home" newsletter — just Bluetooth and a relay that
 clicks when you tell it to. The best part is no part: nothing to subscribe to, nothing to go down at
@@ -24,25 +26,25 @@ strip that takes orders only from devices in your own home — over a protocol y
 Total time: under an hour. Total cloud dependencies afterward: zero. Total feelings hurt: one Tuya
 module's.
 
-Somewhere in a warehouse, a Tuya CB2S wifi chip sits soldered to a power strip, blissfully unaware
-that you are coming for it with a desoldering iron and a NimBLE GATT vendetta.
-
 **Donor strip, 3 steps:** desolder the stock module → flash the XIAO over USB → wire it to the same
 pads. Done. (Meter the pads first, unless you enjoy surprises —
 [`docs/HARDWARE.md`](docs/HARDWARE.md).)
 
 ## What to buy
 
+> Somewhere in a warehouse, a Tuya CB2S wifi chip sits soldered to a power strip, blissfully unaware
+> that you are coming for it with a desoldering iron and a NimBLE GATT vendetta.
+
 The **reference donor** is the **Yozisital** 8-outlet station (Amazon
 [`B0DZWLRKGW`](https://www.amazon.com/dp/B0DZWLRKGW)) — 6 smart outlets, 2 always-on, 2 USB-C, 2
-USB-A, running a Tuya **CB2S** module that's begging to be evicted. It's the one strip we've
-actually cut open and documented end to end, so the wiring just works.
+USB-A, running a Tuya **CB2S** module that's begging to be evicted. It's the one strip actually cut
+open and documented end to end, so the wiring just works.
 
 Any **6-relay strip with one LED and one button** comes along quietly with minor tweaks — relay
 GPIOs in `firmware/main/pins.h`, relay/LED polarity in Kconfig/`led.c`. A different outlet count
 needs the firmware's `PORTS_COUNT` **and** matching `RELAY_GPIO[]`, plus the CLI's `PORTS_COUNT`
-(`cli/…/protocol.py`) — capped at 8, because the status byte is exactly one byte and we refuse to
-apologise for it. Details: [`docs/HARDWARE.md`](docs/HARDWARE.md).
+(`cli/…/protocol.py`) — capped at 8, because the status byte is exactly one byte — no apologies.
+Details: [`docs/HARDWARE.md`](docs/HARDWARE.md).
 
 ## Quick start
 
@@ -57,18 +59,21 @@ Boxed strip → couch-controlled outlets, five steps:
    cd firmware && make bootstrap && make release flash
    ```
 
-3. **Pair** — hold the button till the LED breathes, connect. (Hold _too_ long and you factory-reset
-   a strip you've never used. Pace yourself.)
+3. **Pair it** — the default firmware is `bonding_required`: hold the button till the LED breathes
+   (don't oversell it to a factory reset), then let your OS or Home Assistant bond. No key, no enroll.
 
-4. **Boss it around:**
+   (Built `open+hmac` instead? Hold the button and hand it a secret — `cd cli && make sync` then
+   `uv run art-ac-strip enroll` generates a key and saves it locally. See
+   [`docs/SECURITY.md`](docs/SECURITY.md).)
+
+4. **Boss it around** — later commands reuse the saved key automatically:
 
    ```sh
-   cd cli && make sync
    uv run art-ac-strip ui     # arrow-key control
    ```
 
-   Home Assistant finds it on its own ([`hass/`](hass/)); rolling your own client?
-   [`docs/BLE.md`](docs/BLE.md).
+   Home Assistant finds it on its own — paste the same key into its setup ([`hass/`](hass/));
+   rolling your own client? [`docs/BLE.md`](docs/BLE.md).
 
 5. **Update later** — `cd firmware && make ota`. New firmware over the air, cable still in the
    drawer.
@@ -84,12 +89,30 @@ Boxed strip → couch-controlled outlets, five steps:
   with an inheritable global default for the indecisive.
 - **Open BLE protocol** — fully documented GATT, no reverse-engineering required. Any BLE central
   can drive it; see [`docs/BLE.md`](docs/BLE.md).
-- **Three security moods** — from "properly bonded" to "open bench toy" to a no-bond HMAC handshake
-  that actually works with Home Assistant. The whole spectrum is in
-  [`docs/SECURITY.md`](docs/SECURITY.md).
+- **Three security modes** — `bonding_required` (the default: encrypted link, strongest), `open+hmac`
+  (signed, replay-protected commands over a no-bond link that roams), or wide-`open` for the bench.
+  Details and the threat model in [`docs/SECURITY.md`](docs/SECURITY.md).
 - **Python CLI** — reference client: scan, switch, set defaults, push OTA updates.
-- **Home Assistant** — HACS custom component with BLE auto-discovery and live push, no bonding dance
-  required.
+- **Home Assistant** — HACS custom component with BLE auto-discovery and live push; bonds natively
+  and drives bonded strips fine.
+
+## Which security mode?
+
+There's no golden bullet — pick by how you'll actually use the strip:
+
+- **Default — `bonding_required`.** The strongest (an encrypted link, the only mode with
+  confidentiality), and it pairs cleanly with a phone, a Mac, _and_ Home Assistant (the integration
+  bonds natively — no out-of-band dance). The one limit: a bond lives on the one controller that
+  paired and can't roam, so if the strip moves between adapters or ESPHome proxies, bond each one
+  (**Reconfigure** in HA).
+- **Need it to roam — `open+hmac`.** Plaintext link, but every control write is signed with HMAC + a
+  replay counter. No bond, no per-connection session, so the secret rides each command across any
+  adapter or proxy. Authenticates _who_ may switch your outlets; doesn't hide traffic (status is in
+  the advert anyway).
+- **Bench / fully trusted — `open`.** No keys, no enrollment, any BLE central writes three bytes —
+  the cleanest possible protocol. Fine on a trusted network; don't ship your house on it.
+
+The full reasoning and threat model are in [`docs/SECURITY.md`](docs/SECURITY.md).
 
 ## Controls and indicators
 
@@ -97,11 +120,11 @@ The entire user interface is one button and one green LED. There is no app to in
 scan, no account — just a button that does three things depending on how long you can commit to
 pressing it:
 
-| Gesture     | Hold   | Action                                              |
-| ----------- | ------ | --------------------------------------------------- |
-| Short press | < 2 s  | cancel pairing if it's open; otherwise does nothing |
-| Medium hold | 2–10 s | open pairing mode (60 s, or until one client bonds) |
-| Long hold   | ≥ 10 s | factory reset — wipe config + bonds, then reboot    |
+| Gesture     | Hold   | Action                                                 |
+| ----------- | ------ | ------------------------------------------------------ |
+| Short press | < 2 s  | cancel pairing if it's open; otherwise does nothing    |
+| Medium hold | 2–10 s | open pairing mode (60 s, or until one client bonds)    |
+| Long hold   | ≥ 10 s | factory reset — wipe config + credentials, then reboot |
 
 The button changes outlets for exactly nobody — that's BLE's job. It only handles pairing and the
 nuclear option.

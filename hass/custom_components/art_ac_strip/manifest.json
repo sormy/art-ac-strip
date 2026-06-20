@@ -6,12 +6,13 @@
       "local_name": "art-ac-strip-*"
     }
   ],
-  "codeowners": ["@art-sormy"],
+  "codeowners": ["@sormy"],
   "config_flow": true,
   "dependencies": ["bluetooth_adapters"],
-  "documentation": "https://github.com/art-sormy/art-ac-strip/tree/main/hass",
+  "documentation": "https://github.com/sormy/art-ac-strip/tree/main/hass",
   "integration_type": "device",
   "iot_class": "local_push",
+  "issue_tracker": "https://github.com/sormy/art-ac-strip/issues",
   "requirements": ["bleak-retry-connector>=4.6.0"],
   "version": "1.0.0"
 }

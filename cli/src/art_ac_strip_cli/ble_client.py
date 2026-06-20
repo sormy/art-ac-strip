@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bleak import BleakClient, BleakScanner
+from bleak.exc import BleakError
 
 from . import protocol as proto
 
@@ -38,9 +39,14 @@ async def scan(timeout: float = 5.0) -> list[Found]:
 class StripClient:
     """Per-connection façade around a connected BleakClient."""
 
-    def __init__(self, client: BleakClient, disconnected: asyncio.Event) -> None:
+    def __init__(
+        self, client: BleakClient, disconnected: asyncio.Event,
+        secret: bytes | None = None, counter: int = 0,
+    ) -> None:
         self._c = client
         self.disconnected = disconnected   # set when the peripheral drops the link
+        self._secret = secret              # set → sign control writes (open+hmac); None → write bare
+        self._counter = counter            # next counter to sign with (read from the strip at connect)
 
     @property
     def address(self) -> str:
@@ -66,27 +72,50 @@ class StripClient:
         """
         image = Path(path).read_bytes()
         total = len(image)
-        await self._c.write_gatt_char(proto.CHR_OTA_CTRL, proto.encode_ota_begin(total), response=True)
-        chunk = max(20, (self._c.mtu_size or 23) - 3)
+        await self._write_cmd(proto.CHR_OTA_CTRL, proto.encode_ota_begin(total))
+        # Leave room for the signed envelope (counter + tag) within the MTU when open+hmac.
+        overhead = (proto.COUNTER_LEN + proto.AUTH_TAG_LEN) if self._secret is not None else 0
+        chunk = max(20, (self._c.mtu_size or 23) - 3 - overhead)
         sent = 0
         for off in range(0, total, chunk):
             piece = image[off:off + chunk]
-            await self._c.write_gatt_char(proto.CHR_OTA_DATA, piece, response=True)
+            await self._write_cmd(proto.CHR_OTA_DATA, piece)
             sent += len(piece)
             if progress:
                 progress(sent, total)
         # END validates the full image and stages it; an ATT error here raises before REBOOT, so a
         # corrupt/short image is never booted.
-        await self._c.write_gatt_char(proto.CHR_OTA_CTRL, proto.encode_ota_end(), response=True)
+        await self._write_cmd(proto.CHR_OTA_CTRL, proto.encode_ota_end())
         # Reboot via a *confirmed* write: a write-without-response gets silently dropped in the
         # post-transfer congestion, leaving the device on the old image. The device resets before it can
         # ACK, so this raises on the disconnect — expected.
         with contextlib.suppress(Exception):
-            await self._c.write_gatt_char(proto.CHR_OTA_CTRL, proto.encode_ota_reboot(), response=True)
+            await self._write_cmd(proto.CHR_OTA_CTRL, proto.encode_ota_reboot())
         # Confirm the link actually dropped — proof it rebooted rather than just staging the image.
         with contextlib.suppress(Exception):
             await asyncio.wait_for(self.disconnected.wait(), timeout=10.0)
         return self.disconnected.is_set()
+
+    async def _write_cmd(self, char: str, command: bytes) -> None:
+        """Write a control command, wrapped in its open+hmac envelope when signing.
+
+        On a counter rejection (the strip rebooted, or another client advanced it) resync from the
+        strip and retry once — the signed envelope is replay-protected, so a retry is safe.
+        """
+        if self._secret is None:
+            await self._c.write_gatt_char(char, command, response=True)
+            return
+        try:
+            await self._c.write_gatt_char(char, self._sign(command), response=True)
+        except BleakError:
+            self._counter = proto.decode_counter(bytes(await self._c.read_gatt_char(proto.CHR_COUNTER))) + 1
+            await self._c.write_gatt_char(char, self._sign(command), response=True)
+
+    def _sign(self, command: bytes) -> bytes:
+        assert self._secret is not None
+        payload = proto.sign_command(self._secret, self._counter, command)
+        self._counter += 1
+        return payload
 
     async def read_status(self) -> int:
         return proto.decode_status(bytes(await self._c.read_gatt_char(proto.CHR_PORTS)))
@@ -95,7 +124,7 @@ class StripClient:
         return proto.decode_defaults(bytes(await self._c.read_gatt_char(proto.CHR_DEFAULTS)))
 
     async def _write_ports(self, payload: bytes) -> None:
-        await self._c.write_gatt_char(proto.CHR_PORTS, payload, response=True)
+        await self._write_cmd(proto.CHR_PORTS, payload)
 
     async def set_port(self, port: int, on: bool) -> None:
         await self._write_ports(proto.encode_set_port(port, on))
@@ -113,7 +142,7 @@ class StripClient:
         await self._write_ports(proto.encode_all_off())
 
     async def write_defaults(self, defaults: proto.Defaults) -> None:
-        await self._c.write_gatt_char(proto.CHR_DEFAULTS, proto.encode_defaults(defaults), response=True)
+        await self._write_cmd(proto.CHR_DEFAULTS, proto.encode_defaults(defaults))
 
     async def set_default(self, port: int, value: proto.PortDefault) -> None:
         """Read-modify-write one port's policy (the characteristic is the whole array)."""
@@ -128,6 +157,10 @@ class StripClient:
         defaults.system = value
         await self.write_defaults(defaults)
 
+    async def enroll(self, secret: bytes) -> None:
+        """Hand the strip a secret to remember — only sticks while its window is open."""
+        await self._c.write_gatt_char(proto.CHR_ENROLL, secret, response=True)
+
     async def subscribe_status(self, callback: Callable[[int], None]) -> None:
         """Invoke callback(mask) on every ports-state change notification."""
         def on_notify(_sender, data: bytearray) -> None:
@@ -138,14 +171,31 @@ class StripClient:
         await self._c.start_notify(proto.CHR_PORTS, on_notify)
 
 
+class AuthRequired(RuntimeError):
+    """Strip is open+hmac but we hold no secret — fail fast instead of a cryptic ATT error."""
+
+
 @contextlib.asynccontextmanager
-async def connect(address: str) -> AsyncIterator[StripClient]:
+async def connect(
+    address: str, secret: bytes | None = None, *, require_auth: bool = False
+) -> AsyncIterator[StripClient]:
     loop = asyncio.get_running_loop()
     disconnected = asyncio.Event()
     client = BleakClient(address, disconnected_callback=lambda _c: loop.call_soon_threadsafe(disconnected.set))
     await client.connect()
     try:
-        yield StripClient(client, disconnected)
+        # open+hmac strips expose the counter characteristic; sign control writes against it.
+        sign_secret: bytes | None = None
+        counter = 0
+        if client.services.get_characteristic(proto.CHR_COUNTER) is not None:
+            if secret is None:
+                if require_auth:
+                    raise AuthRequired("this strip needs a secret to control it — run "
+                                       "`art-ac-strip enroll` (hold the button first)")
+            else:
+                sign_secret = secret
+                counter = proto.decode_counter(bytes(await client.read_gatt_char(proto.CHR_COUNTER))) + 1
+        yield StripClient(client, disconnected, sign_secret, counter)
     finally:
         with contextlib.suppress(Exception):
             await client.disconnect()

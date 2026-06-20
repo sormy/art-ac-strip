@@ -2,17 +2,51 @@
   "config": {
     "flow_title": "{name}",
     "step": {
+      "bluetooth_confirm": {
+        "title": "{name}",
+        "description": "Do you want to set up {name} (an art-ac-strip)?"
+      },
       "user": {
-        "description": "Choose the art-ac-strip to add and its number of outlets.",
+        "description": "Select the art-ac-strip to add.",
         "data": {
-          "address": "Bluetooth device",
-          "port_count": "Number of outlets"
+          "address": "Bluetooth device"
         }
+      },
+      "confirm": {
+        "title": "Set up {name}",
+        "description": "This strip needs bonding. Hold its button until the LED breathes, then submit to bond and add it. Single local adapter only — bonds don't roam."
+      },
+      "key": {
+        "title": "Key for {name}",
+        "description": "Hold the strip's button until the LED breathes, then submit. {key_hint}",
+        "data": {
+          "key": "Key (hex, optional)"
+        }
+      },
+      "reauth_confirm": {
+        "description": "Enter the strip's open+hmac key — the hex key you enrolled with the CLI.",
+        "data": {
+          "key": "open+hmac key (hex)"
+        }
+      },
+      "reconfigure_bond": {
+        "title": "Re-bond {name}",
+        "description": "Hold the strip's button until the LED breathes, then submit. Re-bonds in place, keeping the device, entities, and automations. Use after a factory reset, or to bond another adapter for roaming."
       }
     },
+    "error": {
+      "invalid_key": "The key must be 64 hex characters (32 bytes), or left blank to enroll a new one.",
+      "enroll_failed": "Couldn't enroll the key. Make sure the LED is breathing (hold the button ~2 s) and the strip is in range, then submit again.",
+      "table_full": "This strip's key table is full. Factory-reset it (hold the button ~10 s) to clear the keys, or paste an existing key.",
+      "cannot_connect": "Couldn't connect. Submit to retry; if it persists, try another adapter or an ESPHome proxy.",
+      "bond_failed": "Couldn't bond. Make sure the LED is breathing (hold the button ~2 s) and you're on a single local adapter, then submit again."
+    },
     "abort": {
-      "already_configured": "[%key:common::config_flow::abort::already_configured_device%]",
-      "no_devices_found": "[%key:common::config_flow::abort::no_devices_found%]"
+      "already_configured": "This art-ac-strip is already configured.",
+      "no_devices_found": "No art-ac-strip found nearby. Power it on, bring it in range, and try again.",
+      "reauth_successful": "Re-authentication was successful.",
+      "reconfigure_successful": "Re-paired successfully.",
+      "nothing_to_reconfigure": "Nothing to reconfigure — this strip has no key or bond to re-establish."
     }
   }
 }

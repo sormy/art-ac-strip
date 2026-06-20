@@ -5,7 +5,7 @@
 
 #define MAX_ENTRIES 16
 #define MAX_KEY     16
-#define MAX_VAL     32
+#define MAX_VAL     256   // fits the open+hmac secret table blob (6 × 32 B)
 
 typedef struct {
     int     used;
@@ -71,6 +71,23 @@ esp_err_t nvs_set_u8(nvs_handle_t h, const char *key, uint8_t val) {
     if (!e) return ESP_FAIL;
     e->val[0] = val;
     e->len = 1;
+    return ESP_OK;
+}
+
+esp_err_t nvs_get_u64(nvs_handle_t h, const char *key, uint64_t *out) {
+    (void)h;
+    entry_t *e = find(key);
+    if (!e || e->len != sizeof *out) return ESP_ERR_NVS_NOT_FOUND;
+    memcpy(out, e->val, sizeof *out);
+    return ESP_OK;
+}
+
+esp_err_t nvs_set_u64(nvs_handle_t h, const char *key, uint64_t val) {
+    (void)h;
+    entry_t *e = get_or_alloc(key);
+    if (!e) return ESP_FAIL;
+    memcpy(e->val, &val, sizeof val);
+    e->len = sizeof val;
     return ESP_OK;
 }
 

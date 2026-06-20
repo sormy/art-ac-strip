@@ -11,8 +11,12 @@
 #define BLE_GAP_EVENT_CONN_UPDATE      2
 #define BLE_GAP_EVENT_CONN_UPDATE_REQ  3
 #define BLE_GAP_EVENT_ENC_CHANGE       4
+#define BLE_GAP_EVENT_REPEAT_PAIRING   13
 #define BLE_GAP_EVENT_SUBSCRIBE        12
 #define BLE_GAP_EVENT_MTU              16
+
+#define BLE_GAP_REPEAT_PAIRING_RETRY   1
+#define BLE_GAP_REPEAT_PAIRING_IGNORE  2
 
 #define BLE_GAP_CONN_MODE_UND  2
 #define BLE_GAP_DISC_MODE_GEN  2
@@ -39,6 +43,7 @@ struct ble_gap_event {
         struct { struct ble_gap_upd_params *self_params; }            conn_update_req;
         struct { uint16_t conn_handle; uint16_t value; }              mtu;
         struct { int status; uint16_t conn_handle; }                  enc_change;
+        struct { uint16_t conn_handle; }                              repeat_pairing;
         struct {
             uint16_t conn_handle;
             uint16_t attr_handle;
@@ -47,6 +52,19 @@ struct ble_gap_event {
         } subscribe;
     };
 };
+
+struct ble_gap_sec_state {
+    uint8_t encrypted;
+    uint8_t authenticated;
+    uint8_t bonded;
+};
+
+struct ble_gap_conn_desc {
+    ble_addr_t peer_id_addr;
+    struct ble_gap_sec_state sec_state;
+};
+
+extern int g_stub_conn_bonded;   // ble_gap_conn_find reports this as desc.sec_state.bonded
 
 typedef int (*ble_gap_event_fn)(struct ble_gap_event *event, void *arg);
 
@@ -68,5 +86,6 @@ int  ble_gap_adv_start(uint8_t own_addr_type, const void *direct_addr, int32_t d
                        const struct ble_gap_adv_params *params, ble_gap_event_fn cb, void *arg);
 int  ble_gap_terminate(uint16_t conn_handle, uint8_t reason);
 int  ble_gap_update_params(uint16_t conn_handle, const struct ble_gap_upd_params *p);
+int  ble_gap_conn_find(uint16_t conn_handle, struct ble_gap_conn_desc *out_desc);
 
 #endif

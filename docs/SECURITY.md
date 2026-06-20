@@ -2,81 +2,89 @@
 
 > Threat models are like opinions: everyone controlling your outlets has one.
 
-This is a power strip, not a vault. The goal is modest and worth stating plainly: stop a stranger in
-radio range from flipping your outlets, and otherwise stay out of the way. Three modes trade
-security against how many Bluetooth hosts can actually talk to the thing — because the most secure
-device is the one nobody can connect to, and that is also the most useless one.
+This is a power strip, not a vault. The goal: stop a stranger in radio range from flipping your
+outlets, and otherwise stay out of the way. Reads (device info, status byte, notifications) are open
+in every mode — a mode decides only _who may change state_, never _who may look_.
 
-Across all three, device-information reads and the advertised status byte stay open, and the command
-format never changes. A mode decides only _who may send a command_ — not _what a command looks
-like_.
+`bonding_required` is the **default** (build flag `APP_BLE_SECURITY`); `open` and `open+hmac` are
+opt-in. The trade in one table:
 
-| Mode               | Link      | A client is authorised by       | Where authorisation lives |
-| ------------------ | --------- | ------------------------------- | ------------------------- |
-| `bonding_required` | encrypted | holding a BLE bond              | BLE link layer            |
-| `open`             | plaintext | nothing — anyone in range       | nowhere                   |
-| `open+hmac`        | plaintext | a per-connection HMAC handshake | application layer         |
+| Mode                          | Link      | Control gated by               | Roams? | Confidential? | Reach for it when                          |
+| ----------------------------- | --------- | ------------------------------ | ------ | ------------- | ------------------------------------------ |
+| `bonding_required` *(default)* | encrypted | holding a BLE bond             | No¹    | **Yes**       | strongest; one fixed controller            |
+| `open+hmac`                   | plaintext | a signed, replay-proof command | Yes    | No            | it must roam across adapters / proxies     |
+| `open`                        | plaintext | nothing — anyone in range      | Yes    | No            | bench / everything in range is trusted     |
 
-A credential — a bond or a secret — is admitted only while a **button-gated enrollment window** is
-open. The window is the whole security story for enrollment: no button, no new clients. What gets in
-during those few seconds persists across reboots; a factory reset is the great forgetting.
+¹ A bond lives on the one controller that paired, so it can't follow the strip across adapters; bond
+each reachable controller to cover roaming. `open+hmac` carries its secret per-command, so it roams
+for free.
+
+Credentials are admitted only during a **button-gated enrollment window**: no button, no new
+clients. What gets in persists across reboots; a factory reset is the great forgetting.
 
 ## `bonding_required` (default)
 
-> The textbook answer. The textbook never met a USB Bluetooth dongle on Linux with Home Assistant.
+> The textbook answer — and it works: Home Assistant drives bonded strips fine.
 
-The control characteristics demand an encrypted link, so the stack turns away any unbonded peer
-before it can say a word. Bonding does the encrypting (LE Secure Connections, Just Works — no MITM,
-because a power strip has no screen to show you a number). Cryptographically this is the strongest
-of the three.
-
-And it would be the only mode, except for an inconvenient truth: the encrypted link is exactly what
-some hosts can't drive. Home Assistant can't initiate pairing, and a depressing number of adapters
-freeze solid the moment a bonded link wants encryption. Security that your own software can't
-connect to isn't security; it's a brick. That brick is why the next mode exists.
+Control needs an encrypted link, so the stack turns away any unbonded peer. The **default**, the
+strongest mode, and the only one with confidentiality (LE Secure Connections, Just Works — no MITM
+protection, since a strip has no screen for a passkey). Home Assistant pairs it natively (the
+integration includes a Just-Works agent) and drives it reliably. The one trade is host-side: a bond
+lives on one controller and can't roam, so for a strip that moves between adapters, bond each one (or
+pick `open+hmac`, whose secret lives in the client and roams for free).
 
 ## `open`
 
-> No lock on the door. Sometimes that's the right call for a garden shed.
+> No lock on the door. Fine for a garden shed.
 
-No security at all. Plaintext link, every characteristic open to anyone in range, no credential, no
-enrollment window — there's nothing to enroll. Honest about what it is: a development convenience
-and a fine choice when the only things in range are trusted. Don't ship your house on it.
+No security: plaintext, every characteristic open, nothing to enroll. A bench convenience, fine when
+everything in range is trusted. Plenty of real non-lock gadgets ship exactly like this (SwitchBot's
+Bot/Curtain/Plug Mini, many cheap plugs) — but "others do it" isn't a safety argument. Don't ship
+your house on it.
 
-## `open+hmac`
+## `open+hmac` (opt-in)
 
-> No door, no guest list, no velvet rope — just a bouncer who lets you in only if you can finish his
-> sentence. He never remembers your face, so he asks again every single time.
+> The room is open — look all you like. But every _order_ must be signed in your own hand, and the
+> bouncer keeps a tally, so he won't act on the same note twice.
 
-Application-layer security over the same plaintext, host-friendly link `open` uses — the
-compatibility of `open`, with a bouncer added at the door. Two independent pieces.
+`open`'s reach, with a signature on anything that changes state. Each control write carries:
 
-**Credentials** — a small set of client-held secrets, the no-bond analogue of the bond table. A
-secret is enrolled only during the window; re-enrolling one you already have is a harmless no-op,
-the same way re-bonding a known phone is. The secret that passes the handshake _is_ the client's
-identity — there's no separate username on the wire, revoking a client is simply forgetting its
-secret, and two clients that choose to share a secret are, by design, the same client as far as the
-strip is concerned.
+```
+command ‖ counter ‖ HMAC-SHA256(secret, command ‖ counter)
+```
 
-**Per-connection handshake** — authorisation binds to the connection, not to each message, so your
-three-byte commands stay three bytes. Prove yourself once at the door, then talk normally:
+- The strip recomputes the tag; a match against an enrolled secret means genuine, else dropped. The
+  command inside is byte-identical to `open` — the signature is a wrapper, not a new language.
+- The counter must climb. The strip remembers the highest it honoured (across reboots) and refuses
+  anything no higher — that's the whole anti-replay story.
 
-1. On connect the device issues a fresh random nonce, kept only in memory for that one connection.
-2. The client answers `HMAC-SHA256(secret, nonce)`.
-3. A tag matching any enrolled secret opens the connection; anything else stays mute.
-4. Control writes are honoured only on an authorised connection; status reads stay open to all.
-5. Hang up and the nonce is gone — the next connection has to knock again.
+Authorisation rides on each message, not the connection — no handshake, no session to re-establish
+on every reconnect, which fits how often Home Assistant drops and reshuffles connections across its
+Bluetooth proxies. A client need only remember its secret and last counter; revoking it is
+forgetting its secret.
 
-The nonce is single-use, which buys two nice properties for free: a client only ever has to remember
-its long-term secret, and a handshake recorded off the air is worthless on the next connection.
+It stops the real threats — a neighbour can't toggle your strip without the secret, and a recorded
+command can't be replayed. It deliberately shrugs at: **watching** (status is in the advert anyway),
+**hogging the slots** (a close-range DoS no open link can win), and **a wrench** (if they're in your
+living room, Bluetooth was never the weak part). No confidentiality — it proves _who_ sent a
+command, not _what_ it was, which for an outlet is fine.
 
-So what does this actually buy you? It stops the threat that's real for a home outlet — the
-neighbour's phone (or a bored wardriver) trying to toggle your strip without ever knowing the secret
-— and it stops replay of a recorded handshake. Everything else, it shrugs at, on purpose:
+## `open+enc` (not implemented)
 
-- **Sniffing which outlet you switched** — the status byte is already in the advertisement. Your
-  light switch was never a state secret.
-- **Hijacking a live, authorised link** — possible with a cheap radio, RF proximity, exact timing,
-  and a good day. Anyone standing that close can just press the actual button.
-- **A wrench and bad intentions** — explicitly out of scope. If the attacker is in your living room,
-  Bluetooth was never the weak part.
+Confidentiality on top of `open+hmac`, in two parts:
+
+- **Commands** — replace the HMAC tag with an **AEAD** (AES-CCM/GCM), same secret, counter as the
+  nonce (`wire = counter ‖ ciphertext ‖ tag`). Same replay protection; bytes no longer in the clear.
+  The counter must stay monotonic/persisted — AEAD nonce reuse is catastrophic.
+- **State** — a contract revamp, not a flag: drop the advertised status byte, and since GATT can't
+  encrypt a read, turn reads into writes — request in, encrypted result back over a notify. One
+  sealed request/response channel replacing today's open reads + advert + writes.
+
+Not built: needs some motivation.
+
+---
+
+So: `bonding_required` (the default) is strongest and confidential but host-bound, so it can't roam
+on one bond; `open+hmac` authenticates every command without bonding and roams freely; `open` trusts
+everyone in range. Confidentiality (`open+enc` above) is a documented but unbuilt extension, for the
+day commands are worth hiding. Pick your trade.

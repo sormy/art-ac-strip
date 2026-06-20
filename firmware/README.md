@@ -15,8 +15,10 @@ stock Tuya CB2S Wi-Fi module. Local BLE control, no Wi-Fi/cloud. Protocol:
   policy.
 - **Advertised status byte** — scanners see outlet state without connecting
   (`CONFIG_APP_ADV_STATUS_BYTE`).
-- **Just-Works bonding** — control needs a bonded link; new bonds only in a button-opened pairing
-  window. Up to `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` clients (default 5).
+- **Three security modes** — `bonding_required` (default: encrypted link, the strongest), `open+hmac`
+  (plaintext but control writes signed with HMAC + a replay counter, no bond — roams freely), or
+  `open`. Secrets/bonds are admitted only in a button-opened enrollment window. Up to
+  `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` clients (default 5).
 - **BLE OTA** — dual app-slot, pushed from the CLI over Bluetooth; auto-rollback on a bad image.
   Unsigned (single-user).
 
@@ -65,6 +67,27 @@ make help               # all targets
 First flash must be wired (USB/JTAG); after that `make ota` updates over BLE with the case closed.
 If a release build won't flash (light sleep confuses esptool sync), hold **BOOT** + tap **RESET**,
 then `make release flash`.
+
+## Security mode at build time
+
+The default is `bonding_required` (see [`../docs/SECURITY.md`](../docs/SECURITY.md)). Opt into a
+different mode with `EXTRA_SDKCFG=` — no need to edit the committed defaults. Use a **separate
+`BUILD_DIR` per mode** (idf caches `sdkconfig` per build dir, so reusing one won't switch the choice):
+
+```sh
+make release flash                                                            # bonding_required (default)
+make release flash EXTRA_SDKCFG=sdkconfig.openhmac BUILD_DIR=.build/openhmac  # open+hmac (signed, roams)
+make release flash EXTRA_SDKCFG=sdkconfig.open     BUILD_DIR=.build/open      # open, no auth
+```
+
+`make menuconfig` is the interactive alternative (it edits the build dir's `sdkconfig`, not the
+defaults). To push a non-default mode over BLE, give `ota` the same `EXTRA_SDKCFG=` — it builds release
+into its own per-mode dir, so no `BUILD_DIR` needed:
+
+```sh
+make ota                                  # OTA the default bonding_required image
+make ota EXTRA_SDKCFG=sdkconfig.openhmac  # OTA an open+hmac image
+```
 
 ## Layout
 

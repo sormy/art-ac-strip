@@ -6,8 +6,11 @@ import asyncio
 import os
 import sys
 
-from . import ble_client, protocol as proto, tui
+from . import ble_client, keystore, protocol as proto, tui
 from .protocol import PortDefault
+
+# Commands that only read (status is the default) — they don't need the open+hmac handshake.
+_READONLY = frozenset({"status", "version", "hold"})
 
 # System policy is what a SYSTEM port resolves to, so it can't itself be SYSTEM.
 SYSTEM_POLICY = {"off": PortDefault.OFF, "on": PortDefault.ON, "last": PortDefault.LAST}
@@ -40,6 +43,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("-a", "--address", help="BLE address (skip scan)")
     p.add_argument("-t", "--scan-timeout", type=float, default=5.0,
                    help="scan window in seconds (default: 5)")
+    p.add_argument("-k", "--key",
+                   help="open+hmac secret as hex (else $ART_AC_STRIP_KEY, else the saved one)")
     sub = p.add_subparsers(dest="cmd")
 
     sub.add_parser("scan",   help="list strips + advertised status (no connect)")
@@ -60,6 +65,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                     help="power-on behaviour ('default' inherits the system policy)")
     sp = sub.add_parser("default-policy", help="set the system policy that 'default' outlets inherit")
     sp.add_argument("policy", choices=list(SYSTEM_POLICY), help="system power-on behaviour")
+    sub.add_parser("enroll", help="enroll an open+hmac secret (hold the button first); saves it locally")
     sub.add_parser("version", help="print the running firmware version")
     sub.add_parser("hold", help="connect and keep the link open (Ctrl-C to release); no reads/writes")
     sp = sub.add_parser("ota", help="push a firmware .bin over BLE, then reboot")
@@ -106,10 +112,14 @@ async def _dispatch(args: argparse.Namespace) -> int:
     address = args.address or await _pick_address(args.scan_timeout)
     if address is None:
         return 2
-    if cmd == "ota":
-        return await _ota(address, args.file)                # owns its own connect + retry loop
+    if cmd == "enroll":
+        return await _enroll(address, args)                  # writes a secret while the window's open
     try:
-        async with ble_client.connect(address) as strip:
+        secret = _resolve_secret(args, address)              # None on bonding/open strips
+        if cmd == "ota":
+            return await _ota(address, args.file, secret)    # owns its own connect + retry loop
+        # control commands require auth on an open+hmac strip; reads don't.
+        async with ble_client.connect(address, secret, require_auth=cmd not in _READONLY) as strip:
             if cmd == "version":
                 print(await strip.read_version())
             elif cmd == "hold":
@@ -122,6 +132,46 @@ async def _dispatch(args: argparse.Namespace) -> int:
     except Exception as e:                                   # noqa: BLE001 — bleak/value errors
         print(f"error: {describe_error(e)}", file=sys.stderr)
         return 1
+    return 0
+
+
+def _key_bytes(hexed: str) -> bytes:
+    """Parse a hex key with a readable error instead of a bare ValueError traceback."""
+    try:
+        return bytes.fromhex(hexed)
+    except ValueError as e:
+        raise ValueError(f"key must be hex, got {hexed!r}") from e
+
+
+def _is_table_full(e: BaseException) -> bool:
+    """enroll rejected with INSUFFICIENT_RESOURCES (0x11) → the strip's key table is full."""
+    s = describe_error(e).lower()
+    return "insufficient resource" in s or "0x11" in s or "(17)" in s
+
+
+def _resolve_secret(args: argparse.Namespace, address: str) -> bytes | None:
+    """--key, else $ART_AC_STRIP_KEY, else whatever we enrolled earlier. None = don't try."""
+    hexed = args.key or os.environ.get("ART_AC_STRIP_KEY")
+    if hexed:
+        return _key_bytes(hexed)
+    return keystore.load(address)
+
+
+async def _enroll(address: str, args: argparse.Namespace) -> int:
+    try:
+        secret = _key_bytes(args.key) if args.key else keystore.generate()
+        async with ble_client.connect(address) as strip:
+            await strip.enroll(secret)
+    except Exception as e:                                   # noqa: BLE001 — bleak/value errors
+        if _is_table_full(e):
+            print("error: the strip's key table is full — factory-reset it (hold the button 10 s) "
+                  "to clear the keys, or pass --key to reuse an existing one", file=sys.stderr)
+        else:
+            print(f"error: {describe_error(e)} (is the pairing window open? hold the button)",
+                  file=sys.stderr)
+        return 1
+    keystore.save(address, secret)
+    print(f"enrolled — secret saved for {address}")
     return 0
 
 
@@ -144,7 +194,7 @@ _OTA_ATTEMPTS = 10
 _OTA_RETRY_SLEEP_SEC = 2.0
 
 
-async def _ota(address: str, path: str) -> int:
+async def _ota(address: str, path: str, secret: bytes | None = None) -> int:
     """Push a firmware image, retrying the whole transfer on a dropped link.
 
     A failed attempt never stages or boots a partial image (the device validates inside END before
@@ -154,29 +204,34 @@ async def _ota(address: str, path: str) -> int:
     size = os.path.getsize(path)
     print(f"updating from {path} ({size} bytes)…", file=sys.stderr)
     width = 30
+    attempt = 1
+
+    def status(text: str) -> None:
+        # One self-updating line: \r returns to its start, \033[K clears any leftover from a longer one.
+        print(f"\r  {text}\033[K", end="", file=sys.stderr, flush=True)
 
     def progress(sent: int, total: int) -> None:
         filled = sent * width // total
         bar = "#" * filled + "." * (width - filled)
-        print(f"\r  [{bar}] {sent * 100 // total:3d}%", end="", file=sys.stderr, flush=True)
+        tag = f"  ({attempt}/{_OTA_ATTEMPTS})" if attempt > 1 else ""
+        status(f"[{bar}] {sent * 100 // total:3d}%{tag}")
 
     for attempt in range(1, _OTA_ATTEMPTS + 1):
         try:
-            async with ble_client.connect(address) as strip:
+            async with ble_client.connect(address, secret, require_auth=True) as strip:
                 rebooted = await strip.update_firmware(path, progress)
-            if rebooted:
-                print("\n  staged & validated — device rebooting into the new image", file=sys.stderr)
-            else:
-                print("\n  staged & validated — power-cycle the strip to boot the new image",
-                      file=sys.stderr)
+            done = "device rebooting into the new image" if rebooted \
+                else "power-cycle the strip to boot the new image"
+            print(f"\n  staged & validated — {done}", file=sys.stderr)
             return 0
+        except ble_client.AuthRequired:
+            raise                                            # deterministic — retrying won't help
         except Exception as e:                               # noqa: BLE001 — bleak/link errors
             if attempt == _OTA_ATTEMPTS:
                 print(f"\nerror: OTA failed after {attempt} attempts: {describe_error(e)}",
                       file=sys.stderr)
                 return 1
-            print(f"\n  attempt {attempt}/{_OTA_ATTEMPTS} failed ({describe_error(e)}); reconnecting…",
-                  file=sys.stderr)
+            status(f"reconnecting… ({attempt + 1}/{_OTA_ATTEMPTS})")
             await asyncio.sleep(_OTA_RETRY_SLEEP_SEC)
     return 1  # pragma: no cover — unreachable; the loop always returns or raises
 

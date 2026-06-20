@@ -24,6 +24,18 @@ class FakeClient:
         self.disconnect_calls = 0
         self.disconnect_raises = False
         self.fail_reboot_write = False
+        self.has_counter_char = False   # open+hmac strips expose CHR_COUNTER
+
+    class _Services:
+        def __init__(self, present: bool) -> None:
+            self._present = present
+
+        def get_characteristic(self, uuid: str):
+            return object() if (self._present and uuid == proto.CHR_COUNTER) else None
+
+    @property
+    def services(self) -> "FakeClient._Services":
+        return FakeClient._Services(self.has_counter_char)
 
     async def connect(self) -> None:
         self.connect_calls += 1
@@ -222,7 +234,7 @@ def _patch_scanner(monkeypatch, results: dict) -> None:
 
 async def test_scan_filters_sorts_and_decodes(monkeypatch) -> None:
     _patch_scanner(monkeypatch, {
-        "CC": (_Dev("art-ac-strip-bb", "CC"), _Adv("art-ac-strip-bb", {proto.ADV_COMPANY_ID: bytes([0x03])})),
+        "CC": (_Dev("art-ac-strip-bb", "CC"), _Adv("art-ac-strip-bb", {proto.ADV_COMPANY_ID: bytes([0, 0x03])})),
         "AA": (_Dev(None, "AA"), _Adv("art-ac-strip-aa", {})),
         "ZZ": (_Dev("other-device", "ZZ"), _Adv("other-device", {})),       # filtered: wrong prefix
         "BB": (_Dev(None, "BB"), _Adv(None, {})),                            # filtered: no name
@@ -277,3 +289,47 @@ async def test_connect_suppresses_disconnect_error(monkeypatch) -> None:
     async with ble_client.connect("AA"):        # exiting must not raise despite the disconnect error
         pass
     assert created["client"].disconnect_calls == 1
+
+
+async def test_connect_signs_writes_against_strip_counter(monkeypatch) -> None:
+    created: dict = {}
+    secret = bytes(range(32))
+
+    class FakeBleak(FakeClient):
+        def __init__(self, address, disconnected_callback=None):
+            super().__init__(address, disconnected_callback)
+            self.has_counter_char = True
+            self.reads[proto.CHR_COUNTER] = (41).to_bytes(8, "little")   # strip's current counter
+            created["client"] = self
+
+    monkeypatch.setattr(ble_client, "BleakClient", FakeBleak)
+    async with ble_client.connect("AA", secret) as strip:
+        await strip.all_on()
+    writes = [w for w in created["client"].writes if w[0] == proto.CHR_PORTS]
+    # signed envelope, counter resumes at strip + 1 = 42
+    assert writes and writes[0][1] == proto.sign_command(secret, 42, proto.encode_all_on())
+
+
+async def test_connect_writes_bare_when_no_counter_char(monkeypatch) -> None:
+    created: dict = {}
+    _patch_client(monkeypatch, created, has_counter_char=False)
+    async with ble_client.connect("AA", bytes(32)) as strip:   # bonding/open strip: nothing to sign
+        await strip.all_off()
+    writes = [w for w in created["client"].writes if w[0] == proto.CHR_PORTS]
+    assert writes and writes[0][1] == proto.encode_all_off()   # bare command, no envelope
+
+
+async def test_connect_require_auth_without_secret_raises(monkeypatch) -> None:
+    created: dict = {}
+    _patch_client(monkeypatch, created, has_counter_char=True)
+    with pytest.raises(ble_client.AuthRequired):        # open+hmac strip, no key, control op → fail fast
+        async with ble_client.connect("AA", None, require_auth=True):
+            pass
+
+
+async def test_connect_no_secret_read_only_is_allowed(monkeypatch) -> None:
+    created: dict = {}
+    _patch_client(monkeypatch, created, has_counter_char=True)
+    async with ble_client.connect("AA", None, require_auth=False):   # a read signs nothing
+        pass
+    assert not any(w[0] == proto.CHR_PORTS for w in created["client"].writes)

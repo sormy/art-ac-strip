@@ -6,7 +6,6 @@ from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceInfo
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import StripConfigEntry
@@ -27,17 +26,14 @@ class OutletSwitch(SwitchEntity):
     """One relay-switched outlet."""
 
     _attr_has_entity_name = True
+    _attr_icon = "mdi:power-socket-us"
 
     def __init__(self, device: StripDevice, port: int) -> None:
         self._device = device
         self._port = port
         self._attr_unique_id = f"{device.address}-{port}"
         self._attr_name = f"Outlet {port + 1}"
-        self._attr_device_info = DeviceInfo(
-            connections={(CONNECTION_BLUETOOTH, device.address)},
-            name=device.name,
-            manufacturer="art-ac-strip",
-        )
+        self._attr_device_info = device.device_info
 
     @property
     def is_on(self) -> bool | None:

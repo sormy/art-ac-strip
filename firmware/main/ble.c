@@ -21,6 +21,7 @@
 // The config bond store has no public header in IDF; declare it like the NimBLE examples.
 extern void ble_store_config_init(void);
 
+#include "auth.h"
 #include "ble_proto.h"
 #include "device_id.h"
 #include "led.h"
@@ -63,6 +64,10 @@ static const ble_uuid128_t UUID_PORTS    = BLE_UUID128_INIT(UUID_BYTES(0x02, 0x0
 static const ble_uuid128_t UUID_DEFAULTS = BLE_UUID128_INIT(UUID_BYTES(0x03, 0x00));
 static const ble_uuid128_t UUID_OTA_CTRL = BLE_UUID128_INIT(UUID_BYTES(0x04, 0x00));
 static const ble_uuid128_t UUID_OTA_DATA = BLE_UUID128_INIT(UUID_BYTES(0x05, 0x00));
+#if CONFIG_APP_BLE_HMAC_AUTH
+static const ble_uuid128_t UUID_COUNTER  = BLE_UUID128_INIT(UUID_BYTES(0x06, 0x00));   // read replay counter
+static const ble_uuid128_t UUID_ENROLL   = BLE_UUID128_INIT(UUID_BYTES(0x07, 0x00));   // write secret (window only)
+#endif
 
 #define DIS_UUID16_SVC            0x180A
 #define DIS_UUID16_SERIAL_NUMBER  0x2A25
@@ -78,6 +83,7 @@ static uint32_t get_u32_le(const uint8_t *p) {
 // ble_gatts_notify_custom skips CCCD — track subscriptions ourselves.
 typedef enum {
     SUB_PORTS = 0,
+    SUB_DEFAULTS,
     SUB_COUNT,
 } subscription_id_t;
 
@@ -98,12 +104,9 @@ static uint8_t  s_status_byte;                 // current port bitmask, mirrored
 static volatile bool   s_ota_active;   // an OTA transfer is open → LED double-blinks
 static volatile bool   s_fault;        // a detected fault latches the LED to fast-blink until reconnect
 static volatile bool   s_gatt_changed; // force bonded peers to re-discover the GATT after an update
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#if APP_BLE_ENROLLMENT_WINDOW
 static volatile bool      s_pairing_open;
 static esp_timer_handle_t s_pairing_timer;
-#if CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND
-static int (*s_default_store_write)(int obj_type, const union ble_store_value *val);
-#endif
 #endif
 
 typedef struct {
@@ -218,8 +221,69 @@ static void notify_subscribers(subscription_id_t sub, const uint8_t *data, size_
     }
 }
 
+// Current value of a notifiable characteristic into buf (>= BLE_PROTO_DEFAULTS_LEN); returns length.
+static size_t encode_current(subscription_id_t sub, uint8_t *buf) {
+    switch (sub) {
+    case SUB_PORTS:    return ble_proto_encode_status(buf, ports_get_state());
+    case SUB_DEFAULTS: {
+        port_default_t d[PORTS_COUNT];
+        ports_get_defaults(d);
+        return ble_proto_encode_defaults(buf, d, ports_get_system_default());
+    }
+    default:           return 0;
+    }
+}
+
+// Push the current value to one freshly-subscribed connection, so a subscriber gets state without a
+// read — the channel that replaces reads on encrypted characteristics (BlueZ wedges those unbonded).
+static void notify_initial(subscription_id_t sub, uint16_t conn) {
+    uint8_t buf[BLE_PROTO_DEFAULTS_LEN];
+    size_t n = encode_current(sub, buf);
+    if (n == 0) return;
+    struct os_mbuf *om = ble_hs_mbuf_from_flat(buf, n);
+    if (om) ble_gatts_notify_custom(conn, s_h_chr[sub], om);
+}
+
 static void signal_fault(void);
 static void update_connection_led(void);
+#if APP_BLE_ENROLLMENT_WINDOW
+static void close_pairing_window(const char *why);
+#endif
+
+#if CONFIG_APP_BLE_HMAC_AUTH
+#define SIGNED_OVERHEAD (8 + AUTH_TAG_LEN)   // counter ‖ tag appended to every control write
+
+// Control writes are signed: cmd ‖ counter(8 B LE) ‖ tag. Verify in place; the inner command stays
+// at the front of buf, its length handed back via cmd_len. Returns an ATT error, or 0 on success.
+static int unwrap_signed(const uint8_t *buf, uint16_t len, size_t *cmd_len) {
+    if (len < SIGNED_OVERHEAD) return BLE_PROTO_ATT_INVALID_LEN;
+    size_t n = (size_t)len - SIGNED_OVERHEAD;
+    uint64_t counter = 0;
+    for (size_t i = 0; i < 8; i++) counter |= (uint64_t)buf[n + i] << (8 * i);   // LE
+    switch (auth_check(buf, n, counter, buf + n + 8)) {
+    case AUTH_OK:     *cmd_len = n; return 0;
+    case AUTH_REPLAY: return BLE_PROTO_ATT_REJECTED;
+    default:          return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    }
+}
+#define UNWRAP(buf, len, plen) do { int _rc = unwrap_signed((buf), (len), (plen)); if (_rc) return _rc; } while (0)
+#else
+#define SIGNED_OVERHEAD 0
+#define UNWRAP(buf, len, plen) do { *(plen) = (len); } while (0)
+#endif
+
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+// Control is button-gated: an unbonded peer may write only while the pairing window is open. The
+// session is also dropped on enc_change, but reject here too so not even the first write lands.
+static bool peer_may_control(uint16_t conn) {
+    if (s_pairing_open) return true;
+    struct ble_gap_conn_desc desc;
+    return ble_gap_conn_find(conn, &desc) == 0 && desc.sec_state.bonded;
+}
+#define REQUIRE_BONDED(ch) do { if (!peer_may_control(ch)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN; } while (0)
+#else
+#define REQUIRE_BONDED(ch) ((void)(ch))
+#endif
 
 static ports_sm_err_t dispatch_ports_cmd(const ble_proto_ports_cmd_t *c) {
     switch (c->op) {
@@ -233,22 +297,25 @@ static ports_sm_err_t dispatch_ports_cmd(const ble_proto_ports_cmd_t *c) {
 }
 
 static int ports_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    (void)ch; (void)ah; (void)arg;
+    (void)ah; (void)arg;
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
         uint8_t buf[BLE_PROTO_STATUS_LEN];
         size_t n = ble_proto_encode_status(buf, ports_get_state());
         return os_mbuf_append(ctxt->om, buf, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    REQUIRE_BONDED(ch);
 
-    uint8_t buf[BLE_PROTO_PORTS_CMD_LEN];
+    uint8_t buf[BLE_PROTO_PORTS_CMD_LEN + SIGNED_OVERHEAD];
     uint16_t len = 0;
     if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) {
         ESP_LOGW(TAG, "ports oversized write");
         return BLE_PROTO_ATT_INVALID_LEN;
     }
+    size_t cmd_len;
+    UNWRAP(buf, len, &cmd_len);
     ble_proto_ports_cmd_t cmd;
-    ble_proto_decode_err_t d = ble_proto_decode_ports_cmd(buf, len, &cmd);
+    ble_proto_decode_err_t d = ble_proto_decode_ports_cmd(buf, cmd_len, &cmd);
     if (d == BLE_PROTO_DECODE_BAD_LENGTH) return BLE_PROTO_ATT_INVALID_LEN;
     if (d != BLE_PROTO_DECODE_OK) {
         ESP_LOGW(TAG, "ports bad cmd op=0x%02x", buf[0]);
@@ -261,7 +328,7 @@ static int ports_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *c
 }
 
 static int defaults_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    (void)ch; (void)ah; (void)arg;
+    (void)ah; (void)arg;
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
         port_default_t d[PORTS_COUNT];
         ports_get_defaults(d);
@@ -270,20 +337,26 @@ static int defaults_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
         return os_mbuf_append(ctxt->om, buf, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    REQUIRE_BONDED(ch);
 
-    uint8_t buf[BLE_PROTO_DEFAULTS_LEN];
+    uint8_t buf[BLE_PROTO_DEFAULTS_LEN + SIGNED_OVERHEAD];
     uint16_t len = 0;
     if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) {
         ESP_LOGW(TAG, "defaults oversized write");
         return BLE_PROTO_ATT_INVALID_LEN;
     }
+    size_t cmd_len;
+    UNWRAP(buf, len, &cmd_len);
     port_default_t d[PORTS_COUNT];
     port_default_t system;
-    ble_proto_decode_err_t derr = ble_proto_decode_defaults(buf, len, d, &system);
+    ble_proto_decode_err_t derr = ble_proto_decode_defaults(buf, cmd_len, d, &system);
     if (derr == BLE_PROTO_DECODE_BAD_LENGTH) return BLE_PROTO_ATT_INVALID_LEN;
     if (derr != BLE_PROTO_DECODE_OK) return BLE_PROTO_ATT_REJECTED;
     if (ports_set_defaults(d) != ESP_OK) return BLE_PROTO_ATT_REJECTED;
-    return ports_set_system_default(system) == ESP_OK ? 0 : BLE_PROTO_ATT_REJECTED;
+    if (ports_set_system_default(system) != ESP_OK) return BLE_PROTO_ATT_REJECTED;
+    uint8_t out[BLE_PROTO_DEFAULTS_LEN];
+    notify_subscribers(SUB_DEFAULTS, out, encode_current(SUB_DEFAULTS, out));   // propagate the change
+    return 0;
 }
 
 static int serial_number_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
@@ -301,18 +374,20 @@ static int fw_revision_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_c
 }
 
 static int ota_ctrl_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    (void)ch; (void)ah; (void)arg;
+    (void)ah; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    REQUIRE_BONDED(ch);
 
-    uint8_t buf[5];
+    uint8_t buf[5 + SIGNED_OVERHEAD];
     uint16_t len = 0;
-    if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0 || len < 1) {
-        return BLE_PROTO_ATT_INVALID_LEN;
-    }
+    if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) return BLE_PROTO_ATT_INVALID_LEN;
+    size_t cmd_len;
+    UNWRAP(buf, len, &cmd_len);
+    if (cmd_len < 1) return BLE_PROTO_ATT_INVALID_LEN;
     ota_result_t r;
     switch (buf[0]) {
     case OTA_OP_BEGIN:
-        if (len != 5) return BLE_PROTO_ATT_INVALID_LEN;
+        if (cmd_len != 5) return BLE_PROTO_ATT_INVALID_LEN;
         r = ota_begin(get_u32_le(&buf[1]));
         if (r == OTA_RESULT_OK) { s_ota_active = true; update_connection_led(); }
         break;
@@ -326,13 +401,44 @@ static int ota_ctrl_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
 }
 
 static int ota_data_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    (void)ch; (void)ah; (void)arg;
+    (void)ah; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
-    uint8_t buf[512];
+    REQUIRE_BONDED(ch);
+    uint8_t buf[512 + SIGNED_OVERHEAD];
     uint16_t len = 0;
     if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) return BLE_PROTO_ATT_INVALID_LEN;
-    return ota_write(buf, len) == OTA_RESULT_OK ? 0 : BLE_PROTO_ATT_REJECTED;
+    size_t cmd_len;
+    UNWRAP(buf, len, &cmd_len);
+    return ota_write(buf, cmd_len) == OTA_RESULT_OK ? 0 : BLE_PROTO_ATT_REJECTED;
 }
+
+#if CONFIG_APP_BLE_HMAC_AUTH
+// Read → the highest counter the strip has honoured (8 B LE). Clients read this to resync their
+// per-command counter to `+ 1` after a reboot or a fresh install. Not secret; open to all.
+static int counter_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
+    (void)ch; (void)ah; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    uint8_t buf[8];
+    uint64_t c = auth_counter();
+    for (size_t i = 0; i < 8; i++) buf[i] = (uint8_t)(c >> (8 * i));   // LE
+    return os_mbuf_append(ctxt->om, buf, sizeof buf) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+// Write a 32-byte secret — accepted only while the enrollment window is open.
+static int enroll_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
+    (void)ch; (void)ah; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    if (!s_pairing_open) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;   // closed door, no enrolling
+    uint8_t secret[AUTH_SECRET_LEN];
+    uint16_t len = 0;
+    if (ble_hs_mbuf_to_flat(ctxt->om, secret, sizeof secret, &len) != 0 || len != AUTH_SECRET_LEN) {
+        return BLE_PROTO_ATT_INVALID_LEN;
+    }
+    if (!auth_enroll(secret)) return BLE_ATT_ERR_INSUFFICIENT_RES;   // table full
+    close_pairing_window("enrolled");   // mirror bonding: one credential per window
+    return 0;
+}
+#endif
 
 static const struct ble_gatt_chr_def s_dis_chrs[] = {
     { .uuid = &UUID_SERIAL_NUMBER.u, .access_cb = serial_number_access, .flags = BLE_GATT_CHR_F_READ },
@@ -344,9 +450,13 @@ static const struct ble_gatt_chr_def s_custom_chrs[] = {
     { .uuid = &UUID_PORTS.u, .access_cb = ports_access,
       .flags = CTRL_READ | CTRL_WRITE | BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_PORTS] },
     { .uuid = &UUID_DEFAULTS.u, .access_cb = defaults_access,
-      .flags = CTRL_READ | CTRL_WRITE },
+      .flags = CTRL_READ | CTRL_WRITE | BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_DEFAULTS] },
     { .uuid = &UUID_OTA_CTRL.u, .access_cb = ota_ctrl_access, .flags = CTRL_WRITE },
     { .uuid = &UUID_OTA_DATA.u, .access_cb = ota_data_access, .flags = CTRL_WRITE },
+#if CONFIG_APP_BLE_HMAC_AUTH
+    { .uuid = &UUID_COUNTER.u, .access_cb = counter_access, .flags = BLE_GATT_CHR_F_READ },
+    { .uuid = &UUID_ENROLL.u,  .access_cb = enroll_access,  .flags = BLE_GATT_CHR_F_WRITE },
+#endif
     { 0 }
 };
 
@@ -361,8 +471,8 @@ static int on_gap_event(struct ble_gap_event *event, void *arg);
 static void update_connection_led(void) {
     if (s_fault)                   led_set_pattern(LED_FAST_BLINK);   // detected fault, latched
     else if (s_ota_active)         led_set_pattern(LED_DOUBLE_BLINK); // OTA flash in progress
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
-    else if (s_pairing_open)       led_set_pattern(LED_BREATHE);      // pairing window open
+#if APP_BLE_ENROLLMENT_WINDOW
+    else if (s_pairing_open)       led_set_pattern(LED_BREATHE);      // enrollment window open
 #endif
     else if (connection_count())   led_set_pattern(LED_SOLID);        // ≥1 client connected
     else                           led_set_pattern(LED_OFF);          // idle / advertising
@@ -373,27 +483,33 @@ static void signal_fault(void) {
     update_connection_led();
 }
 
-#if CONFIG_APP_ADV_STATUS_BYTE
-static int set_primary_adv_fields(void) {
-    uint8_t mfg[3] = { 0xFF, 0xFF, s_status_byte };   // 0xFFFF = "no company" test ID
-    struct ble_hs_adv_fields fields = {
-        .flags        = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
-        .mfg_data     = mfg,
-        .mfg_data_len = sizeof mfg,
-    };
-    return ble_gap_adv_set_fields(&fields);
-}
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#define ADV_SECURITY_BONDING 1   // mfg byte 0: a control client must bond (Home Assistant detects this)
 #else
+#define ADV_SECURITY_BONDING 0   // open / open+hmac — hmac is detected from the counter characteristic
+#endif
+
+// Manufacturer data: 0xFFFF (no-company test id) ‖ security-mode byte ‖ optional status byte. The mode
+// byte lets passive scanners route bonding vs open without ever touching the strip; status is appended
+// when enabled. Name + mfg still fit the 31-byte primary advert (flags 3 + name 21 + mfg 6 = 30).
 static int set_primary_adv_fields(void) {
+    uint8_t mfg[] = {
+        0xFF, 0xFF,
+        ADV_SECURITY_BONDING,
+#if CONFIG_APP_ADV_STATUS_BYTE
+        s_status_byte,
+#endif
+    };
     struct ble_hs_adv_fields fields = {
         .flags            = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
         .name             = (uint8_t *)s_device_name,
         .name_len         = (uint8_t)strlen(s_device_name),
         .name_is_complete = 1,
+        .mfg_data         = mfg,
+        .mfg_data_len     = sizeof mfg,
     };
     return ble_gap_adv_set_fields(&fields);
 }
-#endif
 
 static void refresh_adv(void) {
 #if CONFIG_APP_ADV_STATUS_BYTE
@@ -412,15 +528,6 @@ static void start_advertising(void) {
     }
     int rc = set_primary_adv_fields();
     if (rc != 0) { ESP_LOGE(TAG, "adv_set_fields rc=%d", rc); return; }
-#if CONFIG_APP_ADV_STATUS_BYTE
-    struct ble_hs_adv_fields rsp = {
-        .name             = (uint8_t *)s_device_name,
-        .name_len         = (uint8_t)strlen(s_device_name),
-        .name_is_complete = 1,
-    };
-    rc = ble_gap_adv_rsp_set_fields(&rsp);
-    if (rc != 0) ESP_LOGW(TAG, "adv_rsp_set_fields rc=%d", rc);
-#endif
     struct ble_gap_adv_params adv_params = {
         .conn_mode = BLE_GAP_CONN_MODE_UND,
         .disc_mode = BLE_GAP_DISC_MODE_GEN,
@@ -489,10 +596,39 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         event->conn_update_req.self_params->supervision_timeout = SUPERVISION_UNITS;
         break;
 
-    case BLE_GAP_EVENT_ENC_CHANGE:
+    case BLE_GAP_EVENT_ENC_CHANGE: {
         ESP_LOGI(TAG, "enc_change conn=%u status=%d",
                  event->enc_change.conn_handle, event->enc_change.status);
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+        if (event->enc_change.status == 0) {
+            struct ble_gap_conn_desc desc;
+            bool bonded = ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0
+                          && desc.sec_state.bonded;
+            // Pairing is button-gated: with the window shut, only an existing bond may encrypt.
+            // A stranger that just Just-Works-paired isn't bonded → drop it; the window is the only
+            // way in. Inside the window, one successful pair shuts it (no second device slips in).
+            if (!s_pairing_open && !bonded)
+                ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+#if CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND
+            else if (s_pairing_open)
+                close_pairing_window("paired");
+#endif
+        }
+#endif
         break;
+    }
+
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+    case BLE_GAP_EVENT_REPEAT_PAIRING: {
+        // A bonded peer is pairing again (host bond cleared, re-added). Re-bond only inside the
+        // window — drop the stale bond and retry; outside it, keep the bond and refuse.
+        if (!s_pairing_open) return BLE_GAP_REPEAT_PAIRING_IGNORE;
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0)
+            ble_store_util_delete_peer(&desc.peer_id_addr);
+        return BLE_GAP_REPEAT_PAIRING_RETRY;
+    }
+#endif
 
     case BLE_GAP_EVENT_MTU:
         ESP_LOGI(TAG, "mtu conn=%u value=%u", event->mtu.conn_handle, event->mtu.value);
@@ -503,6 +639,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         if (sub >= 0) {
             bool wants = event->subscribe.cur_notify || event->subscribe.cur_indicate;
             set_subscription(event->subscribe.conn_handle, sub, wants);
+            if (wants) notify_initial(sub, event->subscribe.conn_handle);   // push current value now
         }
         ESP_LOGI(TAG, "subscribe conn=%u attr=%u notify=%d sub_id=%d",
                  event->subscribe.conn_handle, event->subscribe.attr_handle,
@@ -515,14 +652,16 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
     return 0;
 }
 
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#if APP_BLE_ENROLLMENT_WINDOW
 static void close_pairing_window(const char *why) {
     if (!s_pairing_open) return;
     s_pairing_open = false;
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
     ble_hs_cfg.sm_bonding = 0;
+#endif
     if (s_pairing_timer) esp_timer_stop(s_pairing_timer);
     update_connection_led();
-    ESP_LOGI(TAG, "pairing window closed (%s)", why);
+    ESP_LOGI(TAG, "enrollment window closed (%s)", why);
 }
 
 static void pairing_timeout(void *arg) {
@@ -530,34 +669,24 @@ static void pairing_timeout(void *arg) {
     close_pairing_window("timeout");
 }
 
-#if CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND
-// Persisting a peer security record means a brand-new bond just formed (a mere reconnect of
-// an existing bond writes nothing). Close the window so a second device can't slip in.
-static int on_store_write(int obj_type, const union ble_store_value *val) {
-    int rc = s_default_store_write(obj_type, val);
-    if (rc == 0 && obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC && s_pairing_open) {
-        close_pairing_window("new bond");
-    }
-    return rc;
-}
-#endif
-
 void ble_enter_pairing_window(void) {
     s_pairing_open = true;
-    ble_hs_cfg.sm_bonding = 1;
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+    ble_hs_cfg.sm_bonding = 1;     // open mode enrols a secret, not a bond
+#endif
     if (s_pairing_timer) {
         esp_timer_stop(s_pairing_timer);
         esp_timer_start_once(s_pairing_timer, PAIRING_WINDOW_US);
     }
     update_connection_led();
     start_advertising();
-    ESP_LOGI(TAG, "pairing window open %ds", CONFIG_APP_BLE_PAIRING_WINDOW_SEC);
+    ESP_LOGI(TAG, "enrollment window open %ds", CONFIG_APP_BLE_PAIRING_WINDOW_SEC);
 }
 
 void ble_cancel_pairing(void) { close_pairing_window("cancelled"); }
 
 bool ble_pairing_open(void) { return s_pairing_open; }
-#endif  // CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#endif  // APP_BLE_ENROLLMENT_WINDOW
 
 void ble_announce_gatt_change(void) {
     s_gatt_changed = true;
@@ -593,7 +722,7 @@ esp_err_t ble_init(const char *device_name) {
     s_fault = false;
     s_ota_active = false;
     s_gatt_changed = false;
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#if APP_BLE_ENROLLMENT_WINDOW
     s_pairing_open = false;
 #endif
 
@@ -615,12 +744,6 @@ esp_err_t ble_init(const char *device_name) {
 #if CONFIG_BT_NIMBLE_NVS_PERSIST
     if (ble_hs_cfg.store_write_cb == NULL) ble_store_config_init();   // persist bonds across reboots
 #endif
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED && CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND
-    if (ble_hs_cfg.store_write_cb != NULL) {
-        s_default_store_write = ble_hs_cfg.store_write_cb;
-        ble_hs_cfg.store_write_cb = on_store_write;
-    }
-#endif
 
     int rc = ble_gatts_count_cfg(s_svcs);
     if (rc != 0) { ESP_LOGE(TAG, "gatts_count_cfg rc=%d", rc); return ESP_FAIL; }
@@ -629,7 +752,7 @@ esp_err_t ble_init(const char *device_name) {
 
     ports_set_event_cb(on_ports_event);
 
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#if APP_BLE_ENROLLMENT_WINDOW
     const esp_timer_create_args_t targs = { .callback = pairing_timeout, .name = "ble_pair" };
     if (esp_timer_create(&targs, &s_pairing_timer) != ESP_OK) {
         ESP_LOGW(TAG, "pairing timer create failed; window won't auto-close");

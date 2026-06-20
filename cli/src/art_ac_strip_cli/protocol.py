@@ -5,6 +5,8 @@ diverges, this module is wrong.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 from dataclasses import dataclass
 from enum import IntEnum
 
@@ -17,8 +19,29 @@ CHR_PORTS       = "d05e0002-d055-4d05-e000-d055e6d055e6"
 CHR_DEFAULTS    = "d05e0003-d055-4d05-e000-d055e6d055e6"
 CHR_OTA_CTRL    = "d05e0004-d055-4d05-e000-d055e6d055e6"
 CHR_OTA_DATA    = "d05e0005-d055-4d05-e000-d055e6d055e6"
+CHR_COUNTER     = "d05e0006-d055-4d05-e000-d055e6d055e6"   # open+hmac: read replay counter
+CHR_ENROLL      = "d05e0007-d055-4d05-e000-d055e6d055e6"   # open+hmac: write secret (window only)
 CHR_DIS_SERIAL  = "00002a25-0000-1000-8000-00805f9b34fb"
 CHR_FW_REVISION = "00002a26-0000-1000-8000-00805f9b34fb"
+
+# open+hmac signed writes (mirrors firmware/main/auth.{h,c}).
+AUTH_SECRET_LEN = 32
+AUTH_TAG_LEN    = 16   # truncated HMAC-SHA256
+COUNTER_LEN     = 8    # u64 little-endian
+
+
+def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:
+    """Wrap a control command in its open+hmac envelope: command ‖ counter ‖ tag."""
+    body = command + counter.to_bytes(COUNTER_LEN, "little")
+    tag = hmac.new(secret, body, hashlib.sha256).digest()[:AUTH_TAG_LEN]
+    return body + tag
+
+
+def decode_counter(buf: bytes) -> int:
+    """The strip's current replay counter (8 B LE); sign the next write with counter + 1."""
+    if len(buf) != COUNTER_LEN:
+        raise ProtocolError(f"counter expected {COUNTER_LEN} B, got {len(buf)}")
+    return int.from_bytes(buf, "little")
 
 ADV_NAME_PREFIX = "art-ac-strip-"
 ADV_COMPANY_ID  = 0xFFFF   # "no registered company" test ID used by the status-byte advert
@@ -126,11 +149,21 @@ def decode_defaults(buf: bytes) -> Defaults:
 
 
 def decode_adv_status(manufacturer_data: dict[int, bytes]) -> int | None:
-    """Port bitmask carried in advertising manufacturer data, or None if absent."""
+    """Port bitmask from advertising manufacturer data, or None if absent.
+
+    Layout: byte 0 = security mode (1 = bonding-required), byte 1 = status bitmask (present only when
+    the firmware advertises it).
+    """
     data = manufacturer_data.get(ADV_COMPANY_ID)
-    if not data:
+    if not data or len(data) < 2:
         return None
-    return data[0] & PORTS_MASK_ALL
+    return data[1] & PORTS_MASK_ALL
+
+
+def decode_adv_bonding(manufacturer_data: dict[int, bytes]) -> bool:
+    """True if the advert's mode byte marks bonding-required firmware."""
+    data = manufacturer_data.get(ADV_COMPANY_ID)
+    return bool(data and data[0])
 
 
 def encode_ota_begin(total_size: int) -> bytes:

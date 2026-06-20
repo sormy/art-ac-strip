@@ -1,3 +1,6 @@
+import hashlib
+import hmac
+
 import pytest
 
 from art_ac_strip_cli import protocol as p
@@ -88,17 +91,25 @@ def test_decode_defaults_rejects_system_as_system_policy() -> None:
 
 
 def test_decode_adv_status_present() -> None:
-    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0x2A])}) == 0x2A
+    # byte 0 = mode, byte 1 = status
+    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0x2A])}) == 0x2A
 
 
 def test_decode_adv_status_masks_high_bits() -> None:
-    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0xFF])}) == 0x3F
+    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0xFF])}) == 0x3F
 
 
 def test_decode_adv_status_absent() -> None:
     assert p.decode_adv_status({}) is None
     assert p.decode_adv_status({0x004C: bytes([1, 2])}) is None
     assert p.decode_adv_status({p.ADV_COMPANY_ID: b""}) is None
+    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([1])}) is None   # mode byte only, no status
+
+
+def test_decode_adv_bonding() -> None:
+    assert p.decode_adv_bonding({p.ADV_COMPANY_ID: bytes([1, 0x2A])}) is True
+    assert p.decode_adv_bonding({p.ADV_COMPANY_ID: bytes([0, 0x2A])}) is False
+    assert p.decode_adv_bonding({}) is False
 
 
 def test_encode_ota_begin() -> None:
@@ -115,3 +126,24 @@ def test_encode_ota_end_abort_reboot() -> None:
     assert p.encode_ota_end() == bytes([0x02])
     assert p.encode_ota_abort() == bytes([0x03])
     assert p.encode_ota_reboot() == bytes([0x04])
+
+
+def test_sign_command_envelope_layout() -> None:
+    secret = bytes(range(32))
+    cmd = bytes([0x02, 0x03, 0x01])
+    out = p.sign_command(secret, 5, cmd)
+    body = cmd + (5).to_bytes(8, "little")
+    expected_tag = hmac.new(secret, body, hashlib.sha256).digest()[:p.AUTH_TAG_LEN]
+    assert out == body + expected_tag
+    assert len(out) == len(cmd) + p.COUNTER_LEN + p.AUTH_TAG_LEN
+
+
+def test_sign_command_changes_with_counter() -> None:
+    secret, cmd = bytes(range(32)), bytes([0x04, 0, 0])
+    assert p.sign_command(secret, 1, cmd) != p.sign_command(secret, 2, cmd)
+
+
+def test_decode_counter_roundtrip() -> None:
+    assert p.decode_counter((1234).to_bytes(8, "little")) == 1234
+    with pytest.raises(p.ProtocolError):
+        p.decode_counter(bytes(7))

@@ -1,42 +1,58 @@
 # art-ac-strip TODO
 
-The lies we tell ourselves at 1 a.m., sorted roughly by how much they haunt us.
+Wrapping up. Order of operations: **stabilize the wire contract → split into three repos → refine
+docs.** Everything else is backlog.
 
-## Will actually keep me up at night
+## 1. Stabilize the firmware contract
 
-- **OTA is flaky.** Currently "retry 10 times and pray" — works often enough to feel cruel. The link
-  drops mid-flash like a phone call from someone avoiding you. Root cause still at large; reward
-  offered.
-- **Open + app-layer key auth** — so Home Assistant can stop performing the bonded-encryption exorcism
-  on a Linux box. (HA can't init BLE pairing; the RTL8723B adapter stalls on bonded-link encryption —
-  see the hass memory, written in tears.) The plan, already spec'd in [`docs/SECURITY.md`](docs/SECURITY.md):
-  - link stays open (no bonding); gate `ports`/`defaults`/`ota` writes on app-layer auth instead
-  - challenge-response: device coughs up a nonce, client writes `HMAC-SHA256(key, nonce)[:16]`, firmware
-    nods or slams the door
-  - build-time key via Kconfig `APP_BLE_APP_KEY` (long hex); same key pasted into cli + hass config flow
-  - i.e. the bouncer from SECURITY.md, finally hired
+A frozen contract makes the split clean — afterward a wire change is a coordinated 3-repo PR, so lock
+the shape now. `BLE.md` is canonical.
 
-## Should do before pretending this is "done"
+- [ ] **Rename per-port "default" → policy** (contract vocabulary). `port_default_t`/`PORT_DEFAULT_*`/
+  cli `PortDefault`/hass `set_port_default` → `PortPowerOnPolicy` {Off, On, LastState, **Inherit**} +
+  `SystemPowerOnPolicy` {Off, On, LastState}. Follow-system is **Inherit**, not "system default". Keep
+  `CHR_DEFAULTS`/the blob; rename only the type + values across firmware/cli/hass + `BLE.md`. Zero
+  wire impact.
+- [ ] **Decide the port-count story.** Make the count a parameter, not the hand-carved "6" in three
+  codebases (target 16–32); CLI auto-discovers it. At minimum bake the forward-compatible shape into
+  the contract now even if the full 16–32 implementation lands later.
+- [ ] **Add a protocol-version byte** so a mismatch across the soon-separate repos is caught at runtime.
+- [ ] **Forward-compat review** — will a future 12-outlet strip curse this design? The pass you
+  schedule, dread, and learn from. Do it before freezing.
 
-- **Support more than 6 ports**, generically, instead of the number 6 being lovingly hand-carved into
-  three codebases. Refine the contract so the port count is a parameter, not a personality trait. CLI
-  should auto-discover it rather than being told.
-- **Evaluate the design for forward compatibility** — will future-me, holding a 12-outlet strip, curse
-  present-me? (Yes. The question is how loudly.)
-- **Run a deep analysis** — the kind you schedule, dread, and learn something from anyway.
+## 2. Split the monorepo and author the three repos
 
-## Hardware honey-do list
+- [ ] **Split into `art-ac-strip` (firmware) / `art-ac-strip-cli` / `art-ac-strip-hass`** — the `-hass`
+  split needs `custom_components/` + `hacs.json` at repo root (only layout HACS accepts). One commit
+  ("first version"), so each repo is `git init` + subdir contents — no `subtree split`/`filter-repo`.
+- [ ] **Per-repo `.vscode/`** — split today's mixed firmware/Python config; also pick one firmware
+  C/C++ language server (MS C/C++ vs clangd) and ship only that.
+- [ ] **Repoint GitHub links** to `sormy/art-ac-strip`/`-cli`/`-hass`; manifest
+  `documentation`/`issue_tracker` move to `-hass`.
+- [ ] **Tag releases** — `-hass` `v1.0.0` (HACS), `-cli` (PyPI), `art-ac-strip` (OTA images).
 
-- **10 kΩ relay pull-downs** — the boot-flicker mod. Harmless to skip, satisfying to solder, doc'd in
-  HARDWARE.md as "the reference build couldn't be bothered." Be better than the reference build.
+## 3. Refine docs
 
-## Suspiciously close to done
+- [ ] **Distribute `docs/`** — `art-ac-strip` is the hub and keeps the majority (`BLE.md`,
+  `HARDWARE.md`, `SECURITY.md`); only repo-specific bits (E2E checklists) live with the repo that
+  exercises them, or link back.
+- [ ] **Split `README.md`** into a front-door per repo.
+- [ ] **Distribute logos** — `logo.png` / `images/logo-*.png` into each repo.
 
-- **Watchdog** — because firmware, like all of us, occasionally needs something to notice it stopped
-  responding and quietly reboot it.
-- ~~Reorganize and simplify the docs~~ — done, and then some; four docs now share a sense of humour.
+## Backlog (after the wrap-up)
 
-## Bureaucracy
-
-- **Tag a HASS release version** — the integration works; it just needs a number stapled to it so HACS
-  takes it seriously. Pure paperwork, zero soldering.
+- [ ] **Fix flaky OTA.** "Retry 10 times and pray" — link drops mid-flash. Root cause still at large.
+- [ ] **BLE log sink (debug builds only).** `esp_log_set_vprintf` hook → RAM ring buffer, drained over
+  a read-only `debug` characteristic (OTA is BLE-only, no serial). Debug profile only. Keep it short
+  and lock-light (runs in the caller's task, incl. NimBLE host); notifying *from the sink* deadlocks.
+  `logs` dumps the buffer, `logs --follow` streams; drain via CLI poll or a low-prio firmware task.
+- [ ] **OTA both profiles.** `make ota PROFILE=debug` to push the log-sink build over the air, then
+  OTA release back — no USB. Pairs with the BLE log sink.
+- [ ] **Extract power-on-policy logic out of `switch.py`/`select.py`** into `power_on_policy.py`; HA
+  mandates those filenames, so leave them as thin platform shims.
+- [ ] **Verify bond-per-controller "roaming."** Move the strip near each adapter / ESPHome proxy,
+  re-bond — confirm any of them then works (presumed, untested).
+- [ ] **Adverts-off, live check.** With `CONFIG_APP_ADV_STATUS_BYTE=n`, HASS + CLI subscribe to
+  `CHR_PORTS` notify (a read on an unbonded link wedges BlueZ). Tests pass; verify on hardware.
+- [ ] **Watchdog** — notice firmware stopped responding and quietly reboot it.
+- [ ] **10 kΩ relay pull-downs** — the boot-flicker mod. Doc'd in HARDWARE.md; just solder it.

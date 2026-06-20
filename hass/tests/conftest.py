@@ -2,6 +2,8 @@
 
 import pytest
 
+from tests.helpers import FakeClient, patch_ble
+
 pytest_plugins = "pytest_homeassistant_custom_component"
 
 
@@ -19,8 +21,6 @@ def expected_lingering_timers() -> bool:
 @pytest.fixture
 def mock_ble(enable_bluetooth):
     """Mocked BLE (device handle, advert, connection) for the whole test."""
-    from tests.helpers import FakeClient, patch_ble
-
     client = FakeClient()
     with patch_ble(client):
         yield client

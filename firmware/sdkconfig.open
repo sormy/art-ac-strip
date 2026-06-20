@@ -1,0 +1,4 @@
+# Build the plain open security mode — no auth at all (overrides the bonding_required default).
+# HMAC is off by default, so opting into open is enough.
+# Usage: make release flash EXTRA_SDKCFG=sdkconfig.open BUILD_DIR=.build/open
+CONFIG_APP_BLE_SECURITY_OPEN=y

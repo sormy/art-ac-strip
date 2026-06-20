@@ -62,20 +62,45 @@ choice APP_BLE_SECURITY
     default APP_BLE_SECURITY_BONDING_REQUIRED
     help
         How strict link security is. The device has no display/keypad, so pairing
-        is always Just Works (no passkey).
+        is always Just Works (no passkey). Bonding is the default — opt into the
+        open modes only when you specifically want them.
 
     config APP_BLE_SECURITY_BONDING_REQUIRED
-        bool "Bonding required for control"
+        bool "Bonding required for control (default)"
         help
             Reading/controlling outlets needs an encrypted (bonded) link. New bonds
             are only accepted while the pairing window is open (button gesture).
+            The strongest mode and the only one with confidentiality.
 
     config APP_BLE_SECURITY_OPEN
-        bool "Open (no auth)"
+        bool "Open (no encryption)"
         help
-            Any client can read/control. Simplest, but anyone in range can switch
-            your outlets.
+            Plaintext link, fully open by default — anyone in range can switch your
+            outlets (bench/trusted only). Add APP_BLE_HMAC_AUTH to get open+hmac:
+            still unencrypted, but every control write is signed — the host-friendly
+            middle ground that roams freely.
 endchoice
+
+config APP_BLE_HMAC_AUTH
+    bool "Require HMAC auth on the open link"
+    depends on APP_BLE_SECURITY_OPEN
+    default n
+    help
+        Off by default — opt in. Keeps the plaintext (host-friendly) link, but gates
+        control writes behind a per-message HMAC signature against a secret enrolled
+        during the pairing window. The "open+hmac" mode: a no-bond link that roams
+        freely yet still authenticates who may switch. See docs/SECURITY.md.
+
+config APP_BLE_HMAC_EVICT_OLDEST
+    bool "Overwrite the oldest secret when the table is full"
+    depends on APP_BLE_HMAC_AUTH
+    default y
+    help
+        When the secret table is full, enroll the new secret over the oldest one
+        (rolling allow-list) instead of rejecting it — so enrollment never dead-ends.
+        The least-recently-enrolled client silently loses access (logged). Turn off
+        to reject a full-table enroll instead, dropping no client without a factory
+        reset.
 
 config APP_BLE_PAIRING_WINDOW_SEC
     int "Pairing window (seconds)"
