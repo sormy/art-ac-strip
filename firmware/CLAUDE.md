@@ -31,6 +31,19 @@ Hardware init/IO returns `esp_err_t`. Propagate with `ESP_RETURN_ON_ERROR`, term
 `app.c` with `ESP_ERROR_CHECK`. No silent failures. A relay GPIO write that fails rolls the
 port state machine back so reported state never lies about the relays.
 
+## Log levels
+
+Every problem logs at `ESP_LOGE` or `ESP_LOGW` — never `D`/`I`, where it hides at the default
+level (a DEBUG-only failure is a silent failure). Pick by whether it's okaish:
+
+- `ESP_LOGE` — a fault: the device can't do its job (relay write failed; GATT/init setup failed).
+- `ESP_LOGW` — recoverable, rejected, or transient-but-real (rejected/oversized command, failed
+  notify, encryption failed, NVS persist failed).
+- `ESP_LOGI` — the default trace: enough to follow which paths the code takes (lifecycle, commands
+  handled, state transitions, decisions taken). If a normal log should explain what happened, it's `I`.
+- `ESP_LOGD` — the exception, and it needs a real reason: only detail too noisy for `I` (per-packet,
+  per-iteration, tight loops; each retry attempt — the *sustained* failure is the `W`).
+
 ## Mutex / NimBLE
 
 Never call NimBLE while holding a module mutex. Collect under lock, emit after release

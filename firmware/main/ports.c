@@ -33,7 +33,7 @@ static bool apply_relay_locked(uint8_t before, ports_sm_err_t *err) {
     if (relay_set_mask(now) != ESP_OK) {
         ports_sm_set_mask(&s_sm, before);
         *err = PORTS_SM_ERR_HARDWARE;
-        ESP_LOGW(TAG, "relay write failed; rolled back to 0x%02x", before);
+        ESP_LOGE(TAG, "relay write failed; rolled back to 0x%02x", before);
         return false;
     }
     return true;

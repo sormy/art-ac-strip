@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 import secrets as _secrets
+import sys
 from pathlib import Path
 
 from . import protocol as proto
@@ -22,7 +23,10 @@ def generate() -> bytes:
 def _load_all() -> dict[str, str]:
     try:
         return json.loads(_PATH.read_text())
-    except (FileNotFoundError, ValueError):
+    except FileNotFoundError:
+        return {}                                    # first run — no keystore yet
+    except ValueError:
+        print(f"error: ignoring unreadable keystore {_PATH}", file=sys.stderr)
         return {}
 
 

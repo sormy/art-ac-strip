@@ -217,7 +217,7 @@ static void notify_subscribers(subscription_id_t sub, const uint8_t *data, size_
         struct os_mbuf *om = ble_hs_mbuf_from_flat(data, len);
         if (!om) { ESP_LOGW(TAG, "notify: mbuf alloc failed"); continue; }
         int rc = ble_gatts_notify_custom(targets[i].handle, attr, om);
-        if (rc != 0) ESP_LOGD(TAG, "notify rc=%d conn=%u", rc, targets[i].handle);
+        if (rc != 0) ESP_LOGW(TAG, "notify rc=%d conn=%u", rc, targets[i].handle);
     }
 }
 
@@ -323,7 +323,8 @@ static int ports_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *c
     }
     ESP_LOGI(TAG, "ports op=0x%02x arg=%u value=%u", cmd.op, cmd.arg, cmd.value);
     ports_sm_err_t r = dispatch_ports_cmd(&cmd);
-    if (r == PORTS_SM_ERR_HARDWARE) signal_fault();   // relay write failed → flag a fault
+    if (r == PORTS_SM_ERR_HARDWARE) signal_fault();   // relay write failed (logged ERROR in ports.c)
+    else if (r != PORTS_SM_OK) ESP_LOGW(TAG, "ports rejected op=0x%02x arg=%u", cmd.op, cmd.arg);
     return r == PORTS_SM_OK ? 0 : BLE_PROTO_ATT_REJECTED;
 }
 
@@ -351,9 +352,14 @@ static int defaults_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
     port_default_t system;
     ble_proto_decode_err_t derr = ble_proto_decode_defaults(buf, cmd_len, d, &system);
     if (derr == BLE_PROTO_DECODE_BAD_LENGTH) return BLE_PROTO_ATT_INVALID_LEN;
-    if (derr != BLE_PROTO_DECODE_OK) return BLE_PROTO_ATT_REJECTED;
-    if (ports_set_defaults(d) != ESP_OK) return BLE_PROTO_ATT_REJECTED;
-    if (ports_set_system_default(system) != ESP_OK) return BLE_PROTO_ATT_REJECTED;
+    if (derr != BLE_PROTO_DECODE_OK) {
+        ESP_LOGW(TAG, "defaults bad cmd");
+        return BLE_PROTO_ATT_REJECTED;
+    }
+    if (ports_set_defaults(d) != ESP_OK || ports_set_system_default(system) != ESP_OK) {
+        ESP_LOGW(TAG, "defaults set failed");
+        return BLE_PROTO_ATT_REJECTED;
+    }
     uint8_t out[BLE_PROTO_DEFAULTS_LEN];
     notify_subscribers(SUB_DEFAULTS, out, encode_current(SUB_DEFAULTS, out));   // propagate the change
     return 0;
@@ -394,7 +400,7 @@ static int ota_ctrl_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
     case OTA_OP_END:    r = ota_end(); s_ota_active = false; update_connection_led(); break;
     case OTA_OP_ABORT:  ota_abort(); r = OTA_RESULT_OK; s_ota_active = false; update_connection_led(); break;
     case OTA_OP_REBOOT: esp_restart(); return 0;        // never returns on device; client sees a drop
-    default:            return BLE_PROTO_ATT_REJECTED;
+    default:            ESP_LOGW(TAG, "ota unknown op=0x%02x", buf[0]); return BLE_PROTO_ATT_REJECTED;
     }
     if (r != OTA_RESULT_OK) ESP_LOGW(TAG, "ota op=0x%02x result=%d", buf[0], r);
     return r == OTA_RESULT_OK ? 0 : BLE_PROTO_ATT_REJECTED;
@@ -409,7 +415,9 @@ static int ota_data_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
     if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) return BLE_PROTO_ATT_INVALID_LEN;
     size_t cmd_len;
     UNWRAP(buf, len, &cmd_len);
-    return ota_write(buf, cmd_len) == OTA_RESULT_OK ? 0 : BLE_PROTO_ATT_REJECTED;
+    ota_result_t r = ota_write(buf, cmd_len);
+    if (r != OTA_RESULT_OK) ESP_LOGW(TAG, "ota data write result=%d", r);
+    return r == OTA_RESULT_OK ? 0 : BLE_PROTO_ATT_REJECTED;
 }
 
 #if CONFIG_APP_BLE_HMAC_AUTH
@@ -428,10 +436,14 @@ static int counter_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt 
 static int enroll_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ch; (void)ah; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
-    if (!s_pairing_open) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;   // closed door, no enrolling
+    if (!s_pairing_open) {
+        ESP_LOGW(TAG, "enroll rejected: window closed");
+        return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    }
     uint8_t secret[AUTH_SECRET_LEN];
     uint16_t len = 0;
     if (ble_hs_mbuf_to_flat(ctxt->om, secret, sizeof secret, &len) != 0 || len != AUTH_SECRET_LEN) {
+        ESP_LOGW(TAG, "enroll rejected: bad length %u", len);
         return BLE_PROTO_ATT_INVALID_LEN;
     }
     if (!auth_enroll(secret)) return BLE_ATT_ERR_INSUFFICIENT_RES;   // table full
@@ -597,8 +609,11 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         break;
 
     case BLE_GAP_EVENT_ENC_CHANGE: {
-        ESP_LOGI(TAG, "enc_change conn=%u status=%d",
-                 event->enc_change.conn_handle, event->enc_change.status);
+        if (event->enc_change.status != 0)
+            ESP_LOGW(TAG, "enc_change conn=%u failed status=%d",
+                     event->enc_change.conn_handle, event->enc_change.status);
+        else
+            ESP_LOGI(TAG, "enc_change conn=%u ok", event->enc_change.conn_handle);
 #if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
         if (event->enc_change.status == 0) {
             struct ble_gap_conn_desc desc;

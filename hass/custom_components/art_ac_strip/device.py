@@ -171,7 +171,7 @@ class StripDevice:
                 self._counter = int.from_bytes(bytes(raw), "little") + 1
             self._client = client
             mode = "open+hmac signing" if self._signing else "open+hmac (no key)" if self._is_hmac else "open/bonded"
-            _LOGGER.debug("%s: connected [%s]", self.address, mode)
+            _LOGGER.info("%s: connected [%s]", self.address, mode)
             return client
 
     def _on_disconnected(self, _client: BleakClientWithServiceCache) -> None:

@@ -146,7 +146,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         if advert_requires_bonding(self._info.manufacturer_data):
             _LOGGER.debug("%s: advert says bonding-required", address)
             if await is_bonded(address):
-                _LOGGER.debug("%s: already bonded, skipping pairing", address)
+                _LOGGER.info("%s: already bonded, skipping pairing", address)
                 return self._create_entry("")                 # host already holds the bond → no pairing
             return await self.async_step_confirm()            # bond now (HA registers a JW agent)
 
@@ -160,7 +160,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.warning("%s: detect failed: %r", address, err)
             errors["base"] = "cannot_connect"
             return None
-        _LOGGER.debug("%s: detected mode %s", address, mode)
+        _LOGGER.info("%s: detected mode %s", address, mode)
         if mode == "hmac":
             return await self.async_step_key()                # ask about / enroll a key
         return self._create_entry("")                         # open → just add
@@ -169,6 +169,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """bonding (not yet bonded): hold the button, submit, and HA bonds via a Just-Works agent."""
+        assert self._info is not None
         errors: dict[str, str] = {}
         if user_input is not None:
             device = self._device()
@@ -181,9 +182,8 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
                     _LOGGER.warning("%s: bond failed: %r", self._info.address, err)
                     errors["base"] = "bond_failed"
                 else:
-                    _LOGGER.debug("%s: bonded", self._info.address)
+                    _LOGGER.info("%s: bonded", self._info.address)
                     return self._create_entry("")
-        assert self._info is not None
         return self.async_show_form(
             step_id="confirm", data_schema=vol.Schema({}), errors=errors,
             description_placeholders={"name": self._info.name},
@@ -212,7 +212,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         except Exception as err:  # noqa: BLE001 — out of range / busy adapter / can't connect
             _LOGGER.warning("%s: reconfigure detect failed: %r", address, err)
             return self.async_abort(reason="cannot_connect")
-        _LOGGER.debug("%s: reconfigure detected mode %s", address, mode)
+        _LOGGER.info("%s: reconfigure detected mode %s", address, mode)
         if mode == "hmac":
             return await self.async_step_key()                # pre-fills the current key, or enrolls
         return self.async_abort(reason="nothing_to_reconfigure")   # open → nothing to re-establish
@@ -232,7 +232,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
                 try:
                     await remove_bond(address)    # clear the stale host bond so a fresh pair isn't refused
                     await device.async_bond()     # dispatcher already confirmed bonding mode
-                    _LOGGER.debug("%s: reconfigure re-bonded", address)
+                    _LOGGER.info("%s: reconfigure re-bonded", address)
                 except Exception as err:  # noqa: BLE001 — window shut / agent denied / adapter can't pair
                     _LOGGER.warning("%s: reconfigure re-bond failed: %r", address, err)
                     errors["base"] = "bond_failed"
@@ -276,7 +276,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
                         _LOGGER.warning("%s: enroll failed: %r", address, e)
                         errors["base"] = "table_full" if _is_table_full(e) else "enroll_failed"
                     else:
-                        _LOGGER.debug("%s: key enrolled", address)
+                        _LOGGER.info("%s: key enrolled", address)
                         return self._finish_key(secret.hex())
         key_hint = (
             "The current key is filled in — submit to keep it, or blank to enroll a new one."

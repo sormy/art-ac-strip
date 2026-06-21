@@ -114,9 +114,10 @@ bool config_firmware_changed(void) {
     bool changed = nvs_get_blob(s_nvs, KEY_FW_ID, stored, &len) != ESP_OK ||
                    len != sizeof stored ||
                    memcmp(stored, desc->app_elf_sha256, sizeof stored) != 0;
-    if (changed && nvs_set_blob(s_nvs, KEY_FW_ID, desc->app_elf_sha256,
-                                sizeof desc->app_elf_sha256) == ESP_OK) {
-        nvs_commit(s_nvs);
+    if (changed) {
+        esp_err_t e = nvs_set_blob(s_nvs, KEY_FW_ID, desc->app_elf_sha256, sizeof desc->app_elf_sha256);
+        if (e == ESP_OK) nvs_commit(s_nvs);
+        else ESP_LOGW(TAG, "fw-id persist failed: %s", esp_err_to_name(e));
     }
     return changed;
 }

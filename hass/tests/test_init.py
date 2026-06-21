@@ -73,13 +73,14 @@ async def test_poll_defaults_heals_and_retries_on_failure() -> None:
 
     async def fake_sleep(delay: float) -> None:
         sleeps.append(delay)
-        raise _StopLoop   # break the otherwise-infinite poll after one tick
+        if len(sleeps) == 2:
+            raise _StopLoop   # two ticks: the 2nd failure exercises the warn-once guard
 
     with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
         with pytest.raises(_StopLoop):
             await _poll_defaults(device)  # type: ignore[arg-type]
-    assert device.heals == 1                         # failure healed the wedged link
-    assert sleeps == [DEFAULTS_RETRY_INTERVAL]        # not loaded → retry sooner
+    assert device.heals == 2                          # each failed tick healed the wedged link
+    assert sleeps == [DEFAULTS_RETRY_INTERVAL] * 2     # not loaded → retry sooner, every tick
 
 
 async def test_poll_defaults_populates_then_relaxes() -> None:

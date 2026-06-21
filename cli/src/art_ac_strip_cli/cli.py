@@ -171,7 +171,7 @@ async def _enroll(address: str, args: argparse.Namespace) -> int:
                   file=sys.stderr)
         return 1
     keystore.save(address, secret)
-    print(f"enrolled — secret saved for {address}")
+    print(f"enrolled — secret saved for {address}", file=sys.stderr)
     return 0
 
 
@@ -279,5 +279,5 @@ async def _pick_address(scan_timeout: float) -> str | None:
     try:
         return found[int(input("pick: "))].address
     except (ValueError, IndexError, EOFError):
-        print("invalid selection", file=sys.stderr)
+        print("error: invalid selection", file=sys.stderr)
         return None

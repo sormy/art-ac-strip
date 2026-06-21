@@ -82,15 +82,19 @@ async def _poll_defaults(device: StripDevice) -> None:
     them fresh; the poll just re-establishes it after an idle disconnect.
     """
     was_loaded = False
+    failing = False   # warn once per outage streak, not every tick
     while True:
         try:
             await device.async_load_defaults()
-        except Exception as e:  # noqa: BLE001 — best-effort; log why, heal the link, retry next tick
-            _LOGGER.debug("%s: defaults load failed: %r", device.address, e)
+            failing = False
+        except Exception as e:  # noqa: BLE001 — best-effort; heal the link, retry next tick
+            if not failing:
+                _LOGGER.warning("%s: power-on defaults load failing: %r", device.address, e)
+                failing = True
             await device.async_reset_connection()
         loaded = device.defaults is not None
         if loaded and not was_loaded:
-            _LOGGER.debug("%s: power-on defaults loaded", device.address)   # selects populate
+            _LOGGER.info("%s: power-on defaults loaded", device.address)   # selects populate
         was_loaded = loaded
         await asyncio.sleep(DEFAULTS_POLL_INTERVAL if loaded else DEFAULTS_RETRY_INTERVAL)
 
@@ -105,7 +109,7 @@ async def _poll_status(device: StripDevice) -> None:
     polling on its own.
     """
     seen = device.advert_count
-    failing = False   # log a pull outage once, not every tick
+    failing = False   # warn once per outage streak, not every tick
     while True:
         await asyncio.sleep(STATUS_ADVERT_GRACE)
         if device.advert_count != seen:
@@ -117,7 +121,7 @@ async def _poll_status(device: StripDevice) -> None:
             failing = False
         except Exception as e:  # noqa: BLE001 — best-effort; heal the link, retry next tick
             if not failing:
-                _LOGGER.debug("%s: status poll failing (no advert): %r", device.address, e)
+                _LOGGER.warning("%s: status poll failing (no advert): %r", device.address, e)
                 failing = True
             await device.async_reset_connection()
         seen = device.advert_count
