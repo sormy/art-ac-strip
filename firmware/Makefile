@@ -76,14 +76,10 @@ openocd: ## start openocd against PROFILE's build dir
 erase: ## erase flash
 	$(call idf,idf.py -B $(BUILD_DIR) erase-flash)
 
-# OTA always pushes a release image; a per-mode build dir keeps EXTRA_SDKCFG overrides from
-# colliding in idf's per-dir sdkconfig cache.
-OTA_DIR := .build/release$(if $(EXTRA_SDKCFG),-$(notdir $(EXTRA_SDKCFG)))
-OTA_CFG := sdkconfig.defaults;sdkconfig.defaults.release$(if $(EXTRA_SDKCFG),;$(EXTRA_SDKCFG))
-ota: ## build release + push it over BLE via the cli (ADDRESS=, EXTRA_SDKCFG= for a non-default mode)
-	@echo ">>> ota: build release → push over BLE"
-	$(call idf,idf.py -B $(OTA_DIR) -D SDKCONFIG=$(OTA_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(OTA_CFG)" build)
-	@cd ../cli && uv run art-ac-strip $(if $(ADDRESS),-a $(ADDRESS),) ota $(ROOT)/$(OTA_DIR)/art-ac-strip.bin
+ota: ## flash over BLE instead of USB — same profile rules as `flash` (`release ota` for release; ADDRESS=)
+	@echo ">>> ota $(PROFILE) → build + push over BLE"
+	$(call idf,idf.py -B $(BUILD_DIR) -D SDKCONFIG=$(BUILD_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(SDKCFG)" build)
+	@cd ../cli && uv run art-ac-strip $(if $(ADDRESS),-a $(ADDRESS),) ota $(ROOT)/$(BUILD_DIR)/art-ac-strip.bin
 
 clean: ## remove build outputs
 	@rm -rf .build sdkconfig sdkconfig.old

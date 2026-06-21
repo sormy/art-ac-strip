@@ -1,88 +1,96 @@
 # art-ac-strip TODO
 
-Wrapping up. Order of operations: **stabilize the wire contract → split into three repos → refine
-docs.** Everything else is backlog.
+Order: **stabilize the wire contract → split into three repos → refine docs.** Rest is backlog.
+
+## Bugs to check (live hardware)
+
+- [ ] **Connection LED never goes green on a HASS flip.** Firmware holds `LED_SOLID` from connect to
+  disconnect, so a write's 30 s held link should show green — it doesn't, so the link is likely
+  opened/closed per-write. Check `connected`/`disconnected reason=R` logs; suspect the proxy ignoring
+  the idle hold.
+- [ ] **Notify reliability (unconfirmed).** Earlier "dead `ports` notify" most likely came from flashing
+  the wrong build (old `make clean ota` pushed *release*); a fresh-subscribe probe on the current debug
+  build works (initial push + echoes). One real thing to check: the firmware clears `s_subscribed` on
+  every connect, so a bonded peer that doesn't re-subscribe on reconnect may get nothing — test
+  reconnect-without-resubscribe; if dead, restore from NimBLE's persisted CCCDs.
 
 ## 1. Stabilize the firmware contract (target: 16 ports max)
 
-Freeze the wire shape before the split — afterward a change is a coordinated 3-repo PR. Nothing is
-published (one "first version" commit), so break the contract freely now and re-flash all three
-together. 16 ports fits direct GPIO on a full-spec ESP32 (no expander — we have no code for one) and
-keeps every payload inside the default MTU, so the state stays a single integer (no byte arrays). A
-planned DC-strip fork has its own contract — keep the encode/decode in one isolated layer per codebase
-so the fork is a small diff, not a shared wire. `BLE.md` (canonical) is updated to match.
-
-Three characteristics, read in order:
+Freeze the wire shape before the split. Nothing's published, so break it freely now. 16 ports fits
+direct GPIO and the default MTU (state stays one integer). The DC-strip fork keeps its own contract in
+an isolated encode/decode layer. `BLE.md` is canonical.
 
       info            (read)              [version=1] [port_count 1–16]
       power_on_policy (read/write/notify) [system_policy] [per_port: ceil(N/4) B, 2-bit packed]
       ports           (read/notify/write) ceil(N/8) status bitmask + control (op|index|value)
 
-- [x] **New `info` characteristic** (read-only, slot `d05e0008`): `[version(1B)=1] [port_count(1B, 1–16)]`
-  — device/protocol facts, read first on connect (post-bond, so no unbonded-read wedge). Version byte
-  just exists in v1; centrals skip it — validation lands only when a v2 contract diverges.
-- [x] **Rename `defaults` characteristic → `power_on_policy`** (precise, not the vague `settings`); UUID
-  stays (`d05e0003`). New layout `[system_policy(1B)] [per_port: ceil(N/4) B, 2 bits/port]` — version +
-  port_count moved to `info`, so this is pure policy. N=16 → 5 B; N=6 → 3 B.
-- [x] **Bit-pack per-port policy** — values already 0–3 (`Inherit/Off/On/LastState`) → 4/byte. Port p →
-  byte 1 + p/4, bits (p%4)*2, LSB-first; decode reads only N fields (padding ignored). Parametrized
-  pack/unpack round-trip test in `test_ble_proto.c`.
-- [x] **Rename per-port "default" → policy** vocabulary: `PortPowerOnPolicy {Off, On, LastState,
-  Inherit}` + `SystemPowerOnPolicy {Off, On, LastState}`; follow-system is **Inherit**. Done across
-  firmware (`*_policies`/`*_system_policy`, Kconfig `APP_FACTORY_SYSTEM_POLICY`), CLI (`port-policy`/
-  `system-policy` commands), HASS (`PowerOnPolicy`, `port-policy` unique_id), and `BLE.md`.
-- [x] **`ports` status → `ceil(N/8)`-byte bitmask** (1 B for ≤8 ports, 2 B for 9–16), LE. Control write
-  stays 3 B: `op | a | b`; `SET_MASK` now reads `a‖b` as a 16-bit LE mask (was a single byte).
-- [x] **Widen the runtime mask `uint8_t` → `uint16_t`** — `ports_get_state()`/`ports_event_cb_t`/NVS
-  last-state (now `u16`, schema bumped 2→3) stay a single integer. `PORTS_COUNT` → Kconfig
-  `APP_PORTS_COUNT` (`int range 1 16`, default 6).
-- [x] **`pins.h` relay map sized to N** — `RELAY_GPIO[]` is the board pin list; `_Static_assert`
-  rejects `PORTS_COUNT` past the pins wired. The XIAO ESP32-C3 board wires 6.
-- [x] **Advert: status always fits** (≤2 B at 16 ports), so `CONFIG_APP_ADV_STATUS_BYTE` stays a plain
-  privacy on/off — no port-count gating. Name stays in the primary advert; discovery is two-stage —
-  name filters the advert passively, then `CHR_PORTS` presence confirms identity on connect (the gate;
-  name is the shortlist, not proof).
-- [x] **Update CLI + HASS decoders** — both unpack the 2-bit policies and size the status bitmask off a
-  per-codebase `PORTS_COUNT`/`port_count`, in one thin layer (`protocol.py` / hass `device.py`), so the
-  DC fork swaps only that. CLI surfaces `info` (version + count) in `version`; HASS takes `port_count`
-  from config (`CONF_PORT_COUNT`) and decodes bounded by the payload. Still deferred: HASS reading
-  `info` to add/remove entities when N changes on a reflash (today config is the source of truth).
-- [ ] **Forward-compat review** before freezing. Past 16 ⇒ GPIO expander + byte arrays + MTU
-  negotiation; bump the `info` version byte then. Out of scope now.
+- [x] **`info` char** (slot `d05e0008`): `[version=1][port_count]`, read first post-bond.
+- [x] **`defaults` → `power_on_policy`** (UUID `d05e0003`): `[system_policy][per_port ceil(N/4) B]`.
+- [x] **Bit-pack per-port policy** 2 bits/port, LSB-first; decode reads only N fields. Round-trip test.
+- [x] **Rename "default" → policy** across firmware/CLI/HASS/`BLE.md`; follow-system = Inherit.
+- [x] **`ports` status → `ceil(N/8)` bitmask** LE; control write stays `op|a|b` (`ALL_MASK` = 16-bit).
+- [x] **Widen mask `uint8_t`→`uint16_t`** (NVS last-state u16, schema 2→3); `PORTS_COUNT` → Kconfig
+  `APP_PORTS_COUNT` (range 1 16, default 6).
+- [x] **`pins.h` sized to N** — `_Static_assert` rejects `PORTS_COUNT` past the wired pins.
+- [x] **Advert status always fits** (≤2 B at 16); `CONFIG_APP_ADV_STATUS_BYTE` stays a privacy toggle.
+- [x] **CLI + HASS decoders** unpack 2-bit policies + size status off `PORTS_COUNT`/`port_count` in one
+  layer. Deferred: HASS reading `info` to add/remove entities on a reflash.
+- [ ] **Forward-compat review** before freezing. Past 16 ⇒ expander + byte arrays + MTU; bump `info`
+  version then.
 
 ## 2. Split the monorepo and author the three repos
 
-- [ ] **Split into `art-ac-strip` (firmware) / `art-ac-strip-cli` / `art-ac-strip-hass`** — the `-hass`
-  split needs `custom_components/` + `hacs.json` at repo root (only layout HACS accepts). One commit
-  ("first version"), so each repo is `git init` + subdir contents — no `subtree split`/`filter-repo`.
-- [ ] **Per-repo `.vscode/`** — split today's mixed firmware/Python config; also pick one firmware
-  C/C++ language server (MS C/C++ vs clangd) and ship only that.
-- [ ] **Repoint GitHub links** to `sormy/art-ac-strip`/`-cli`/`-hass`; manifest
-  `documentation`/`issue_tracker` move to `-hass`.
-- [ ] **Tag releases** — `-hass` `v1.0.0` (HACS), `-cli` (PyPI), `art-ac-strip` (OTA images).
+- [ ] **Split into `art-ac-strip` / `-cli` / `-hass`** — `-hass` needs `custom_components/` + `hacs.json`
+  at root. One commit, so each repo is `git init` + subdir (no `subtree split`).
+- [ ] **Per-repo `.vscode/`** — split the mixed config; pick one firmware C/C++ language server.
+- [ ] **Repoint GitHub links** to `sormy/art-ac-strip`/`-cli`/`-hass`; manifest links move to `-hass`.
+- [ ] **Standalone OTA pusher in the firmware repo** — `make ota` shells into `../cli`, which vanishes
+  after the split. Add a trimmed BLE OTA script (BEGIN/DATA/END/REBOOT + retry), no CLI dependency.
+- [ ] **Tag releases** — `-hass` v1.0.0 (HACS), `-cli` (PyPI), `art-ac-strip` (OTA images).
 
 ## 3. Refine docs
 
-- [ ] **Distribute `docs/`** — `art-ac-strip` is the hub and keeps the majority (`BLE.md`,
-  `HARDWARE.md`, `SECURITY.md`); only repo-specific bits (E2E checklists) live with the repo that
-  exercises them, or link back.
+- [ ] **Distribute `docs/`** — firmware repo is the hub (`BLE.md`/`HARDWARE.md`/`SECURITY.md`);
+  repo-specific bits live with their repo.
 - [ ] **Split `README.md`** into a front-door per repo.
-- [ ] **Distribute logos** — `logo.png` / `images/logo-*.png` into each repo.
+- [ ] **Distribute logos** into each repo.
 
 ## Backlog (after the wrap-up)
 
-- [ ] **Fix flaky OTA.** "Retry 10 times and pray" — link drops mid-flash. Root cause still at large.
-- [ ] **BLE log sink (debug builds only).** `esp_log_set_vprintf` hook → RAM ring buffer, drained over
-  a read-only `debug` characteristic (OTA is BLE-only, no serial). Debug profile only. Keep it short
-  and lock-light (runs in the caller's task, incl. NimBLE host); notifying *from the sink* deadlocks.
-  `logs` dumps the buffer, `logs --follow` streams; drain via CLI poll or a low-prio firmware task.
-- [ ] **OTA both profiles.** `make ota PROFILE=debug` to push the log-sink build over the air, then
-  OTA release back — no USB. Pairs with the BLE log sink.
-- [ ] **Extract power-on-policy logic out of `switch.py`/`select.py`** into `power_on_policy.py`; HA
-  mandates those filenames, so leave them as thin platform shims.
-- [ ] **Verify bond-per-controller "roaming."** Move the strip near each adapter / ESPHome proxy,
-  re-bond — confirm any of them then works (presumed, untested).
-- [ ] **Adverts-off, live check.** With `CONFIG_APP_ADV_STATUS_BYTE=n`, HASS + CLI subscribe to
-  `CHR_PORTS` notify (a read on an unbonded link wedges BlueZ). Tests pass; verify on hardware.
-- [ ] **Watchdog** — notice firmware stopped responding and quietly reboot it.
-- [ ] **10 kΩ relay pull-downs** — the boot-flicker mod. Doc'd in HARDWARE.md; just solder it.
+- [x] **Flaky OTA — resolved.** Dropping the `store_write_cb` wrapper (pairing-window rework) cleared the
+  mid-flash store-write path. Reopen if it recurs.
+- [x] **BLE log streaming (`CONFIG_APP_BLE_LOGS`) — done.** `debug_log.c`: `esp_log` hook → drop-on-full
+  queue → low-prio drain task notifies the `logs` char (slot `d05e0009`); hook never touches NimBLE
+  (deadlock). Idle with no subscriber, debug-only. `art-ac-strip logs`; unit-tested (`test_debug_log.c`,
+  8 cases).
+- [x] **OTA both profiles — done.** `make ota` follows the profile like `flash` (`release ota` for
+  release).
+- [ ] **Debug stub characteristic (debug-only).** Write-to-trigger char to inject test events head-less:
+  simulate a button press (open the pairing window) + report LED state over notify. Lets the integration
+  suite drive button-gated paths. Compile out of release.
+- [ ] **End-to-end integration test suite (no manual steps).** Drives a real strip over BLE, asserts the
+  contract live (connect, `info`, flip ports, read-back + notify echo, policy round-trip, advert). Cover
+  all three modes. Bonding automation is the hard part — try BlueZ `bluetoothctl`/agent head-less (HA
+  host as runner) + the debug stub char to open the window. `cli/notify_probe.py` seeds the asserts.
+- [ ] **Security modes as make-modifiers (`open`/`hmac`/`bonding`) + README.** Replace
+  `make flash EXTRA_SDKCFG=…` with phony goals like `make hmac ota` (each picks its `sdkconfig.*`),
+  composing with the profile. Document in README.
+- [ ] **Gate OTA chars behind `CONFIG_APP_BLE_OTA`** (default y) — `ota_ctrl`/`ota_data` are always
+  compiled in unlike the other optional chars. Wrap the chars + skip `ota_init()` when off.
+- [ ] **CLI `ui` misses `power_on_policy` changes** — TUI subscribes to `ports` notify only; add a
+  `CHR_POLICY` subscription + re-render.
+- [ ] **Rename CLI `make run` → `make status`** (it scans + prints state).
+- [ ] **Rename per-port policy "Inherit" → "System"** (HASS label at least) — `PORT_POLICY_OPTIONS` in
+  `const.py`; wire value unchanged. Align CLI too.
+- [ ] **HASS load mode: notify vs read (productionize).** Ship read only on a confirmed-bonded link
+  (encrypted read on unbonded wedges BlueZ); skip if should-be-bonded-but-isn't; cancel in-flight reads
+  before unbond. Expose as a real option, not the `LOAD_VIA_READ` const.
+- [ ] **Reevaluate HASS log levels** (currently off) — `DEBUG` noisy-only, `INFO` trace, `WARN`/`ERROR`
+  by severity, per `firmware/CLAUDE.md`.
+- [ ] **Extract power-on-policy logic** out of `switch.py`/`select.py` into `power_on_policy.py` (HA
+  mandates those filenames — leave them thin shims).
+- [ ] **Verify bond-per-controller roaming.** Re-bond near each adapter/proxy; confirm each then works.
+- [ ] **Adverts-off live check.** With `CONFIG_APP_ADV_STATUS_BYTE=n`, HASS+CLI subscribe to `CHR_PORTS`
+  notify. Verify on hardware.
+- [ ] **Watchdog** — reboot the firmware if it stops responding.
+- [ ] **10 kΩ relay pull-downs** — boot-flicker mod; doc'd in HARDWARE.md.

@@ -23,6 +23,7 @@ extern void ble_store_config_init(void);
 
 #include "auth.h"
 #include "ble_proto.h"
+#include "debug_log.h"
 #include "device_id.h"
 #include "led.h"
 #include "ota.h"
@@ -65,6 +66,9 @@ static const ble_uuid128_t UUID_POLICY   = BLE_UUID128_INIT(UUID_BYTES(0x03, 0x0
 static const ble_uuid128_t UUID_OTA_CTRL = BLE_UUID128_INIT(UUID_BYTES(0x04, 0x00));
 static const ble_uuid128_t UUID_OTA_DATA = BLE_UUID128_INIT(UUID_BYTES(0x05, 0x00));
 static const ble_uuid128_t UUID_INFO     = BLE_UUID128_INIT(UUID_BYTES(0x08, 0x00));   // version + port_count
+#if CONFIG_APP_BLE_LOGS
+static const ble_uuid128_t UUID_LOGS    = BLE_UUID128_INIT(UUID_BYTES(0x09, 0x00));   // notify: log stream
+#endif
 #if CONFIG_APP_BLE_HMAC_AUTH
 static const ble_uuid128_t UUID_COUNTER  = BLE_UUID128_INIT(UUID_BYTES(0x06, 0x00));   // read replay counter
 static const ble_uuid128_t UUID_ENROLL   = BLE_UUID128_INIT(UUID_BYTES(0x07, 0x00));   // write secret (window only)
@@ -85,6 +89,9 @@ static uint32_t get_u32_le(const uint8_t *p) {
 typedef enum {
     SUB_PORTS = 0,
     SUB_POLICY,
+#if CONFIG_APP_BLE_LOGS
+    SUB_LOGS,
+#endif
     SUB_COUNT,
 } subscription_id_t;
 
@@ -197,6 +204,17 @@ static size_t snapshot_subscribers(subscription_id_t sub, notify_target_t out[MA
     portEXIT_CRITICAL(&s_conns_mux);
     return n;
 }
+
+#if CONFIG_APP_BLE_LOGS
+static bool has_subscriber(subscription_id_t sub) {
+    bool any = false;
+    portENTER_CRITICAL(&s_conns_mux);
+    for (size_t i = 0; i < MAX_CLIENTS; i++)
+        if (s_conns[i] != BLE_HS_CONN_HANDLE_NONE && s_subscribed[i][sub]) { any = true; break; }
+    portEXIT_CRITICAL(&s_conns_mux);
+    return any;
+}
+#endif
 
 static bool target_still_valid(const notify_target_t *t, subscription_id_t sub) {
     bool ok;
@@ -367,6 +385,18 @@ static int policy_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *
     return 0;
 }
 
+#if CONFIG_APP_BLE_LOGS
+// notify-only; no read/write
+static int logs_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
+    (void)ch; (void)ah; (void)ctxt; (void)arg;
+    return BLE_ATT_ERR_READ_NOT_PERMITTED;
+}
+
+static void logs_notify_sink(const uint8_t *data, size_t len) {
+    notify_subscribers(SUB_LOGS, data, len);
+}
+#endif
+
 // Device/protocol facts, read first on connect: [version][port_count]. Static; no notify, no write.
 static int info_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ch; (void)ah; (void)arg;
@@ -477,6 +507,10 @@ static const struct ble_gatt_chr_def s_custom_chrs[] = {
     { .uuid = &UUID_OTA_CTRL.u, .access_cb = ota_ctrl_access, .flags = CTRL_WRITE },
     { .uuid = &UUID_OTA_DATA.u, .access_cb = ota_data_access, .flags = CTRL_WRITE },
     { .uuid = &UUID_INFO.u,     .access_cb = info_access,     .flags = CTRL_READ },
+#if CONFIG_APP_BLE_LOGS
+    { .uuid = &UUID_LOGS.u, .access_cb = logs_access,
+      .flags = BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_LOGS] },
+#endif
 #if CONFIG_APP_BLE_HMAC_AUTH
     { .uuid = &UUID_COUNTER.u, .access_cb = counter_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID_ENROLL.u,  .access_cb = enroll_access,  .flags = BLE_GATT_CHR_F_WRITE },
@@ -601,6 +635,9 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
 
     case BLE_GAP_EVENT_DISCONNECT:
         clear_connection(event->disconnect.conn.conn_handle);
+#if CONFIG_APP_BLE_LOGS
+        debug_log_set_active(has_subscriber(SUB_LOGS));   // last log subscriber may have dropped
+#endif
         if (s_ota_active && connection_count() == 0) {   // flasher left → drop the half-finished flash
             ota_abort();
             s_ota_active = false;
@@ -674,6 +711,9 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
             bool wants = event->subscribe.cur_notify || event->subscribe.cur_indicate;
             set_subscription(event->subscribe.conn_handle, sub, wants);
             if (wants) notify_initial(sub, event->subscribe.conn_handle);   // push current value now
+#if CONFIG_APP_BLE_LOGS
+            if (sub == SUB_LOGS) debug_log_set_active(has_subscriber(SUB_LOGS));
+#endif
         }
         ESP_LOGI(TAG, "subscribe conn=%u attr=%u notify=%d sub_id=%d",
                  event->subscribe.conn_handle, event->subscribe.attr_handle,
@@ -785,6 +825,9 @@ esp_err_t ble_init(const char *device_name) {
     if (rc != 0) { ESP_LOGE(TAG, "add_svcs rc=%d", rc); return ESP_FAIL; }
 
     ports_set_event_cb(on_ports_event);
+#if CONFIG_APP_BLE_LOGS
+    debug_log_init(logs_notify_sink);
+#endif
 
 #if APP_BLE_ENROLLMENT_WINDOW
     const esp_timer_create_args_t targs = { .callback = pairing_timeout, .name = "ble_pair" };

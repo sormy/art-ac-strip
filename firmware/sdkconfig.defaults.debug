@@ -4,6 +4,9 @@ CONFIG_PM_ENABLE=n
 CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y
 CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
 
+# Mirror the console over BLE notify (the `logs` char) — USB serial is sealed inside the strip.
+CONFIG_APP_BLE_LOGS=y
+
 # Custom knob (Kconfig.projbuild): hold app_main 5 s so monitor can attach.
 CONFIG_APP_BOOT_DELAY_MS=5000
 # the 5 s boot delay above would trip the default 5 s task WDT

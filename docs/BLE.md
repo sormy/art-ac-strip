@@ -30,12 +30,14 @@ the characteristics apart):
 | `counter`         | 06   | read                | open+hmac replay counter                  |
 | `enroll`          | 07   | write               | open+hmac secret enrollment (window only) |
 | `info`            | 08   | read                | contract version + outlet count           |
+| `logs`            | 09   | notify              | live log stream (debug builds)            |
 | DIS serial #      | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                     |
 | DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
-`counter`/`enroll` exist only in the `open+hmac` build. Who may _touch_ the control characteristics
-depends on the security mode (see [Security](#security-and-pairing)); reads are always open — your
-serial number was never a secret.
+`counter`/`enroll` exist only in the `open+hmac` build; `logs` only when `CONFIG_APP_BLE_LOGS` is
+set (on in the debug profile, off in release). Who may _touch_ the control characteristics depends
+on the security mode (see [Security](#security-and-pairing)); reads are always open — your serial
+number was never a secret.
 
 ## `info`
 
@@ -190,9 +192,9 @@ an existing one is a no-op). Outside the window → `INSUFFICIENT_AUTHEN`; wrong
 ## Firmware update (OTA)
 
 Two app slots (`ota_0`/`ota_1`): the image streams into the one you're _not_ running, then the strip
-reboots into it — a botched flash can't brick the firmware under your feet. No Wi-Fi; the CLI is the
-image source. No signing (single-user), but `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` reverts an image
-that can't boot far enough to vouch for itself.
+reboots into it — a botched flash can't brick the firmware under your feet. No Wi-Fi; a connected
+central is the image source. No signing (single-user), but `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`
+reverts an image that can't boot far enough to vouch for itself.
 
 `ota_ctrl` write (1–5 bytes), `op [+ args]`:
 
@@ -215,6 +217,13 @@ BEGIN(total) → ota_data × N → END → REBOOT
 In `open+hmac` every OTA write is signed too; the counter keeps climbing across the stream. A failed
 transfer only touches the inactive slot — the running firmware sails on. The version you're running
 is at DIS Firmware Revision (`0x2A26`).
+
+## `logs` (debug builds)
+
+Present only when built with `CONFIG_APP_BLE_LOGS` (on in debug, off in release). Subscribe and each
+`esp_log` line arrives as a UTF-8 notification; idle with no subscriber, best-effort under a burst
+(lines drop, never queue forever). An over-the-air mirror of the serial console — debugging without
+cracking the enclosure open. Diagnostic only, not part of the control contract.
 
 ## Connection limits
 

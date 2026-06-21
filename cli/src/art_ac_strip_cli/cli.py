@@ -11,7 +11,7 @@ from . import ble_client, keystore, protocol as proto, tui
 from .protocol import PortPowerOnPolicy
 
 # Commands that only read (status is the default) — they don't need the open+hmac handshake.
-_READONLY = frozenset({"status", "version", "hold"})
+_READONLY = frozenset({"status", "version", "hold", "logs"})
 
 # The system policy is what an INHERIT port resolves to, so it can't itself be INHERIT.
 SYSTEM_POLICY = {"off": PortPowerOnPolicy.OFF, "on": PortPowerOnPolicy.ON, "last": PortPowerOnPolicy.LAST}
@@ -69,6 +69,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sub.add_parser("enroll", help="enroll an open+hmac secret (hold the button first); saves it locally")
     sub.add_parser("version", help="print the running firmware version")
     sub.add_parser("hold", help="connect and keep the link open (Ctrl-C to release); no reads/writes")
+    sub.add_parser("logs", help="stream the firmware log over BLE (debug builds; Ctrl-C to stop)")
     sp = sub.add_parser("ota", help="push a firmware .bin over BLE, then reboot")
     sp.add_argument("file", help="path to firmware/.build/release/art-ac-strip.bin")
     return p.parse_args(argv)
@@ -128,6 +129,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
                     print(f"contract v{version}, {port_count} ports", file=sys.stderr)
             elif cmd == "hold":
                 await _hold(strip)
+            elif cmd == "logs":
+                await _logs(strip)
             elif cmd == "ui":
                 await tui.run(strip)
             else:
@@ -188,6 +191,19 @@ async def _hold(strip: ble_client.StripClient) -> None:
     while not strip.disconnected.is_set():
         try:
             await strip.read_version()          # keep-alive; prevents an idle link from being dropped
+        except Exception:                       # noqa: BLE001 — link gone
+            break
+        await asyncio.sleep(_HOLD_PING_SEC)
+    print("link dropped", file=sys.stderr)
+
+
+async def _logs(strip: ble_client.StripClient) -> None:
+    """Stream the firmware log over BLE notify (debug builds) until the link drops or Ctrl-C."""
+    print(f"streaming logs from {strip.address} — Ctrl-C to stop", file=sys.stderr)
+    await strip.subscribe_logs(lambda line: print(line, end="", flush=True))
+    while not strip.disconnected.is_set():
+        try:
+            await strip.read_version()          # keep-alive; an idle link gets dropped otherwise
         except Exception:                       # noqa: BLE001 — link gone
             break
         await asyncio.sleep(_HOLD_PING_SEC)

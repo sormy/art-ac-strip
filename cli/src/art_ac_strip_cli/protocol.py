@@ -23,6 +23,7 @@ CHR_OTA_DATA    = "d05e0005-d055-4d05-e000-d055e6d055e6"
 CHR_COUNTER     = "d05e0006-d055-4d05-e000-d055e6d055e6"   # open+hmac: read replay counter
 CHR_ENROLL      = "d05e0007-d055-4d05-e000-d055e6d055e6"   # open+hmac: write secret (window only)
 CHR_INFO        = "d05e0008-d055-4d05-e000-d055e6d055e6"   # read: [version][port_count]
+CHR_LOGS        = "d05e0009-d055-4d05-e000-d055e6d055e6"   # notify: log stream (CONFIG_APP_BLE_LOGS)
 CHR_DIS_SERIAL  = "00002a25-0000-1000-8000-00805f9b34fb"
 CHR_FW_REVISION = "00002a26-0000-1000-8000-00805f9b34fb"
 

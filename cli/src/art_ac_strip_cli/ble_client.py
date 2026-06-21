@@ -174,6 +174,12 @@ class StripClient:
                 pass
         await self._c.start_notify(proto.CHR_PORTS, on_notify)
 
+    async def subscribe_logs(self, callback: Callable[[str], None]) -> None:
+        """Invoke callback(line) on every log-line notification (debug builds only)."""
+        def on_notify(_sender, data: bytearray) -> None:
+            callback(bytes(data).decode("utf-8", errors="replace"))
+        await self._c.start_notify(proto.CHR_LOGS, on_notify)
+
 
 class AuthRequired(RuntimeError):
     """Strip is open+hmac but we hold no secret — fail fast instead of a cryptic ATT error."""

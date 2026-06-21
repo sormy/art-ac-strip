@@ -32,6 +32,9 @@ add_tt_test_stubbed(test_device_id ../main/device_id.c)
 add_tt_test_stubbed(test_pm        ../main/pm.c)
 target_compile_definitions(test_pm PRIVATE CONFIG_PM_ENABLE=1)
 
+add_tt_test_stubbed(test_debug_log ../main/debug_log.c)
+target_compile_definitions(test_debug_log PRIVATE CONFIG_APP_BLE_LOGS=1)
+
 add_tt_test_stubbed(test_config    ../main/config.c stubs/nvs_stub.c stubs/ota_stubs.c)
 add_tt_test_stubbed(test_auth       ../main/auth.c stubs/nvs_stub.c stubs/psa_stub.c)
 add_tt_test_stubbed(test_auth_evict ../main/auth.c stubs/nvs_stub.c stubs/psa_stub.c)

@@ -10,6 +10,7 @@ idf_component_register(
         "ota_sm.c" "ota.c"
         "ble_proto.c" "ble.c"
         "auth.c"
+        "debug_log.c"
         "pm.c"
     INCLUDE_DIRS "."
     PRIV_REQUIRES
