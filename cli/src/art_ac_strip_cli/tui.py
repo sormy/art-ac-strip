@@ -1,4 +1,4 @@
-"""Tiny interactive terminal UI: arrow-key control over the 6 outlets, live.
+"""Tiny interactive terminal UI: arrow-key control over the outlets, live.
 
 `render` and `decode_key` are pure and tested. `run` drives a raw terminal +
 bleak and is IO — excluded from the coverage gate. Unix terminals only.
@@ -13,7 +13,7 @@ import tty
 from enum import Enum, auto
 
 from . import ble_client, protocol as proto
-from .protocol import PortDefault
+from .protocol import PortPowerOnPolicy
 
 
 class Action(Enum):
@@ -25,8 +25,8 @@ class Action(Enum):
     TOGGLE = auto()
     ALL_ON = auto()
     ALL_OFF = auto()
-    CYCLE_DEFAULT = auto()    # cycle the selected port's power-on policy
-    CYCLE_SYSTEM = auto()     # cycle the system-default policy
+    CYCLE_POLICY = auto()     # cycle the selected port's power-on policy
+    CYCLE_SYSTEM = auto()     # cycle the system policy
     QUIT = auto()
 
 
@@ -38,44 +38,45 @@ _KEYS = {
     b" ": Action.TOGGLE,      b"\r": Action.TOGGLE,  b"\n": Action.TOGGLE,
     b"a": Action.ALL_ON,
     b"o": Action.ALL_OFF,
-    b"d": Action.CYCLE_DEFAULT,
+    b"p": Action.CYCLE_POLICY,
     b"s": Action.CYCLE_SYSTEM,
     b"q": Action.QUIT,        b"\x1b": Action.QUIT,  b"\x03": Action.QUIT,
 }
 
-_DEFAULT_LABEL = {
-    PortDefault.OFF: "off", PortDefault.ON: "on",
-    PortDefault.LAST: "last", PortDefault.SYSTEM: "default",
+_POLICY_LABEL = {
+    PortPowerOnPolicy.OFF: "off", PortPowerOnPolicy.ON: "on",
+    PortPowerOnPolicy.LAST: "last", PortPowerOnPolicy.INHERIT: "inherit",
 }
 
-# A port cycles through all four policies; the system default can't itself be SYSTEM.
-_PORT_POLICY_CYCLE = (PortDefault.OFF, PortDefault.ON, PortDefault.LAST, PortDefault.SYSTEM)
-_SYSTEM_POLICY_CYCLE = (PortDefault.OFF, PortDefault.ON, PortDefault.LAST)
+# A port cycles through all four policies; the system policy can't itself be INHERIT.
+_PORT_POLICY_CYCLE = (PortPowerOnPolicy.OFF, PortPowerOnPolicy.ON,
+                      PortPowerOnPolicy.LAST, PortPowerOnPolicy.INHERIT)
+_SYSTEM_POLICY_CYCLE = (PortPowerOnPolicy.OFF, PortPowerOnPolicy.ON, PortPowerOnPolicy.LAST)
 
 
 def decode_key(data: bytes) -> Action:
     return _KEYS.get(data, Action.NONE)
 
 
-def _next_in(cycle: tuple[PortDefault, ...], current: PortDefault) -> PortDefault:
+def _next_in(cycle: tuple[PortPowerOnPolicy, ...], current: PortPowerOnPolicy) -> PortPowerOnPolicy:
     return cycle[(cycle.index(current) + 1) % len(cycle)]
 
 
-def next_port_policy(current: PortDefault) -> PortDefault:
+def next_port_policy(current: PortPowerOnPolicy) -> PortPowerOnPolicy:
     return _next_in(_PORT_POLICY_CYCLE, current)
 
 
-def next_system_policy(current: PortDefault) -> PortDefault:
+def next_system_policy(current: PortPowerOnPolicy) -> PortPowerOnPolicy:
     return _next_in(_SYSTEM_POLICY_CYCLE, current)
 
 
-def _port_default_label(policy: PortDefault, system: PortDefault) -> str:
-    if policy is PortDefault.SYSTEM:
-        return f"default → {_DEFAULT_LABEL[system]}"   # inherits the system policy
-    return _DEFAULT_LABEL[policy]
+def _port_policy_label(policy: PortPowerOnPolicy, system: PortPowerOnPolicy) -> str:
+    if policy is PortPowerOnPolicy.INHERIT:
+        return f"inherit → {_POLICY_LABEL[system]}"   # follows the system policy
+    return _POLICY_LABEL[policy]
 
 
-def render(serial: str, mask: int, defaults: proto.Defaults, selected: int) -> str:
+def render(serial: str, mask: int, policy: proto.PowerOnPolicy, selected: int) -> str:
     states = proto.port_states(mask)
     cells = []
     for i in range(proto.PORTS_COUNT):
@@ -84,9 +85,9 @@ def render(serial: str, mask: int, defaults: proto.Defaults, selected: int) -> s
     return "\n".join([
         f"{serial or 'art-ac-strip'}   {sum(states)}/{proto.PORTS_COUNT} on",
         "".join(cells),
-        f"port {selected} power-on: {_port_default_label(defaults.per_port[selected], defaults.system)}"
-        f"   (system default: {_DEFAULT_LABEL[defaults.system]})",
-        "←/→ select  ↑/↓ on/off  space toggle  a/o all  d default  s system  q quit",
+        f"port {selected} power-on: {_port_policy_label(policy.per_port[selected], policy.system)}"
+        f"   (system policy: {_POLICY_LABEL[policy.system]})",
+        "←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  q quit",
     ])
 
 
@@ -99,7 +100,7 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
         serial = await strip.read_serial()
     except Exception:                                   # noqa: BLE001 — DIS optional
         serial = ""
-    defaults = await strip.read_defaults()
+    policy = await strip.read_policy()
     state = {"mask": await strip.read_status(), "selected": 0}
 
     loop = asyncio.get_running_loop()
@@ -108,7 +109,7 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
     quit_evt = asyncio.Event()
 
     def draw() -> None:
-        sys.stdout.write("\x1b[H\x1b[J" + render(serial, state["mask"], defaults, state["selected"]) + "\n")
+        sys.stdout.write("\x1b[H\x1b[J" + render(serial, state["mask"], policy, state["selected"]) + "\n")
         sys.stdout.flush()
 
     def on_status(mask: int) -> None:
@@ -122,12 +123,12 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
         elif action is Action.TOGGLE: await strip.toggle(sel)
         elif action is Action.ALL_ON: await strip.all_on()
         elif action is Action.ALL_OFF: await strip.all_off()
-        elif action is Action.CYCLE_DEFAULT:            # power-on policy only — doesn't switch the outlet
-            defaults.per_port[sel] = next_port_policy(defaults.per_port[sel])
-            await strip.write_defaults(defaults)
+        elif action is Action.CYCLE_POLICY:             # power-on policy only — doesn't switch the outlet
+            policy.per_port[sel] = next_port_policy(policy.per_port[sel])
+            await strip.write_policy(policy)
         elif action is Action.CYCLE_SYSTEM:
-            defaults.system = next_system_policy(defaults.system)
-            await strip.write_defaults(defaults)
+            policy.system = next_system_policy(policy.system)
+            await strip.write_policy(policy)
         state["mask"] = await strip.read_status()       # notify also refreshes; this covers no-ops
         draw()
 

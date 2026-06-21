@@ -1,5 +1,14 @@
 menu "art-ac-strip"
 
+config APP_PORTS_COUNT
+    int "Number of outlets"
+    default 6
+    range 1 16
+    help
+        Outlets this build drives (1–16). Sets the BLE contract's port_count and the
+        runtime relay count; pins.h must map at least this many relay GPIOs. The XIAO
+        ESP32-C3 board wires 6.
+
 config APP_BOOT_DELAY_MS
     int "Boot delay (ms)"
     default 0
@@ -52,10 +61,10 @@ config APP_ADV_STATUS_BYTE
     bool "Advertise the port status byte"
     default y
     help
-        Include the 6-bit port on/off bitmask in BLE advertising manufacturer data
-        so a scanner sees outlet state without connecting. The full device name
-        moves to the scan response to stay within the 31-byte advertising budget.
-        Refreshed on every state change. Turn off for less RF chatter / privacy.
+        Include the 16-bit port on/off bitmask (2 bytes) in BLE advertising
+        manufacturer data so a scanner sees outlet state without connecting. Name and
+        mfg data fill the primary advert's 31-byte budget exactly. Refreshed on every
+        state change. Turn off for less RF chatter / privacy.
 
 choice APP_BLE_SECURITY
     prompt "BLE access control"
@@ -127,20 +136,20 @@ config APP_BLE_CANCEL_PAIRING_ON_PRESS
         While the pairing window is open, a short press closes it. Outside pairing
         mode a short press does nothing (no accidental mains switching).
 
-choice APP_PORT_DEFAULT_POLICY
-    prompt "Factory system-default power-on policy"
-    default APP_PORT_DEFAULT_POLICY_OFF
+choice APP_FACTORY_SYSTEM_POLICY
+    prompt "Factory system power-on policy"
+    default APP_FACTORY_SYSTEM_POLICY_OFF
     help
-        The system-default policy a port follows when set to DEFAULT/inherit. This is
-        only the value loaded on first boot / factory reset; it's then runtime-settable
-        over BLE. On factory reset all six ports are set to DEFAULT, so this governs the
-        whole strip out of the box.
+        The system policy a port follows when set to Inherit. This is only the value
+        loaded on first boot / factory reset; it's then runtime-settable over BLE. On
+        factory reset every port is set to Inherit, so this governs the whole strip out
+        of the box.
 
-    config APP_PORT_DEFAULT_POLICY_OFF
+    config APP_FACTORY_SYSTEM_POLICY_OFF
         bool "Off"
-    config APP_PORT_DEFAULT_POLICY_ON
+    config APP_FACTORY_SYSTEM_POLICY_ON
         bool "On"
-    config APP_PORT_DEFAULT_POLICY_LAST
+    config APP_FACTORY_SYSTEM_POLICY_LAST
         bool "Last state"
 endchoice
 

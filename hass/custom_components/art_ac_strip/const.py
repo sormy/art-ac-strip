@@ -17,13 +17,16 @@ CONF_KEY: Final = "key"
 
 PORTS_COUNT: Final = 6
 PORTS_MASK_ALL: Final = (1 << PORTS_COUNT) - 1
+STATUS_LEN: Final = 2   # fixed 16-bit LE status mask (advert + ports char), N-independent
 
 # Custom service: base d05e0000-..., the slot byte at offset 12 selects the characteristic.
 CHR_PORTS: Final = "d05e0002-d055-4d05-e000-d055e6d055e6"
-# `defaults` is 1 system byte + one byte per port, so its length reveals the port count.
-CHR_DEFAULTS: Final = "d05e0003-d055-4d05-e000-d055e6d055e6"
+# `power_on_policy`: [system_policy] [per-port packed 2 bits/port, ceil(N/4) B]. Port count is the
+# config's CONF_PORT_COUNT (the bit-packed length no longer reveals it); `info` reports it on the wire.
+CHR_POLICY: Final = "d05e0003-d055-4d05-e000-d055e6d055e6"
 CHR_COUNTER: Final = "d05e0006-d055-4d05-e000-d055e6d055e6"   # open+hmac: read replay counter
 CHR_ENROLL: Final = "d05e0007-d055-4d05-e000-d055e6d055e6"    # open+hmac: write secret (window only)
+CHR_INFO: Final = "d05e0008-d055-4d05-e000-d055e6d055e6"      # read: [version][port_count]
 CHR_DIS_SERIAL: Final = "00002a25-0000-1000-8000-00805f9b34fb"
 CHR_FW_REVISION: Final = "00002a26-0000-1000-8000-00805f9b34fb"
 
@@ -43,16 +46,17 @@ BOND_TIMEOUT: Final = 30           # connect + Just-Works pair; bound it so the 
 DISCONNECT_DELAY: Final = 30       # drop the held connection after this many idle seconds
 MAX_ATTEMPTS: Final = 3            # operation-level retries: drop a dead link and re-establish
 STATUS_ADVERT_GRACE: Final = 10    # let passive adverts set state before pulling it over a connection
-DEFAULTS_POLL_INTERVAL: Final = 300  # re-read power-on defaults this often once loaded (catches changes)
-DEFAULTS_RETRY_INTERVAL: Final = 60  # not yet loaded: retry sooner, healing the link, without hammering
+POLICY_POLL_INTERVAL: Final = 300  # re-establish the power-on policy subscription this often once loaded
+POLICY_RETRY_INTERVAL: Final = 60  # not yet loaded: retry sooner, healing the link, without hammering
 
-# ports write op codes (op | arg | value)
-OP_SET_PORT: Final = 0x02
-OP_TOGGLE: Final = 0x03
-OP_ALL_ON: Final = 0x04
-OP_ALL_OFF: Final = 0x05
+# ports write op codes (op | port | _). ALL_MASK (0x01) is CLI-only; HASS sets ports one at a time.
+OP_PORT_ON: Final = 0x02
+OP_PORT_OFF: Final = 0x03
+OP_PORT_TOGGLE: Final = 0x04
+OP_ALL_ON: Final = 0x05
+OP_ALL_OFF: Final = 0x06
 
-# `defaults` power-on policy values. Per-port bytes take all four; the strip-level
-# byte (which "Default" resolves to) takes only the first three.
-PORT_POLICY_OPTIONS: Final = {"Off": 0, "On": 1, "Last state": 2, "Default": 3}
+# Power-on policy values. A per-port policy takes all four; the system policy (which "Inherit"
+# resolves to) takes only the first three.
+PORT_POLICY_OPTIONS: Final = {"Off": 0, "On": 1, "Last state": 2, "Inherit": 3}
 SYSTEM_POLICY_OPTIONS: Final = {"Off": 0, "On": 1, "Last state": 2}

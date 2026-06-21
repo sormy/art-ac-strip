@@ -1,21 +1,22 @@
-"""Simple argparse CLI: scan, show status, switch outlets, set power-on defaults."""
+"""Simple argparse CLI: scan, show status, switch outlets, set power-on policies."""
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import os
 import sys
 
 from . import ble_client, keystore, protocol as proto, tui
-from .protocol import PortDefault
+from .protocol import PortPowerOnPolicy
 
 # Commands that only read (status is the default) — they don't need the open+hmac handshake.
 _READONLY = frozenset({"status", "version", "hold"})
 
-# System policy is what a SYSTEM port resolves to, so it can't itself be SYSTEM.
-SYSTEM_POLICY = {"off": PortDefault.OFF, "on": PortDefault.ON, "last": PortDefault.LAST}
-# A port may also inherit the system policy via "default".
-PORT_POLICY = {**SYSTEM_POLICY, "default": PortDefault.SYSTEM}
+# The system policy is what an INHERIT port resolves to, so it can't itself be INHERIT.
+SYSTEM_POLICY = {"off": PortPowerOnPolicy.OFF, "on": PortPowerOnPolicy.ON, "last": PortPowerOnPolicy.LAST}
+# A port may also follow the system policy via "inherit".
+PORT_POLICY = {**SYSTEM_POLICY, "inherit": PortPowerOnPolicy.INHERIT}
 
 
 def describe_error(e: BaseException) -> str:
@@ -48,7 +49,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sub = p.add_subparsers(dest="cmd")
 
     sub.add_parser("scan",   help="list strips + advertised status (no connect)")
-    sub.add_parser("status", help="show outlet states + power-on defaults (default command)")
+    sub.add_parser("status", help="show outlet states + power-on policies (default command)")
     sub.add_parser("ui",     help="interactive arrow-key control (live)")
     for name, helptext in (("on", "turn an outlet on"),
                            ("off", "turn an outlet off"),
@@ -59,11 +60,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sub.add_parser("all-off", help="turn every outlet off")
     sp = sub.add_parser("mask", help="set all outlets from a bitmask (e.g. 0x05)")
     sp.add_argument("mask", help="6-bit mask, decimal or 0x-hex")
-    sp = sub.add_parser("default", help="set an outlet's power-on policy")
+    sp = sub.add_parser("port-policy", help="set an outlet's power-on policy")
     sp.add_argument("port", type=int, help=f"outlet index 0..{proto.PORTS_COUNT - 1}")
     sp.add_argument("policy", choices=list(PORT_POLICY),
-                    help="power-on behaviour ('default' inherits the system policy)")
-    sp = sub.add_parser("default-policy", help="set the system policy that 'default' outlets inherit")
+                    help="power-on behaviour ('inherit' follows the system policy)")
+    sp = sub.add_parser("system-policy", help="set the system policy that 'inherit' outlets follow")
     sp.add_argument("policy", choices=list(SYSTEM_POLICY), help="system power-on behaviour")
     sub.add_parser("enroll", help="enroll an open+hmac secret (hold the button first); saves it locally")
     sub.add_parser("version", help="print the running firmware version")
@@ -73,13 +74,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def render_status(serial: str, mask: int, defaults: proto.Defaults) -> str:
+def render_status(serial: str, mask: int, policy: proto.PowerOnPolicy) -> str:
     states = proto.port_states(mask)
     header = f"{serial or 'art-ac-strip'}   {sum(states)}/{proto.PORTS_COUNT} outlets on"
-    rows = ["port  state  default", "----  -----  -------"]
+    rows = ["port  state  policy", "----  -----  ------"]
     for i in range(proto.PORTS_COUNT):
-        rows.append(f"  {i}   {'ON ' if states[i] else 'off'}    {defaults.per_port[i].name}")
-    rows.append(f"system default: {defaults.system.name}")
+        rows.append(f"  {i}   {'ON ' if states[i] else 'off'}    {policy.per_port[i].name}")
+    rows.append(f"system policy: {policy.system.name}")
     return "\n".join([header, *rows])
 
 
@@ -122,6 +123,9 @@ async def _dispatch(args: argparse.Namespace) -> int:
         async with ble_client.connect(address, secret, require_auth=cmd not in _READONLY) as strip:
             if cmd == "version":
                 print(await strip.read_version())
+                with contextlib.suppress(Exception):
+                    version, port_count = await strip.read_info()
+                    print(f"contract v{version}, {port_count} ports", file=sys.stderr)
             elif cmd == "hold":
                 await _hold(strip)
             elif cmd == "ui":
@@ -251,10 +255,10 @@ async def _apply(cmd: str, args: argparse.Namespace, strip: ble_client.StripClie
         await strip.all_off()
     elif cmd == "mask":
         await strip.set_mask(_parse_mask(args.mask))
-    elif cmd == "default":
-        await strip.set_default(args.port, PORT_POLICY[args.policy])
-    elif cmd == "default-policy":
-        await strip.set_system_default(SYSTEM_POLICY[args.policy])
+    elif cmd == "port-policy":
+        await strip.set_policy(args.port, PORT_POLICY[args.policy])
+    elif cmd == "system-policy":
+        await strip.set_system_policy(SYSTEM_POLICY[args.policy])
 
 
 async def _show_status(strip: ble_client.StripClient) -> None:
@@ -262,7 +266,7 @@ async def _show_status(strip: ble_client.StripClient) -> None:
         serial = await strip.read_serial()
     except Exception:                                        # noqa: BLE001 — DIS optional
         serial = ""
-    print(render_status(serial, await strip.read_status(), await strip.read_defaults()))
+    print(render_status(serial, await strip.read_status(), await strip.read_policy()))
 
 
 async def _pick_address(scan_timeout: float) -> str | None:

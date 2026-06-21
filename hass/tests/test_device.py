@@ -22,12 +22,12 @@ class FakeClient:
     def __init__(
         self,
         status: int,
-        defaults: bytes = bytes(7),
+        policy: bytes = bytes(3),
         counter: int | None = None,     # set → strip exposes CHR_COUNTER (open+hmac), at this value
         has_ports: bool = True,         # cleared → simulate incomplete GATT discovery
     ) -> None:
         self._status = status
-        self._defaults = bytes(defaults)
+        self._policy = bytes(policy)
         self._counter = counter
         self._has_ports = has_ports
         self.written: list[tuple[str, bytes]] = []
@@ -53,22 +53,22 @@ class FakeClient:
 
     async def write_gatt_char(self, uuid: str, payload: bytes, response: bool) -> None:
         self.written.append((uuid, bytes(payload)))
-        if uuid == const.CHR_DEFAULTS:
-            self._defaults = bytes(payload)
+        if uuid == const.CHR_POLICY:
+            self._policy = bytes(payload)
 
     async def read_gatt_char(self, uuid: str) -> bytes:
         if uuid == const.CHR_COUNTER and self._counter is not None:
             return self._counter.to_bytes(const.COUNTER_LEN, "little")
-        if uuid == const.CHR_DEFAULTS:
-            return self._defaults
+        if uuid == const.CHR_POLICY:
+            return self._policy
         return bytes([self._status])
 
     async def start_notify(self, uuid: str, callback) -> None:
         # the strip pushes the current value on subscribe (mirrors the firmware notify_initial)
-        if uuid == const.CHR_DEFAULTS:
-            callback(None, bytearray(self._defaults))
+        if uuid == const.CHR_POLICY:
+            callback(None, bytearray(self._policy))
         elif uuid == const.CHR_PORTS:
-            callback(None, bytearray([self._status]))
+            callback(None, bytearray([self._status & 0xFF, (self._status >> 8) & 0xFF]))
 
     async def disconnect(self) -> None:
         self.disconnected = True
@@ -81,10 +81,10 @@ def dev() -> StripDevice:
 
 
 def adv(mask: int | None, bonding: int = 0) -> dict[int, bytes]:
-    # mfg payload: byte 0 = security mode, byte 1 = status (omitted when mask is None)
+    # mfg payload: byte 0 = security mode, bytes 1-2 = 16-bit LE status (omitted when mask is None)
     if mask is None:
         return {const.ADV_COMPANY_ID: bytes([bonding])}
-    return {const.ADV_COMPANY_ID: bytes([bonding, mask])}
+    return {const.ADV_COMPANY_ID: bytes([bonding, mask & 0xFF, (mask >> 8) & 0xFF])}
 
 
 def test_initial_state_unknown(dev: StripDevice) -> None:
@@ -151,7 +151,7 @@ async def test_set_port_writes_payload_and_holds_connection(dev, fake_connect) -
     fake_connect(0b000100)
     await dev.set_port(2, True)
     client = fake_connect.holder["client"]
-    assert client.written == [(const.CHR_PORTS, bytes([const.OP_SET_PORT, 2, 1]))]
+    assert client.written == [(const.CHR_PORTS, bytes([const.OP_PORT_ON, 2, 0]))]
     assert not client.disconnected            # held for reuse, not dropped per command
     await dev.async_shutdown()                # released (and idle timer cancelled) on shutdown
     assert client.disconnected
@@ -160,13 +160,13 @@ async def test_set_port_writes_payload_and_holds_connection(dev, fake_connect) -
 async def test_set_port_off_payload(dev, fake_connect) -> None:
     fake_connect(0)
     await dev.set_port(5, False)
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_SET_PORT, 5, 0])
+    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_PORT_OFF, 5, 0])
 
 
 async def test_toggle_payload(dev, fake_connect) -> None:
     fake_connect(0b1)
     await dev.toggle(0)
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_TOGGLE, 0, 0])
+    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_PORT_TOGGLE, 0, 0])
 
 
 async def test_all_on_payload(dev, fake_connect) -> None:
@@ -183,7 +183,7 @@ async def test_all_off_payload(dev, fake_connect) -> None:
 
 def test_default_port_count(dev: StripDevice) -> None:
     assert dev.port_count == const.PORTS_COUNT
-    assert dev.defaults is None
+    assert dev.policy is None
 
 
 def patch_connect(monkeypatch, client: FakeClient) -> None:
@@ -199,7 +199,7 @@ async def test_control_signs_command_against_counter(monkeypatch) -> None:
     patch_connect(monkeypatch, client)
     dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123", secret)
     await dev.set_port(0, True)
-    command = bytes([const.OP_SET_PORT, 0, 1])
+    command = bytes([const.OP_PORT_ON, 0, 0])
     assert (const.CHR_PORTS, device.sign_command(secret, 42, command)) in client.written  # resumes at +1
 
 
@@ -212,59 +212,58 @@ async def test_control_without_key_fails_fast(monkeypatch) -> None:
     assert not any(uuid == const.CHR_PORTS for uuid, _ in client.written)
 
 
-async def test_read_defaults_without_key_is_allowed(monkeypatch) -> None:
-    client = FakeClient(0, defaults=bytes(7), counter=0)        # counter char present
+async def test_read_policy_without_key_is_allowed(monkeypatch) -> None:
+    client = FakeClient(0, policy=bytes(3), counter=0)          # counter char present
     patch_connect(monkeypatch, client)
     dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")   # no key, but a read signs nothing
-    await dev.async_load_defaults()                            # must not raise
-    assert dev.defaults is not None
+    await dev.async_load_policy()                             # must not raise
+    assert dev.policy is not None
 
 
-async def test_read_defaults_sets_count_and_policies(dev, monkeypatch) -> None:
-    # 1 system byte (LAST_STATE) + 8 per-port bytes → 8 ports.
-    patch_connect(monkeypatch, FakeClient(0, defaults=bytes([2, 1, 0, 3, 3, 3, 3, 2, 1])))
-    await dev.async_load_defaults()
-    assert dev.port_count == 8
-    assert dev.defaults is not None
-    assert dev.defaults.system == 2
-    assert dev.defaults.per_port == [1, 0, 3, 3, 3, 3, 2, 1]
+async def test_load_policy_unpacks(dev, monkeypatch) -> None:
+    # system=LAST(2); ports 0..5 = ON,OFF,INHERIT,LAST,ON,INHERIT → packed [2, 0xB1, 0x0D]
+    patch_connect(monkeypatch, FakeClient(0, policy=bytes([2, 0xB1, 0x0D])))
+    await dev.async_load_policy()
+    assert dev.policy is not None
+    assert dev.policy.system == 2
+    assert dev.policy.per_port == [1, 0, 3, 2, 1, 3]
 
 
-async def test_set_port_default_uses_cached_defaults(dev, monkeypatch) -> None:
-    client = FakeClient(0, defaults=bytes([1, 0, 0, 0, 0, 0, 0]))
+async def test_set_port_policy_uses_cached_policy(dev, monkeypatch) -> None:
+    client = FakeClient(0, policy=bytes([1, 0, 0]))   # system ON, all ports OFF
     patch_connect(monkeypatch, client)
-    await dev.async_load_defaults()  # cache populated; set must not re-read
-    await dev.set_port_default(2, const.PORT_POLICY_OPTIONS["Default"])
-    assert client.written[-1] == (const.CHR_DEFAULTS, bytes([1, 0, 0, 3, 0, 0, 0]))
-    assert dev.defaults is not None
-    assert dev.defaults.per_port[2] == 3
+    await dev.async_load_policy()  # cache populated; set must not re-read
+    await dev.set_port_policy(2, const.PORT_POLICY_OPTIONS["Inherit"])
+    assert client.written[-1] == (const.CHR_POLICY, bytes([1, 0x30, 0x00]))   # port 2 → Inherit
+    assert dev.policy is not None
+    assert dev.policy.per_port[2] == 3
 
 
-async def test_set_system_default_reads_first_when_unknown(dev, monkeypatch) -> None:
-    patch_connect(monkeypatch, FakeClient(0, defaults=bytes([0, 0, 0, 0, 0, 0, 0])))
-    assert dev.defaults is None
-    await dev.set_system_default(const.SYSTEM_POLICY_OPTIONS["Last state"])
-    assert dev.defaults is not None
-    assert dev.defaults.system == 2
+async def test_set_system_policy_reads_first_when_unknown(dev, monkeypatch) -> None:
+    patch_connect(monkeypatch, FakeClient(0, policy=bytes([0, 0, 0])))
+    assert dev.policy is None
+    await dev.set_system_policy(const.SYSTEM_POLICY_OPTIONS["Last state"])
+    assert dev.policy is not None
+    assert dev.policy.system == 2
 
 
-async def test_set_system_default_uses_cached_defaults(dev, monkeypatch) -> None:
-    client = FakeClient(0, defaults=bytes([0, 1, 2, 0, 0, 0, 0]))
+async def test_set_system_policy_uses_cached_policy(dev, monkeypatch) -> None:
+    client = FakeClient(0, policy=bytes([0, 0x09, 0x00]))   # system OFF; ports 0,1 = ON,LAST
     patch_connect(monkeypatch, client)
-    await dev.async_load_defaults()  # cache populated; set must not re-read
-    await dev.set_system_default(const.SYSTEM_POLICY_OPTIONS["On"])
-    assert client.written[-1] == (const.CHR_DEFAULTS, bytes([1, 1, 2, 0, 0, 0, 0]))
-    assert dev.defaults is not None
-    assert dev.defaults.system == 1
+    await dev.async_load_policy()  # cache populated; set must not re-read
+    await dev.set_system_policy(const.SYSTEM_POLICY_OPTIONS["On"])
+    assert client.written[-1] == (const.CHR_POLICY, bytes([1, 0x09, 0x00]))
+    assert dev.policy is not None
+    assert dev.policy.system == 1
 
 
-async def test_set_port_default_reads_first_when_unknown(dev, monkeypatch) -> None:
-    client = FakeClient(0, defaults=bytes([2, 0, 0, 0, 0, 0, 0]))
+async def test_set_port_policy_reads_first_when_unknown(dev, monkeypatch) -> None:
+    client = FakeClient(0, policy=bytes([2, 0, 0]))
     patch_connect(monkeypatch, client)
-    assert dev.defaults is None
-    await dev.set_port_default(0, const.PORT_POLICY_OPTIONS["On"])
-    assert dev.defaults is not None
-    assert dev.defaults.per_port[0] == 1
+    assert dev.policy is None
+    await dev.set_port_policy(0, const.PORT_POLICY_OPTIONS["On"])
+    assert dev.policy is not None
+    assert dev.policy.per_port[0] == 1
 
 
 async def test_incomplete_discovery_fails_fast(dev, monkeypatch) -> None:
@@ -359,7 +358,7 @@ async def test_stalled_subscribe_clears_the_connection(dev, monkeypatch) -> None
     client = FakeClient(0)
     _patch_silent_subscribe(monkeypatch, client)
     with pytest.raises(BleakError):                  # exhausts retries, then raises "timed out"
-        await dev.async_load_defaults()
+        await dev.async_load_policy()
     assert client.disconnected
 
 
@@ -369,7 +368,7 @@ async def test_external_cancel_mid_load_clears_the_connection(dev, monkeypatch) 
     _patch_silent_subscribe(monkeypatch, client)
     with pytest.raises(TimeoutError):
         async with asyncio.timeout(0.02):
-            await dev.async_load_defaults()
+            await dev.async_load_policy()
     assert client.disconnected
 
 

@@ -49,20 +49,20 @@ async def test_unload(hass: HomeAssistant, mock_ble) -> None:
     assert entry.state is ConfigEntryState.NOT_LOADED
 
 
-async def test_poll_defaults_heals_and_retries_on_failure() -> None:
-    """A failed defaults read is swallowed, the link is healed, and the loop retries sooner."""
+async def test_poll_policy_heals_and_retries_on_failure() -> None:
+    """A failed policy read is swallowed, the link is healed, and the loop retries sooner."""
     from bleak.exc import BleakError
-    from custom_components.art_ac_strip import _poll_defaults
-    from custom_components.art_ac_strip.const import DEFAULTS_RETRY_INTERVAL
+    from custom_components.art_ac_strip import _poll_policy
+    from custom_components.art_ac_strip.const import POLICY_RETRY_INTERVAL
 
     class FakeDevice:
-        defaults = None
+        policy = None
         address = ADDRESS
 
         def __init__(self) -> None:
             self.heals = 0
 
-        async def async_load_defaults(self) -> None:
+        async def async_load_policy(self) -> None:
             raise BleakError("link wedged")
 
         async def async_reset_connection(self) -> None:
@@ -78,24 +78,24 @@ async def test_poll_defaults_heals_and_retries_on_failure() -> None:
 
     with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
         with pytest.raises(_StopLoop):
-            await _poll_defaults(device)  # type: ignore[arg-type]
+            await _poll_policy(device)  # type: ignore[arg-type]
     assert device.heals == 2                          # each failed tick healed the wedged link
-    assert sleeps == [DEFAULTS_RETRY_INTERVAL] * 2     # not loaded → retry sooner, every tick
+    assert sleeps == [POLICY_RETRY_INTERVAL] * 2      # not loaded → retry sooner, every tick
 
 
-async def test_poll_defaults_populates_then_relaxes() -> None:
+async def test_poll_policy_populates_then_relaxes() -> None:
     """A successful read populates the selects; once loaded the loop polls on the relaxed cadence."""
-    from custom_components.art_ac_strip import _poll_defaults
-    from custom_components.art_ac_strip.const import DEFAULTS_POLL_INTERVAL
+    from custom_components.art_ac_strip import _poll_policy
+    from custom_components.art_ac_strip.const import POLICY_POLL_INTERVAL
 
     class FakeDevice:
         address = ADDRESS
 
         def __init__(self) -> None:
-            self.defaults: object | None = None
+            self.policy: object | None = None
 
-        async def async_load_defaults(self) -> None:
-            self.defaults = object()
+        async def async_load_policy(self) -> None:
+            self.policy = object()
 
         async def async_reset_connection(self) -> None:
             raise AssertionError("must not heal on a successful read")
@@ -109,9 +109,9 @@ async def test_poll_defaults_populates_then_relaxes() -> None:
 
     with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
         with pytest.raises(_StopLoop):
-            await _poll_defaults(device)  # type: ignore[arg-type]
-    assert device.defaults is not None
-    assert sleeps == [DEFAULTS_POLL_INTERVAL]         # loaded → relaxed cadence
+            await _poll_policy(device)  # type: ignore[arg-type]
+    assert device.policy is not None
+    assert sleeps == [POLICY_POLL_INTERVAL]           # loaded → relaxed cadence
 
 
 async def test_poll_status_pulls_when_advert_absent() -> None:

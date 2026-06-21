@@ -70,7 +70,7 @@ void app_main(void) {
 #if CONFIG_APP_BLE_HMAC_AUTH
     ESP_ERROR_CHECK(auth_init());    // load enrolled secrets before BLE comes up
 #endif
-    ESP_ERROR_CHECK(ports_init());   // resolve default/last state, then drive relays to it
+    ESP_ERROR_CHECK(ports_init());   // resolve power-on policy / last state, then drive relays to it
 
     ESP_ERROR_CHECK(ota_init());     // confirm a pending image; cache version for the BLE char
     ESP_ERROR_CHECK(device_id_init());

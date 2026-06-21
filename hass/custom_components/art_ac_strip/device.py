@@ -29,8 +29,8 @@ from .const import (
     AUTH_TAG_LEN,
     BOND_TIMEOUT,
     CHR_COUNTER,
-    CHR_DEFAULTS,
     CHR_ENROLL,
+    CHR_POLICY,
     CHR_PORTS,
     CONNECT_TIMEOUT,
     COUNTER_LEN,
@@ -38,12 +38,13 @@ from .const import (
     MAX_ATTEMPTS,
     OP_ALL_OFF,
     OP_ALL_ON,
-    OP_SET_PORT,
+    OP_PORT_OFF,
+    OP_PORT_ON,
+    OP_PORT_TOGGLE,
     OP_TIMEOUT,
-    OP_TOGGLE,
     PORTS_COUNT,
-    PORTS_MASK_ALL,
     READ_TIMEOUT,
+    STATUS_LEN,
 )
 from .pairing_agent import just_works_agent
 
@@ -62,8 +63,8 @@ def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:
 
 
 @dataclass(slots=True)
-class Defaults:
-    """The `defaults` characteristic: per-port power-on policy + system policy."""
+class PowerOnPolicy:
+    """The `power_on_policy` characteristic: per-port power-on policy + system policy."""
 
     system: int
     per_port: list[int]
@@ -80,9 +81,9 @@ class StripDevice:
         self.address = ble_device.address
         self._secret = secret   # open+hmac signing key; None for bonding/open strips
         self.mask: int | None = None
-        self.defaults: Defaults | None = None
+        self.policy: PowerOnPolicy | None = None
         self.advert_count = 0   # status-bearing adverts seen; a poll watches this for freshness
-        self.port_count = PORTS_COUNT
+        self.port_count = PORTS_COUNT   # from config (CONF_PORT_COUNT); sizes the wire decoders
         self._callbacks: list[Callable[[], None]] = []
         self._operation_lock = asyncio.Lock()   # serialises whole operations
         self._connect_lock = asyncio.Lock()     # serialises connection setup
@@ -91,10 +92,14 @@ class StripDevice:
         self._is_hmac = False   # strip exposes the counter characteristic (open+hmac)
         self._signing = False   # _is_hmac AND we hold the key → sign control writes
         self._counter = 0       # next counter to sign with; read from the strip per connection
-        self._defaults_subscribed = False     # CHR_DEFAULTS notify active on the held connection
-        self._defaults_event = asyncio.Event()  # set when a defaults notify (initial or change) lands
+        self._policy_subscribed = False       # CHR_POLICY notify active on the held connection
+        self._policy_event = asyncio.Event()  # set when a policy notify (initial or change) lands
         self._status_subscribed = False       # CHR_PORTS notify active (advert-off fallback)
         self._status_event = asyncio.Event()  # set when a status notify (initial or change) lands
+
+    @property
+    def _mask_all(self) -> int:
+        return (1 << self.port_count) - 1
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -128,19 +133,27 @@ class StripDevice:
         self.mask = mask
         self._notify()
 
-    def _set_defaults(self, data: bytes) -> None:
-        self.port_count = max(1, len(data) - 1)
-        self.defaults = Defaults(system=data[0], per_port=list(data[1:]))
+    def _set_policy(self, data: bytes) -> None:
+        """Decode the bit-packed policy (2 bits/port) for as many ports as config + payload allow.
+
+        Bound by the payload too: a config port_count past what the (shorter) payload carries leaves the
+        extra ports out — those selects read unknown rather than IndexError on a config/firmware mismatch.
+        """
+        n = min(self.port_count, max(0, (len(data) - 1) * 4))
+        self.policy = PowerOnPolicy(
+            system=data[0],
+            per_port=[(data[1 + i // 4] >> ((i % 4) * 2)) & 0x3 for i in range(n)],
+        )
         self._notify()
 
     def update_advertisement(
         self, ble_device: BLEDevice, manufacturer_data: dict[int, bytes]
     ) -> None:
-        """Refresh the BLE handle and state from an advert: byte 0 = security mode, byte 1 = status."""
+        """Refresh the BLE handle and state from an advert: byte 0 = security mode, bytes 1-2 = status."""
         self._ble_device = ble_device
-        if (data := manufacturer_data.get(ADV_COMPANY_ID)) and len(data) > 1:
+        if (data := manufacturer_data.get(ADV_COMPANY_ID)) and len(data) >= 1 + STATUS_LEN:
             self.advert_count += 1   # marks status freshness even when the value is unchanged
-            self._set_mask(data[1] & PORTS_MASK_ALL)
+            self._set_mask(int.from_bytes(data[1:1 + STATUS_LEN], "little") & self._mask_all)
 
     # ---- connection management ------------------------------------------------
 
@@ -178,7 +191,7 @@ class StripDevice:
         _LOGGER.debug("%s: disconnected", self.address)
         self._client = None
         self._signing = False
-        self._defaults_subscribed = self._status_subscribed = False   # subscriptions die with the link
+        self._policy_subscribed = self._status_subscribed = False   # subscriptions die with the link
 
     def _reset_disconnect_timer(self) -> None:
         if self._disconnect_timer is not None:
@@ -197,7 +210,7 @@ class StripDevice:
                 self._disconnect_timer.cancel()
                 self._disconnect_timer = None
             client, self._client, self._signing = self._client, None, False
-            self._defaults_subscribed = self._status_subscribed = False   # subscriptions die with the link
+            self._policy_subscribed = self._status_subscribed = False   # subscriptions die with the link
         if client is not None:
             with contextlib.suppress(Exception):
                 await client.disconnect()
@@ -300,37 +313,37 @@ class StripDevice:
         """
         await self._execute(lambda c: c.write_gatt_char(CHR_ENROLL, secret, response=True))
 
-    def _on_defaults_notify(self, _sender: object, data: bytearray) -> None:
-        """CHR_DEFAULTS notify (initial value on subscribe, or a later change)."""
-        self._set_defaults(bytes(data))
-        self._defaults_event.set()
+    def _on_policy_notify(self, _sender: object, data: bytearray) -> None:
+        """CHR_POLICY notify (initial value on subscribe, or a later change)."""
+        self._set_policy(bytes(data))
+        self._policy_event.set()
 
-    async def async_load_defaults(self) -> None:
+    async def async_load_policy(self) -> None:
         """Get power-on policies via NOTIFY, never a read.
 
-        A read of the encrypted `defaults` char on an unbonded link wedges it (bluez#21); the strip
-        notifies instead — the current value arrives the moment we subscribe, then on every change.
-        Subscribe once per connection and wait for that first push.
+        A read of the encrypted `power_on_policy` char on an unbonded link wedges it (bluez#21); the
+        strip notifies instead — the current value arrives the moment we subscribe, then on every
+        change. Subscribe once per connection and wait for that first push.
         """
         async def action(client: BleakClientWithServiceCache) -> None:
-            if self._defaults_subscribed:
+            if self._policy_subscribed:
                 return
-            self._defaults_event.clear()
-            await client.start_notify(CHR_DEFAULTS, self._on_defaults_notify)
-            self._defaults_subscribed = True
-            await self._defaults_event.wait()   # the initial push; bounded by _execute's op_timeout
+            self._policy_event.clear()
+            await client.start_notify(CHR_POLICY, self._on_policy_notify)
+            self._policy_subscribed = True
+            await self._policy_event.wait()   # the initial push; bounded by _execute's op_timeout
 
         await self._execute(action, op_timeout=READ_TIMEOUT)
 
     def _on_status_notify(self, _sender: object, data: bytearray) -> None:
         """CHR_PORTS notify (initial value on subscribe, or a later state change)."""
-        self._set_mask(data[0] & PORTS_MASK_ALL)
+        self._set_mask(int.from_bytes(bytes(data), "little") & self._mask_all)
         self._status_event.set()
 
     async def async_load_status(self) -> None:
         """Get port state via NOTIFY — the fallback when a build doesn't advertise the status byte.
 
-        Same as the defaults path: a read of `CHR_PORTS` on a bonded link wedges it (bluez#21), so we
+        Same as the policy path: a read of `CHR_PORTS` on a bonded link wedges it (bluez#21), so we
         subscribe and the strip pushes the current value plus every change. Lets a full-private build
         (bonding + advert off) still drive switches.
         """
@@ -344,27 +357,31 @@ class StripDevice:
 
         await self._execute(action, op_timeout=READ_TIMEOUT)
 
-    async def _write_defaults(self, system: int, per_port: list[int]) -> None:
-        """Write power-on policies; apply the known result locally (the defaults notify reconciles)."""
-        payload = bytes([system, *per_port])
+    async def _write_policy(self, system: int, per_port: list[int]) -> None:
+        """Write power-on policies, bit-packed; apply the known result locally (the notify reconciles)."""
+        packed = bytearray(1 + (self.port_count + 3) // 4)
+        packed[0] = system
+        for i, p in enumerate(per_port):
+            packed[1 + i // 4] |= (p & 0x3) << ((i % 4) * 2)
+        payload = bytes(packed)
         await self._execute(
-            lambda c: c.write_gatt_char(CHR_DEFAULTS, self._signed(payload), response=True)
+            lambda c: c.write_gatt_char(CHR_POLICY, self._signed(payload), response=True)
         )
-        self._set_defaults(payload)
+        self._set_policy(payload)
 
-    async def set_port_default(self, port: int, policy: int) -> None:
-        if self.defaults is None:
-            await self.async_load_defaults()
-        assert self.defaults is not None
-        per_port = list(self.defaults.per_port)
+    async def set_port_policy(self, port: int, policy: int) -> None:
+        if self.policy is None:
+            await self.async_load_policy()
+        assert self.policy is not None
+        per_port = list(self.policy.per_port)
         per_port[port] = policy
-        await self._write_defaults(self.defaults.system, per_port)
+        await self._write_policy(self.policy.system, per_port)
 
-    async def set_system_default(self, policy: int) -> None:
-        if self.defaults is None:
-            await self.async_load_defaults()
-        assert self.defaults is not None
-        await self._write_defaults(policy, self.defaults.per_port)
+    async def set_system_policy(self, policy: int) -> None:
+        if self.policy is None:
+            await self.async_load_policy()
+        assert self.policy is not None
+        await self._write_policy(policy, self.policy.per_port)
 
     async def _write_ports(self, command: bytes, resulting_mask: int | None) -> None:
         """Send a ports command; on success apply the known result locally (adverts reconcile)."""
@@ -379,14 +396,15 @@ class StripDevice:
         return self.mask | (1 << port) if on else self.mask & ~(1 << port)
 
     async def set_port(self, port: int, on: bool) -> None:
-        await self._write_ports(bytes([OP_SET_PORT, port, 1 if on else 0]), self._with_bit(port, on))
+        op = OP_PORT_ON if on else OP_PORT_OFF
+        await self._write_ports(bytes([op, port, 0]), self._with_bit(port, on))
 
     async def toggle(self, port: int) -> None:
         flipped = None if self.mask is None else self.mask ^ (1 << port)
-        await self._write_ports(bytes([OP_TOGGLE, port, 0]), flipped)
+        await self._write_ports(bytes([OP_PORT_TOGGLE, port, 0]), flipped)
 
     async def all_on(self) -> None:
-        await self._write_ports(bytes([OP_ALL_ON, 0, 0]), PORTS_MASK_ALL)
+        await self._write_ports(bytes([OP_ALL_ON, 0, 0]), self._mask_all)
 
     async def all_off(self) -> None:
         await self._write_ports(bytes([OP_ALL_OFF, 0, 0]), 0)

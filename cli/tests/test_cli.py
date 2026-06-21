@@ -5,14 +5,14 @@ import contextlib
 import pytest
 
 from art_ac_strip_cli import ble_client, cli, protocol as proto, tui
-from art_ac_strip_cli.protocol import PortDefault
+from art_ac_strip_cli.protocol import PortPowerOnPolicy
 
 
 class FakeStrip:
     def __init__(self) -> None:
         self.address = "AA:BB:CC:DD:EE:FF"
         self.mask = 0
-        self.defaults = proto.Defaults([PortDefault.OFF] * 6, PortDefault.OFF)
+        self.policy = proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF)
         self.serial = "art-ac-strip-test"
         self.version = "1.2.3"
         self.serial_raises = False
@@ -43,8 +43,11 @@ class FakeStrip:
     async def read_status(self) -> int:
         return self.mask
 
-    async def read_defaults(self) -> proto.Defaults:
-        return proto.Defaults(list(self.defaults.per_port), self.defaults.system)
+    async def read_info(self) -> tuple[int, int]:
+        return (1, 6)
+
+    async def read_policy(self) -> proto.PowerOnPolicy:
+        return proto.PowerOnPolicy(list(self.policy.per_port), self.policy.system)
 
     async def enroll(self, secret: bytes) -> None:
         self.calls.append(("enroll", bytes(secret)))
@@ -69,11 +72,11 @@ class FakeStrip:
     async def all_off(self) -> None:
         self.calls.append(("all_off",))
 
-    async def set_default(self, port: int, value: PortDefault) -> None:
-        self.calls.append(("set_default", port, value))
+    async def set_policy(self, port: int, value: PortPowerOnPolicy) -> None:
+        self.calls.append(("set_policy", port, value))
 
-    async def set_system_default(self, value: PortDefault) -> None:
-        self.calls.append(("set_system_default", value))
+    async def set_system_policy(self, value: PortPowerOnPolicy) -> None:
+        self.calls.append(("set_system_policy", value))
 
 
 @pytest.fixture
@@ -97,19 +100,19 @@ def patch_scan(monkeypatch, found: list[ble_client.Found]) -> None:
 # ---- pure renderers --------------------------------------------------------
 
 def test_render_status() -> None:
-    out = cli.render_status("art-ac-strip-aa", 0x05, proto.Defaults(
-        [PortDefault.ON, PortDefault.OFF, PortDefault.LAST,
-         PortDefault.SYSTEM, PortDefault.OFF, PortDefault.OFF], PortDefault.ON))
+    out = cli.render_status("art-ac-strip-aa", 0x05, proto.PowerOnPolicy(
+        [PortPowerOnPolicy.ON, PortPowerOnPolicy.OFF, PortPowerOnPolicy.LAST,
+         PortPowerOnPolicy.INHERIT, PortPowerOnPolicy.OFF, PortPowerOnPolicy.OFF], PortPowerOnPolicy.ON))
     assert "art-ac-strip-aa   2/6 outlets on" in out
     assert "  0   ON     ON" in out
     assert "  2   ON     LAST" in out
     assert "  1   off    OFF" in out
-    assert "  3   off    SYSTEM" in out
-    assert "system default: ON" in out
+    assert "  3   off    INHERIT" in out
+    assert "system policy: ON" in out
 
 
 def test_render_status_fallback_name() -> None:
-    out = cli.render_status("", 0, proto.Defaults([PortDefault.OFF] * 6, PortDefault.OFF))
+    out = cli.render_status("", 0, proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF))
     assert out.startswith("art-ac-strip   0/6 outlets on")
 
 
@@ -167,9 +170,9 @@ def test_no_subcommand_defaults_to_status(strip) -> None:
     (["all-on"],        ("all_on",)),
     (["all-off"],       ("all_off",)),
     (["mask", "0x07"],  ("set_mask", 7)),
-    (["default", "3", "last"], ("set_default", 3, PortDefault.LAST)),
-    (["default", "2", "default"], ("set_default", 2, PortDefault.SYSTEM)),
-    (["default-policy", "on"], ("set_system_default", PortDefault.ON)),
+    (["port-policy", "3", "last"], ("set_policy", 3, PortPowerOnPolicy.LAST)),
+    (["port-policy", "2", "inherit"], ("set_policy", 2, PortPowerOnPolicy.INHERIT)),
+    (["system-policy", "on"], ("set_system_policy", PortPowerOnPolicy.ON)),
 ])
 def test_commands_dispatch(strip, argv, expected) -> None:
     assert cli.main(["-a", "AA", *argv]) == 0

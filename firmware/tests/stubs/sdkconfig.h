@@ -3,6 +3,9 @@
 
 // Defaults for Kconfig symbols the modules expect. Override per-test via
 // target_compile_definitions when a test needs a different value.
+#ifndef CONFIG_APP_PORTS_COUNT
+#define CONFIG_APP_PORTS_COUNT 6
+#endif
 #ifndef CONFIG_BT_NIMBLE_MAX_CONNECTIONS
 #define CONFIG_BT_NIMBLE_MAX_CONNECTIONS 5
 #endif

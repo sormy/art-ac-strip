@@ -117,11 +117,15 @@ class StripClient:
         self._counter += 1
         return payload
 
+    async def read_info(self) -> tuple[int, int]:
+        """(contract_version, port_count) from the `info` characteristic."""
+        return proto.decode_info(bytes(await self._c.read_gatt_char(proto.CHR_INFO)))
+
     async def read_status(self) -> int:
         return proto.decode_status(bytes(await self._c.read_gatt_char(proto.CHR_PORTS)))
 
-    async def read_defaults(self) -> proto.Defaults:
-        return proto.decode_defaults(bytes(await self._c.read_gatt_char(proto.CHR_DEFAULTS)))
+    async def read_policy(self) -> proto.PowerOnPolicy:
+        return proto.decode_policy(bytes(await self._c.read_gatt_char(proto.CHR_POLICY)))
 
     async def _write_ports(self, payload: bytes) -> None:
         await self._write_cmd(proto.CHR_PORTS, payload)
@@ -141,21 +145,21 @@ class StripClient:
     async def all_off(self) -> None:
         await self._write_ports(proto.encode_all_off())
 
-    async def write_defaults(self, defaults: proto.Defaults) -> None:
-        await self._write_cmd(proto.CHR_DEFAULTS, proto.encode_defaults(defaults))
+    async def write_policy(self, policy: proto.PowerOnPolicy) -> None:
+        await self._write_cmd(proto.CHR_POLICY, proto.encode_policy(policy))
 
-    async def set_default(self, port: int, value: proto.PortDefault) -> None:
-        """Read-modify-write one port's policy (the characteristic is the whole array)."""
+    async def set_policy(self, port: int, value: proto.PortPowerOnPolicy) -> None:
+        """Read-modify-write one port's power-on policy (the characteristic is the whole array)."""
         proto._check_port(port)
-        defaults = await self.read_defaults()
-        defaults.per_port[port] = value
-        await self.write_defaults(defaults)
+        policy = await self.read_policy()
+        policy.per_port[port] = value
+        await self.write_policy(policy)
 
-    async def set_system_default(self, value: proto.PortDefault) -> None:
-        """Read-modify-write the system-default policy that SYSTEM ports inherit."""
-        defaults = await self.read_defaults()
-        defaults.system = value
-        await self.write_defaults(defaults)
+    async def set_system_policy(self, value: proto.PortPowerOnPolicy) -> None:
+        """Read-modify-write the system policy that INHERIT ports follow."""
+        policy = await self.read_policy()
+        policy.system = value
+        await self.write_policy(policy)
 
     async def enroll(self, secret: bytes) -> None:
         """Hand the strip a secret to remember — only sticks while its window is open."""

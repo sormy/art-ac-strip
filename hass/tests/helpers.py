@@ -27,8 +27,8 @@ def ble_device(address: str = ADDRESS, name: str = NAME) -> BLEDevice:
 def service_info(
     address: str = ADDRESS, name: str = NAME, mask: int | None = None, bonding: bool = False
 ) -> BluetoothServiceInfoBleak:
-    # mfg payload: byte 0 = security mode (1 = bonding), byte 1 = status (omitted when mask is None)
-    payload = bytes([int(bonding)]) if mask is None else bytes([int(bonding), mask])
+    # mfg payload: byte 0 = security mode (1 = bonding), bytes 1-2 = 16-bit LE status (omitted if no mask)
+    payload = bytes([int(bonding)]) if mask is None else bytes([int(bonding), mask & 0xFF, (mask >> 8) & 0xFF])
     mfr = {const.ADV_COMPANY_ID: payload}
     adv = AdvertisementData(
         local_name=name,
@@ -56,10 +56,10 @@ def service_info(
 
 
 class FakeClient:
-    """Minimal connected client: records writes, replays status/defaults reads."""
+    """Minimal connected client: records writes, replays status/policy reads."""
 
-    def __init__(self, defaults: bytes = bytes(7)) -> None:
-        self._defaults = bytes(defaults)
+    def __init__(self, policy: bytes = bytes(3)) -> None:
+        self._policy = bytes(policy)
         self.advert_mask: int | None = None   # state reaches HA via the advert, not a read
         self.status_mask = 0                  # what a CHR_PORTS read returns (the pull fallback)
         self.written: list[tuple[str, bytes]] = []
@@ -78,22 +78,22 @@ class FakeClient:
 
     async def write_gatt_char(self, uuid: str, payload: bytes, response: bool) -> None:
         self.written.append((uuid, bytes(payload)))
-        if uuid == const.CHR_DEFAULTS:
-            self._defaults = bytes(payload)
+        if uuid == const.CHR_POLICY:
+            self._policy = bytes(payload)
 
     async def read_gatt_char(self, uuid: str) -> bytes:
-        if uuid == const.CHR_DEFAULTS:
-            return self._defaults
+        if uuid == const.CHR_POLICY:
+            return self._policy
         if uuid == const.CHR_PORTS:
             return bytes([self.status_mask])
         return b""
 
     async def start_notify(self, uuid: str, callback) -> None:
         # the strip pushes the current value on subscribe (mirrors the firmware notify_initial)
-        if uuid == const.CHR_DEFAULTS:
-            callback(None, bytearray(self._defaults))
+        if uuid == const.CHR_POLICY:
+            callback(None, bytearray(self._policy))
         elif uuid == const.CHR_PORTS:
-            callback(None, bytearray([self.status_mask]))
+            callback(None, bytearray([self.status_mask & 0xFF, (self.status_mask >> 8) & 0xFF]))
 
     async def disconnect(self) -> None:
         self.disconnected = True
@@ -106,10 +106,10 @@ async def setup_integration(
     *,
     port_count: int = 6,
     mask: int | None = None,
-    defaults: bytes = bytes(7),
+    policy: bytes = bytes(3),
 ) -> MockConfigEntry:
     """Set up the integration against the `mock_ble` fixture's connection."""
-    mock_ble._defaults = bytes(defaults)
+    mock_ble._policy = bytes(policy)
     mock_ble.advert_mask = mask
     entry = MockConfigEntry(
         domain=const.DOMAIN,

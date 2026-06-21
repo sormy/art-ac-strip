@@ -14,6 +14,7 @@
 #define BLE_GAP_EVENT_REPEAT_PAIRING   13
 #define BLE_GAP_EVENT_SUBSCRIBE        12
 #define BLE_GAP_EVENT_MTU              16
+#define BLE_GAP_EVENT_PARING_COMPLETE  27   // NimBLE's spelling (sic): missing the second 'I'
 
 #define BLE_GAP_REPEAT_PAIRING_RETRY   1
 #define BLE_GAP_REPEAT_PAIRING_IGNORE  2
@@ -43,6 +44,7 @@ struct ble_gap_event {
         struct { struct ble_gap_upd_params *self_params; }            conn_update_req;
         struct { uint16_t conn_handle; uint16_t value; }              mtu;
         struct { int status; uint16_t conn_handle; }                  enc_change;
+        struct { int status; uint16_t conn_handle; }                  pairing_complete;
         struct { uint16_t conn_handle; }                              repeat_pairing;
         struct {
             uint16_t conn_handle;

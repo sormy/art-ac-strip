@@ -1,7 +1,8 @@
 """Wire-format mirror of firmware/main/ble_proto.{h,c}.
 
 Pure: no bleak, no IO. The firmware is the spec; if a constant or layout
-diverges, this module is wrong.
+diverges, this module is wrong. A DC-strip fork bumps PORTS_COUNT and reuses
+the rest unchanged.
 """
 from __future__ import annotations
 
@@ -16,11 +17,12 @@ PORTS_MASK_ALL = (1 << PORTS_COUNT) - 1  # 0x3F
 # Custom service: base d05e0000-d055-4d05-e000-d055e6d055e6, slot byte selects the characteristic.
 SVC_UUID        = "d05e0001-d055-4d05-e000-d055e6d055e6"
 CHR_PORTS       = "d05e0002-d055-4d05-e000-d055e6d055e6"
-CHR_DEFAULTS    = "d05e0003-d055-4d05-e000-d055e6d055e6"
+CHR_POLICY      = "d05e0003-d055-4d05-e000-d055e6d055e6"   # power-on policy (read/write/notify)
 CHR_OTA_CTRL    = "d05e0004-d055-4d05-e000-d055e6d055e6"
 CHR_OTA_DATA    = "d05e0005-d055-4d05-e000-d055e6d055e6"
 CHR_COUNTER     = "d05e0006-d055-4d05-e000-d055e6d055e6"   # open+hmac: read replay counter
 CHR_ENROLL      = "d05e0007-d055-4d05-e000-d055e6d055e6"   # open+hmac: write secret (window only)
+CHR_INFO        = "d05e0008-d055-4d05-e000-d055e6d055e6"   # read: [version][port_count]
 CHR_DIS_SERIAL  = "00002a25-0000-1000-8000-00805f9b34fb"
 CHR_FW_REVISION = "00002a26-0000-1000-8000-00805f9b34fb"
 
@@ -46,33 +48,38 @@ def decode_counter(buf: bytes) -> int:
 ADV_NAME_PREFIX = "art-ac-strip-"
 ADV_COMPANY_ID  = 0xFFFF   # "no registered company" test ID used by the status-byte advert
 
+CONTRACT_VERSION = 1
+INFO_LEN         = 2                          # [version][port_count]
+STATUS_LEN       = 2                          # fixed 16-bit LE status mask (N-independent)
+POLICY_PACKED    = (PORTS_COUNT + 3) // 4     # ceil(N/4), 2 bits/port
+POLICY_LEN       = 1 + POLICY_PACKED          # [system_policy][packed per-port]
+
 
 class PortOp(IntEnum):
-    SET_MASK = 0x01
-    SET_PORT = 0x02
-    TOGGLE   = 0x03
-    ALL_ON   = 0x04
-    ALL_OFF  = 0x05
+    ALL_MASK    = 0x01
+    PORT_ON     = 0x02
+    PORT_OFF    = 0x03
+    PORT_TOGGLE = 0x04
+    ALL_ON      = 0x05
+    ALL_OFF     = 0x06
 
 
-class PortDefault(IntEnum):
-    OFF    = 0
-    ON     = 1
-    LAST   = 2
-    SYSTEM = 3   # inherit the runtime system-default policy (per-port only, never the system value)
+class PortPowerOnPolicy(IntEnum):
+    OFF     = 0
+    ON      = 1
+    LAST    = 2
+    INHERIT = 3   # follow the system policy (per-port only, never the system value itself)
 
 
-# Policies a port may actually resolve to — the system default can be any of these but not SYSTEM itself.
-SYSTEM_POLICIES = (PortDefault.OFF, PortDefault.ON, PortDefault.LAST)
-
-DEFAULTS_LEN = PORTS_COUNT + 1   # 6 per-port bytes + 1 system-policy byte
+# Policies the system policy may resolve to — any of these but not INHERIT itself.
+SYSTEM_POLICIES = (PortPowerOnPolicy.OFF, PortPowerOnPolicy.ON, PortPowerOnPolicy.LAST)
 
 
 @dataclass(slots=True)
-class Defaults:
-    """The whole `defaults` characteristic: per-port policies + the system policy SYSTEM ports inherit."""
-    per_port: list[PortDefault]
-    system: PortDefault
+class PowerOnPolicy:
+    """The whole `power_on_policy` characteristic: per-port policies + the system policy INHERIT follows."""
+    per_port: list[PortPowerOnPolicy]
+    system: PortPowerOnPolicy
 
 
 class OtaOp(IntEnum):
@@ -91,20 +98,28 @@ def _check_port(port: int) -> None:
         raise ValueError(f"port {port} out of range 0..{PORTS_COUNT - 1}")
 
 
+def decode_info(buf: bytes) -> tuple[int, int]:
+    """(contract_version, port_count) from the `info` characteristic. Lenient on trailing bytes."""
+    if len(buf) < INFO_LEN:
+        raise ProtocolError(f"info expected >= {INFO_LEN} B, got {len(buf)}")
+    return buf[0], buf[1]
+
+
 def encode_set_port(port: int, on: bool) -> bytes:
     _check_port(port)
-    return bytes([PortOp.SET_PORT, port, 1 if on else 0])
+    return bytes([PortOp.PORT_ON if on else PortOp.PORT_OFF, port, 0])
 
 
 def encode_toggle(port: int) -> bytes:
     _check_port(port)
-    return bytes([PortOp.TOGGLE, port, 0])
+    return bytes([PortOp.PORT_TOGGLE, port, 0])
 
 
 def encode_set_mask(mask: int) -> bytes:
+    """ALL_MASK carries the mask as 16-bit LE across the two payload bytes (mask_lo ‖ mask_hi)."""
     if mask & ~PORTS_MASK_ALL:
         raise ValueError(f"mask 0x{mask:02x} sets bits above port {PORTS_COUNT - 1}")
-    return bytes([PortOp.SET_MASK, 0, mask])
+    return bytes([PortOp.ALL_MASK, mask & 0xFF, (mask >> 8) & 0xFF])
 
 
 def encode_all_on() -> bytes:
@@ -116,48 +131,54 @@ def encode_all_off() -> bytes:
 
 
 def decode_status(buf: bytes) -> int:
-    if len(buf) != 1:
-        raise ProtocolError(f"status expected 1 B, got {len(buf)}")
-    return buf[0] & PORTS_MASK_ALL
+    if len(buf) != STATUS_LEN:
+        raise ProtocolError(f"status expected {STATUS_LEN} B, got {len(buf)}")
+    return int.from_bytes(buf, "little") & PORTS_MASK_ALL
 
 
 def port_states(mask: int) -> list[bool]:
     return [bool(mask & (1 << i)) for i in range(PORTS_COUNT)]
 
 
-# Byte 0 is the system policy (fixed position so a larger PORTS_COUNT can't shift it); bytes 1.. are
-# the per-port policies.
-def encode_defaults(defaults: Defaults) -> bytes:
-    if len(defaults.per_port) != PORTS_COUNT:
-        raise ValueError(f"defaults expected {PORTS_COUNT} entries, got {len(defaults.per_port)}")
-    if defaults.system not in SYSTEM_POLICIES:
-        raise ValueError(f"system policy {defaults.system!r} must be one of {SYSTEM_POLICIES}")
-    return bytes([int(defaults.system)]) + bytes(int(d) for d in defaults.per_port)
+# Byte 0 is the system policy; bytes 1.. pack the per-port policies 2 bits each, LSB-first
+# (port p → byte 1 + p//4, bits (p%4)*2). Padding bits in the last byte stay zero.
+def encode_policy(policy: PowerOnPolicy) -> bytes:
+    if len(policy.per_port) != PORTS_COUNT:
+        raise ValueError(f"policy expected {PORTS_COUNT} entries, got {len(policy.per_port)}")
+    if policy.system not in SYSTEM_POLICIES:
+        raise ValueError(f"system policy {policy.system!r} must be one of {SYSTEM_POLICIES}")
+    out = bytearray(POLICY_LEN)
+    out[0] = int(policy.system)
+    for i, p in enumerate(policy.per_port):
+        out[1 + i // 4] |= (int(p) & 0x3) << ((i % 4) * 2)
+    return bytes(out)
 
 
-def decode_defaults(buf: bytes) -> Defaults:
-    if len(buf) != DEFAULTS_LEN:
-        raise ProtocolError(f"defaults expected {DEFAULTS_LEN} B, got {len(buf)}")
+def decode_policy(buf: bytes) -> PowerOnPolicy:
+    if len(buf) != POLICY_LEN:
+        raise ProtocolError(f"policy expected {POLICY_LEN} B, got {len(buf)}")
     try:
-        system = PortDefault(buf[0])
-        per_port = [PortDefault(b) for b in buf[1:]]
+        system = PortPowerOnPolicy(buf[0])
+        # Every 2-bit field is 0..3 — always a valid policy; padding bits beyond N are ignored.
+        per_port = [PortPowerOnPolicy((buf[1 + i // 4] >> ((i % 4) * 2)) & 0x3)
+                    for i in range(PORTS_COUNT)]
     except ValueError as e:
-        raise ProtocolError(f"invalid default byte in {buf!r}") from e
+        raise ProtocolError(f"invalid policy byte in {buf!r}") from e
     if system not in SYSTEM_POLICIES:
         raise ProtocolError(f"system policy byte {system!r} not a resolvable policy")
-    return Defaults(per_port, system)
+    return PowerOnPolicy(per_port, system)
 
 
 def decode_adv_status(manufacturer_data: dict[int, bytes]) -> int | None:
     """Port bitmask from advertising manufacturer data, or None if absent.
 
-    Layout: byte 0 = security mode (1 = bonding-required), byte 1 = status bitmask (present only when
-    the firmware advertises it).
+    Layout: byte 0 = security mode (1 = bonding-required), bytes 1.. = status bitmask (ceil(N/8) B,
+    LE), present only when the firmware advertises it.
     """
     data = manufacturer_data.get(ADV_COMPANY_ID)
-    if not data or len(data) < 2:
+    if not data or len(data) < 1 + STATUS_LEN:
         return None
-    return data[1] & PORTS_MASK_ALL
+    return int.from_bytes(data[1:1 + STATUS_LEN], "little") & PORTS_MASK_ALL
 
 
 def decode_adv_bonding(manufacturer_data: dict[int, bytes]) -> bool:

@@ -7,7 +7,7 @@ import asyncio
 import pytest
 
 from art_ac_strip_cli import ble_client, protocol as proto
-from art_ac_strip_cli.protocol import Defaults, PortDefault
+from art_ac_strip_cli.protocol import PortPowerOnPolicy, PowerOnPolicy
 
 
 class FakeClient:
@@ -84,16 +84,22 @@ async def test_read_version(strip, fake) -> None:
 
 
 async def test_read_status_decodes_mask(strip, fake) -> None:
-    fake.reads[proto.CHR_PORTS] = bytes([0x05])
+    fake.reads[proto.CHR_PORTS] = bytes([0x05, 0x00])
     assert await strip.read_status() == 0x05
 
 
-async def test_read_defaults_decodes(strip, fake) -> None:
-    d = Defaults([PortDefault.ON, PortDefault.OFF, PortDefault.LAST,
-                  PortDefault.SYSTEM, PortDefault.OFF, PortDefault.OFF], PortDefault.ON)
-    fake.reads[proto.CHR_DEFAULTS] = proto.encode_defaults(d)
-    got = await strip.read_defaults()
-    assert got.per_port == d.per_port and got.system == d.system
+async def test_read_info_decodes_version_and_count(strip, fake) -> None:
+    fake.reads[proto.CHR_INFO] = bytes([1, 6])
+    assert await strip.read_info() == (1, 6)
+
+
+async def test_read_policy_decodes(strip, fake) -> None:
+    pol = PowerOnPolicy([PortPowerOnPolicy.ON, PortPowerOnPolicy.OFF, PortPowerOnPolicy.LAST,
+                         PortPowerOnPolicy.INHERIT, PortPowerOnPolicy.OFF, PortPowerOnPolicy.OFF],
+                        PortPowerOnPolicy.ON)
+    fake.reads[proto.CHR_POLICY] = proto.encode_policy(pol)
+    got = await strip.read_policy()
+    assert got.per_port == pol.per_port and got.system == pol.system
 
 
 # ---- writes ----------------------------------------------------------------
@@ -123,32 +129,34 @@ async def test_all_off(strip, fake) -> None:
     assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_all_off(), True)
 
 
-async def test_write_defaults(strip, fake) -> None:
-    d = Defaults([PortDefault.OFF] * 6, PortDefault.OFF)
-    await strip.write_defaults(d)
-    assert fake.writes[-1] == (proto.CHR_DEFAULTS, proto.encode_defaults(d), True)
+async def test_write_policy(strip, fake) -> None:
+    pol = PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF)
+    await strip.write_policy(pol)
+    assert fake.writes[-1] == (proto.CHR_POLICY, proto.encode_policy(pol), True)
 
 
-async def test_set_default_read_modify_writes_one_port(strip, fake) -> None:
-    fake.reads[proto.CHR_DEFAULTS] = proto.encode_defaults(Defaults([PortDefault.OFF] * 6, PortDefault.OFF))
-    await strip.set_default(3, PortDefault.LAST)
+async def test_set_policy_read_modify_writes_one_port(strip, fake) -> None:
+    fake.reads[proto.CHR_POLICY] = proto.encode_policy(
+        PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF))
+    await strip.set_policy(3, PortPowerOnPolicy.LAST)
     uuid, payload, response = fake.writes[-1]
-    assert uuid == proto.CHR_DEFAULTS and response is True
-    written = proto.decode_defaults(payload)
-    assert written.per_port[3] == PortDefault.LAST
-    assert written.per_port[0] == PortDefault.OFF        # others untouched
+    assert uuid == proto.CHR_POLICY and response is True
+    written = proto.decode_policy(payload)
+    assert written.per_port[3] == PortPowerOnPolicy.LAST
+    assert written.per_port[0] == PortPowerOnPolicy.OFF        # others untouched
 
 
-async def test_set_default_rejects_bad_port_before_io(strip, fake) -> None:
+async def test_set_policy_rejects_bad_port_before_io(strip, fake) -> None:
     with pytest.raises(ValueError):
-        await strip.set_default(99, PortDefault.ON)
+        await strip.set_policy(99, PortPowerOnPolicy.ON)
     assert fake.writes == []
 
 
-async def test_set_system_default_read_modify_writes_system(strip, fake) -> None:
-    fake.reads[proto.CHR_DEFAULTS] = proto.encode_defaults(Defaults([PortDefault.OFF] * 6, PortDefault.OFF))
-    await strip.set_system_default(PortDefault.LAST)
-    assert proto.decode_defaults(fake.writes[-1][1]).system == PortDefault.LAST
+async def test_set_system_policy_read_modify_writes_system(strip, fake) -> None:
+    fake.reads[proto.CHR_POLICY] = proto.encode_policy(
+        PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF))
+    await strip.set_system_policy(PortPowerOnPolicy.LAST)
+    assert proto.decode_policy(fake.writes[-1][1]).system == PortPowerOnPolicy.LAST
 
 
 # ---- notify ----------------------------------------------------------------
@@ -156,7 +164,7 @@ async def test_set_system_default_read_modify_writes_system(strip, fake) -> None
 async def test_subscribe_status_decodes_and_forwards(strip, fake) -> None:
     got: list[int] = []
     await strip.subscribe_status(got.append)
-    fake.notify[proto.CHR_PORTS](None, bytearray([0x05]))
+    fake.notify[proto.CHR_PORTS](None, bytearray([0x05, 0x00]))
     assert got == [0x05]
 
 
@@ -234,7 +242,7 @@ def _patch_scanner(monkeypatch, results: dict) -> None:
 
 async def test_scan_filters_sorts_and_decodes(monkeypatch) -> None:
     _patch_scanner(monkeypatch, {
-        "CC": (_Dev("art-ac-strip-bb", "CC"), _Adv("art-ac-strip-bb", {proto.ADV_COMPANY_ID: bytes([0, 0x03])})),
+        "CC": (_Dev("art-ac-strip-bb", "CC"), _Adv("art-ac-strip-bb", {proto.ADV_COMPANY_ID: bytes([0, 0x03, 0x00])})),
         "AA": (_Dev(None, "AA"), _Adv("art-ac-strip-aa", {})),
         "ZZ": (_Dev("other-device", "ZZ"), _Adv("other-device", {})),       # filtered: wrong prefix
         "BB": (_Dev(None, "BB"), _Adv(None, {})),                            # filtered: no name

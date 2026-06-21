@@ -9,7 +9,7 @@ enable_testing()
 
 function(add_tt_test name)
     add_executable(${name} ${name}.c ${ARGN})
-    target_include_directories(${name} PRIVATE . ../main)
+    target_include_directories(${name} PRIVATE . stubs ../main)   # stubs supplies <sdkconfig.h>
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 

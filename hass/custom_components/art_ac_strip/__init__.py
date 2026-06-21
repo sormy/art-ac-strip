@@ -15,8 +15,8 @@ from homeassistant.exceptions import ConfigEntryNotReady
 from .const import (
     CONF_KEY,
     CONF_PORT_COUNT,
-    DEFAULTS_POLL_INTERVAL,
-    DEFAULTS_RETRY_INTERVAL,
+    POLICY_POLL_INTERVAL,
+    POLICY_RETRY_INTERVAL,
     PORTS_COUNT,
     STATUS_ADVERT_GRACE,
 )
@@ -65,7 +65,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> boo
     # Selects need a connection that may not exist yet; switches fall back to a pull if the build
     # doesn't advertise the status byte. Both run in the background so neither blocks setup.
     entry.async_create_background_task(
-        hass, _poll_defaults(device), "art_ac_strip_defaults"
+        hass, _poll_policy(device), "art_ac_strip_policy"
     )
     entry.async_create_background_task(
         hass, _poll_status(device), "art_ac_strip_status"
@@ -73,10 +73,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> boo
     return True
 
 
-async def _poll_defaults(device: StripDevice) -> None:
+async def _poll_policy(device: StripDevice) -> None:
     """Keep the power-on selects populated, self-healing on failure.
 
-    `async_load_defaults` SUBSCRIBES (no read) — the strip pushes the current value on subscribe and
+    `async_load_policy` SUBSCRIBES (no read) — the strip pushes the current value on subscribe and
     every change after, so this never reads an encrypted char on an unbonded link (which would wedge
     it). Retry fast until the first push lands (selects light up), then relax — the subscription keeps
     them fresh; the poll just re-establishes it after an idle disconnect.
@@ -85,18 +85,18 @@ async def _poll_defaults(device: StripDevice) -> None:
     failing = False   # warn once per outage streak, not every tick
     while True:
         try:
-            await device.async_load_defaults()
+            await device.async_load_policy()
             failing = False
         except Exception as e:  # noqa: BLE001 — best-effort; heal the link, retry next tick
             if not failing:
-                _LOGGER.warning("%s: power-on defaults load failing: %r", device.address, e)
+                _LOGGER.warning("%s: power-on policy load failing: %r", device.address, e)
                 failing = True
             await device.async_reset_connection()
-        loaded = device.defaults is not None
+        loaded = device.policy is not None
         if loaded and not was_loaded:
-            _LOGGER.info("%s: power-on defaults loaded", device.address)   # selects populate
+            _LOGGER.info("%s: power-on policy loaded", device.address)   # selects populate
         was_loaded = loaded
-        await asyncio.sleep(DEFAULTS_POLL_INTERVAL if loaded else DEFAULTS_RETRY_INTERVAL)
+        await asyncio.sleep(POLICY_POLL_INTERVAL if loaded else POLICY_RETRY_INTERVAL)
 
 
 async def _poll_status(device: StripDevice) -> None:

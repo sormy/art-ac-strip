@@ -17,19 +17,22 @@
 
 static const char *TAG = "relay";
 
-static const int RELAY_GPIO[RELAY_COUNT] = {
+// Board pin list; the first RELAY_COUNT (== PORTS_COUNT) are wired. Extend per board to raise N.
+static const int RELAY_GPIO[] = {
     BOARD_RELAY_0, BOARD_RELAY_1, BOARD_RELAY_2,
     BOARD_RELAY_3, BOARD_RELAY_4, BOARD_RELAY_5,
 };
+_Static_assert(RELAY_COUNT <= sizeof RELAY_GPIO / sizeof RELAY_GPIO[0],
+               "PORTS_COUNT exceeds the board's relay pin map (pins.h)");
 
 esp_err_t relay_set(uint8_t port, bool on) {
     if (port >= RELAY_COUNT) return ESP_ERR_INVALID_ARG;
     return gpio_set_level(RELAY_GPIO[port], on ? LEVEL_ON : LEVEL_OFF);
 }
 
-esp_err_t relay_set_mask(uint8_t mask) {
+esp_err_t relay_set_mask(uint16_t mask) {
     for (uint8_t i = 0; i < RELAY_COUNT; i++) {
-        ESP_RETURN_ON_ERROR(relay_set(i, mask & (uint8_t)(1u << i)), TAG, "set port %u", i);
+        ESP_RETURN_ON_ERROR(relay_set(i, mask & (uint16_t)(1u << i)), TAG, "set port %u", i);
     }
     return ESP_OK;
 }

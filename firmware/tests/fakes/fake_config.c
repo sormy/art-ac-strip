@@ -2,28 +2,28 @@
 
 #include <string.h>
 
-port_default_t g_fake_config_defaults[PORTS_COUNT];
-uint8_t        g_fake_config_last_state          = 0;
-uint8_t        g_fake_config_last_state_written   = 0;
+port_power_on_policy_t g_fake_config_policies[PORTS_COUNT];
+uint16_t       g_fake_config_last_state          = 0;
+uint16_t       g_fake_config_last_state_written   = 0;
 int            g_fake_config_set_last_state_calls = 0;
-int            g_fake_config_set_defaults_calls   = 0;
+int            g_fake_config_set_policies_calls   = 0;
 esp_err_t      g_fake_config_set_last_state_err   = 0;
 
 esp_err_t config_init(void) { return 0; }
 
-void config_get_defaults(port_default_t out[PORTS_COUNT]) {
-    memcpy(out, g_fake_config_defaults, sizeof g_fake_config_defaults);
+void config_get_policies(port_power_on_policy_t out[PORTS_COUNT]) {
+    memcpy(out, g_fake_config_policies, sizeof g_fake_config_policies);
 }
 
-uint8_t config_get_last_state(void) { return g_fake_config_last_state; }
+uint16_t config_get_last_state(void) { return g_fake_config_last_state; }
 
-esp_err_t config_set_defaults(const port_default_t in[PORTS_COUNT]) {
-    g_fake_config_set_defaults_calls++;
-    memcpy(g_fake_config_defaults, in, sizeof g_fake_config_defaults);
+esp_err_t config_set_policies(const port_power_on_policy_t in[PORTS_COUNT]) {
+    g_fake_config_set_policies_calls++;
+    memcpy(g_fake_config_policies, in, sizeof g_fake_config_policies);
     return 0;
 }
 
-esp_err_t config_set_last_state(uint8_t mask) {
+esp_err_t config_set_last_state(uint16_t mask) {
     g_fake_config_set_last_state_calls++;
     g_fake_config_last_state_written = mask;
     if (g_fake_config_set_last_state_err) return g_fake_config_set_last_state_err;
@@ -31,14 +31,14 @@ esp_err_t config_set_last_state(uint8_t mask) {
     return 0;
 }
 
-port_default_t g_fake_config_system_default = PORT_DEFAULT_OFF;
+port_power_on_policy_t g_fake_config_system_policy = PORT_POLICY_OFF;
 int            g_fake_config_set_system_calls = 0;
 
-port_default_t config_get_system_default(void) { return g_fake_config_system_default; }
+port_power_on_policy_t config_get_system_policy(void) { return g_fake_config_system_policy; }
 
-esp_err_t config_set_system_default(port_default_t policy) {
+esp_err_t config_set_system_policy(port_power_on_policy_t policy) {
     g_fake_config_set_system_calls++;
-    g_fake_config_system_default = policy;
+    g_fake_config_system_policy = policy;
     return 0;
 }
 

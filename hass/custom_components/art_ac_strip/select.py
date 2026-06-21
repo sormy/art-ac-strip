@@ -22,8 +22,8 @@ async def async_setup_entry(
 ) -> None:
     """Set up the power-on policy selects."""
     device = entry.runtime_data
-    entities: list[SelectEntity] = [SystemDefaultSelect(device)]
-    entities += [PortDefaultSelect(device, port) for port in range(device.port_count)]
+    entities: list[SelectEntity] = [SystemPolicySelect(device)]
+    entities += [PortPolicySelect(device, port) for port in range(device.port_count)]
     async_add_entities(entities)
 
 
@@ -45,7 +45,7 @@ class _PolicySelect(SelectEntity):
 
     @property
     def available(self) -> bool:
-        return self._device.defaults is not None
+        return self._device.policy is not None
 
     @property
     def current_option(self) -> str | None:
@@ -56,35 +56,35 @@ class _PolicySelect(SelectEntity):
         self.async_on_remove(self._device.register_callback(self.async_write_ha_state))
 
 
-class PortDefaultSelect(_PolicySelect):
+class PortPolicySelect(_PolicySelect):
     """Power-on policy for one outlet."""
 
     def __init__(self, device: StripDevice, port: int) -> None:
         super().__init__(device, PORT_POLICY_OPTIONS)
         self._port = port
-        self._attr_unique_id = f"{device.address}-{port}-default"
+        self._attr_unique_id = f"{device.address}-{port}-port-policy"
         self._attr_name = f"Outlet {port + 1} power-on"
 
     def _policy(self) -> int | None:
-        defaults = self._device.defaults
-        if defaults is None or self._port >= len(defaults.per_port):
+        policy = self._device.policy
+        if policy is None or self._port >= len(policy.per_port):
             return None
-        return defaults.per_port[self._port]
+        return policy.per_port[self._port]
 
     async def async_select_option(self, option: str) -> None:
-        await self._device.set_port_default(self._port, self._options[option])
+        await self._device.set_port_policy(self._port, self._options[option])
 
 
-class SystemDefaultSelect(_PolicySelect):
-    """Strip-level power-on policy that "Default" outlets follow."""
+class SystemPolicySelect(_PolicySelect):
+    """Strip-level power-on policy that "Inherit" outlets follow."""
 
     def __init__(self, device: StripDevice) -> None:
         super().__init__(device, SYSTEM_POLICY_OPTIONS)
-        self._attr_unique_id = f"{device.address}-system-default"
-        self._attr_name = "Default power-on"
+        self._attr_unique_id = f"{device.address}-system-policy"
+        self._attr_name = "System power-on"
 
     def _policy(self) -> int | None:
-        return None if self._device.defaults is None else self._device.defaults.system
+        return None if self._device.policy is None else self._device.policy.system
 
     async def async_select_option(self, option: str) -> None:
-        await self._device.set_system_default(self._options[option])
+        await self._device.set_system_policy(self._options[option])

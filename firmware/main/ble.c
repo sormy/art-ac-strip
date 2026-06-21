@@ -61,9 +61,10 @@ static const char *TAG = "ble";
 
 static const ble_uuid128_t UUID_SVC      = BLE_UUID128_INIT(UUID_BYTES(0x01, 0x00));
 static const ble_uuid128_t UUID_PORTS    = BLE_UUID128_INIT(UUID_BYTES(0x02, 0x00));
-static const ble_uuid128_t UUID_DEFAULTS = BLE_UUID128_INIT(UUID_BYTES(0x03, 0x00));
+static const ble_uuid128_t UUID_POLICY   = BLE_UUID128_INIT(UUID_BYTES(0x03, 0x00));   // power-on policy
 static const ble_uuid128_t UUID_OTA_CTRL = BLE_UUID128_INIT(UUID_BYTES(0x04, 0x00));
 static const ble_uuid128_t UUID_OTA_DATA = BLE_UUID128_INIT(UUID_BYTES(0x05, 0x00));
+static const ble_uuid128_t UUID_INFO     = BLE_UUID128_INIT(UUID_BYTES(0x08, 0x00));   // version + port_count
 #if CONFIG_APP_BLE_HMAC_AUTH
 static const ble_uuid128_t UUID_COUNTER  = BLE_UUID128_INIT(UUID_BYTES(0x06, 0x00));   // read replay counter
 static const ble_uuid128_t UUID_ENROLL   = BLE_UUID128_INIT(UUID_BYTES(0x07, 0x00));   // write secret (window only)
@@ -83,7 +84,7 @@ static uint32_t get_u32_le(const uint8_t *p) {
 // ble_gatts_notify_custom skips CCCD — track subscriptions ourselves.
 typedef enum {
     SUB_PORTS = 0,
-    SUB_DEFAULTS,
+    SUB_POLICY,
     SUB_COUNT,
 } subscription_id_t;
 
@@ -99,7 +100,7 @@ static bool     s_subscribed  [MAX_CLIENTS][SUB_COUNT];
 
 static uint8_t  s_own_addr_type;
 static char     s_device_name[DEVICE_ID_LEN];
-static uint8_t  s_status_byte;                 // current port bitmask, mirrored into adv
+static uint16_t s_status_mask;                 // current port bitmask, mirrored into adv
 
 static volatile bool   s_ota_active;   // an OTA transfer is open → LED double-blinks
 static volatile bool   s_fault;        // a detected fault latches the LED to fast-blink until reconnect
@@ -221,23 +222,23 @@ static void notify_subscribers(subscription_id_t sub, const uint8_t *data, size_
     }
 }
 
-// Current value of a notifiable characteristic into buf (>= BLE_PROTO_DEFAULTS_LEN); returns length.
+// Current value of a notifiable characteristic into buf (>= BLE_PROTO_POLICY_LEN); returns length.
 static size_t encode_current(subscription_id_t sub, uint8_t *buf) {
     switch (sub) {
-    case SUB_PORTS:    return ble_proto_encode_status(buf, ports_get_state());
-    case SUB_DEFAULTS: {
-        port_default_t d[PORTS_COUNT];
-        ports_get_defaults(d);
-        return ble_proto_encode_defaults(buf, d, ports_get_system_default());
+    case SUB_PORTS:  return ble_proto_encode_status(buf, ports_get_state());
+    case SUB_POLICY: {
+        port_power_on_policy_t d[PORTS_COUNT];
+        ports_get_policies(d);
+        return ble_proto_encode_policy(buf, d, ports_get_system_policy());
     }
-    default:           return 0;
+    default:         return 0;
     }
 }
 
 // Push the current value to one freshly-subscribed connection, so a subscriber gets state without a
 // read — the channel that replaces reads on encrypted characteristics (BlueZ wedges those unbonded).
 static void notify_initial(subscription_id_t sub, uint16_t conn) {
-    uint8_t buf[BLE_PROTO_DEFAULTS_LEN];
+    uint8_t buf[BLE_PROTO_POLICY_LEN];
     size_t n = encode_current(sub, buf);
     if (n == 0) return;
     struct os_mbuf *om = ble_hs_mbuf_from_flat(buf, n);
@@ -287,12 +288,13 @@ static bool peer_may_control(uint16_t conn) {
 
 static ports_sm_err_t dispatch_ports_cmd(const ble_proto_ports_cmd_t *c) {
     switch (c->op) {
-    case BLE_PROTO_PORT_OP_SET_MASK: return ports_set_mask(c->value);
-    case BLE_PROTO_PORT_OP_SET_PORT: return ports_set_port(c->arg, c->value != 0);
-    case BLE_PROTO_PORT_OP_TOGGLE:   return ports_toggle(c->arg);
-    case BLE_PROTO_PORT_OP_ALL_ON:   return ports_all_on();
-    case BLE_PROTO_PORT_OP_ALL_OFF:  return ports_all_off();
-    default:                         return PORTS_SM_ERR_HARDWARE;   // decoder rejected
+    case BLE_PROTO_OP_ALL_MASK:    return ports_set_mask(c->value);
+    case BLE_PROTO_OP_PORT_ON:     return ports_set_port(c->arg, true);
+    case BLE_PROTO_OP_PORT_OFF:    return ports_set_port(c->arg, false);
+    case BLE_PROTO_OP_PORT_TOGGLE: return ports_toggle(c->arg);
+    case BLE_PROTO_OP_ALL_ON:      return ports_all_on();
+    case BLE_PROTO_OP_ALL_OFF:     return ports_all_off();
+    default:                       return PORTS_SM_ERR_HARDWARE;   // decoder rejected
     }
 }
 
@@ -328,41 +330,50 @@ static int ports_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *c
     return r == PORTS_SM_OK ? 0 : BLE_PROTO_ATT_REJECTED;
 }
 
-static int defaults_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
+static int policy_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ah; (void)arg;
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
-        port_default_t d[PORTS_COUNT];
-        ports_get_defaults(d);
-        uint8_t buf[BLE_PROTO_DEFAULTS_LEN];
-        size_t n = ble_proto_encode_defaults(buf, d, ports_get_system_default());
+        port_power_on_policy_t d[PORTS_COUNT];
+        ports_get_policies(d);
+        uint8_t buf[BLE_PROTO_POLICY_LEN];
+        size_t n = ble_proto_encode_policy(buf, d, ports_get_system_policy());
         return os_mbuf_append(ctxt->om, buf, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
     REQUIRE_BONDED(ch);
 
-    uint8_t buf[BLE_PROTO_DEFAULTS_LEN + SIGNED_OVERHEAD];
+    uint8_t buf[BLE_PROTO_POLICY_LEN + SIGNED_OVERHEAD];
     uint16_t len = 0;
     if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) {
-        ESP_LOGW(TAG, "defaults oversized write");
+        ESP_LOGW(TAG, "policy oversized write");
         return BLE_PROTO_ATT_INVALID_LEN;
     }
     size_t cmd_len;
     UNWRAP(buf, len, &cmd_len);
-    port_default_t d[PORTS_COUNT];
-    port_default_t system;
-    ble_proto_decode_err_t derr = ble_proto_decode_defaults(buf, cmd_len, d, &system);
+    port_power_on_policy_t d[PORTS_COUNT];
+    port_power_on_policy_t system;
+    ble_proto_decode_err_t derr = ble_proto_decode_policy(buf, cmd_len, d, &system);
     if (derr == BLE_PROTO_DECODE_BAD_LENGTH) return BLE_PROTO_ATT_INVALID_LEN;
     if (derr != BLE_PROTO_DECODE_OK) {
-        ESP_LOGW(TAG, "defaults bad cmd");
+        ESP_LOGW(TAG, "policy bad cmd");
         return BLE_PROTO_ATT_REJECTED;
     }
-    if (ports_set_defaults(d) != ESP_OK || ports_set_system_default(system) != ESP_OK) {
-        ESP_LOGW(TAG, "defaults set failed");
+    if (ports_set_policies(d) != ESP_OK || ports_set_system_policy(system) != ESP_OK) {
+        ESP_LOGW(TAG, "policy set failed");
         return BLE_PROTO_ATT_REJECTED;
     }
-    uint8_t out[BLE_PROTO_DEFAULTS_LEN];
-    notify_subscribers(SUB_DEFAULTS, out, encode_current(SUB_DEFAULTS, out));   // propagate the change
+    uint8_t out[BLE_PROTO_POLICY_LEN];
+    notify_subscribers(SUB_POLICY, out, encode_current(SUB_POLICY, out));   // propagate the change
     return 0;
+}
+
+// Device/protocol facts, read first on connect: [version][port_count]. Static; no notify, no write.
+static int info_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
+    (void)ch; (void)ah; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    uint8_t buf[BLE_PROTO_INFO_LEN];
+    size_t n = ble_proto_encode_info(buf);
+    return os_mbuf_append(ctxt->om, buf, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
 static int serial_number_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
@@ -461,10 +472,11 @@ static const struct ble_gatt_chr_def s_dis_chrs[] = {
 static const struct ble_gatt_chr_def s_custom_chrs[] = {
     { .uuid = &UUID_PORTS.u, .access_cb = ports_access,
       .flags = CTRL_READ | CTRL_WRITE | BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_PORTS] },
-    { .uuid = &UUID_DEFAULTS.u, .access_cb = defaults_access,
-      .flags = CTRL_READ | CTRL_WRITE | BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_DEFAULTS] },
+    { .uuid = &UUID_POLICY.u, .access_cb = policy_access,
+      .flags = CTRL_READ | CTRL_WRITE | BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_POLICY] },
     { .uuid = &UUID_OTA_CTRL.u, .access_cb = ota_ctrl_access, .flags = CTRL_WRITE },
     { .uuid = &UUID_OTA_DATA.u, .access_cb = ota_data_access, .flags = CTRL_WRITE },
+    { .uuid = &UUID_INFO.u,     .access_cb = info_access,     .flags = CTRL_READ },
 #if CONFIG_APP_BLE_HMAC_AUTH
     { .uuid = &UUID_COUNTER.u, .access_cb = counter_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID_ENROLL.u,  .access_cb = enroll_access,  .flags = BLE_GATT_CHR_F_WRITE },
@@ -501,24 +513,23 @@ static void signal_fault(void) {
 #define ADV_SECURITY_BONDING 0   // open / open+hmac — hmac is detected from the counter characteristic
 #endif
 
-// Manufacturer data: 0xFFFF (no-company test id) ‖ security-mode byte ‖ optional status byte. The mode
-// byte lets passive scanners route bonding vs open without ever touching the strip; status is appended
-// when enabled. Name + mfg still fit the 31-byte primary advert (flags 3 + name 21 + mfg 6 = 30).
+// Manufacturer data: 0xFFFF (no-company test id) ‖ security-mode byte ‖ optional 2-byte status mask
+// (16-bit LE). The mode byte lets passive scanners route bonding vs open without ever touching the
+// strip; status is appended when enabled. Name + mfg fill the 31-byte primary advert exactly
+// (flags 3 + name 21 + mfg 7 = 31), for any port count.
 static int set_primary_adv_fields(void) {
-    uint8_t mfg[] = {
-        0xFF, 0xFF,
-        ADV_SECURITY_BONDING,
+    uint8_t mfg[3 + BLE_PROTO_STATUS_LEN] = { 0xFF, 0xFF, ADV_SECURITY_BONDING };
+    uint8_t mfg_len = 3;
 #if CONFIG_APP_ADV_STATUS_BYTE
-        s_status_byte,
+    mfg_len += (uint8_t)ble_proto_encode_status(&mfg[3], s_status_mask);
 #endif
-    };
     struct ble_hs_adv_fields fields = {
         .flags            = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP,
         .name             = (uint8_t *)s_device_name,
         .name_len         = (uint8_t)strlen(s_device_name),
         .name_is_complete = 1,
         .mfg_data         = mfg,
-        .mfg_data_len     = sizeof mfg,
+        .mfg_data_len     = mfg_len,
     };
     return ble_gap_adv_set_fields(&fields);
 }
@@ -552,8 +563,8 @@ static void start_advertising(void) {
              s_device_name, (unsigned)connection_count(), MAX_CLIENTS);
 }
 
-static void on_ports_event(uint8_t mask) {
-    s_status_byte = mask;
+static void on_ports_event(uint16_t mask) {
+    s_status_mask = mask;
     uint8_t buf[BLE_PROTO_STATUS_LEN];
     size_t n = ble_proto_encode_status(buf, mask);
     notify_subscribers(SUB_PORTS, buf, n);
@@ -621,17 +632,25 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
                           && desc.sec_state.bonded;
             // Pairing is button-gated: with the window shut, only an existing bond may encrypt.
             // A stranger that just Just-Works-paired isn't bonded → drop it; the window is the only
-            // way in. Inside the window, one successful pair shuts it (no second device slips in).
+            // way in. A new bond shuts the window in PARING_COMPLETE (below), not here — a reconnecting
+            // bonded peer re-encrypts (this event) but never re-pairs, so it can't slam the window shut.
             if (!s_pairing_open && !bonded)
                 ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-#if CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND
-            else if (s_pairing_open)
-                close_pairing_window("paired");
-#endif
         }
 #endif
         break;
     }
+
+    case BLE_GAP_EVENT_PARING_COMPLETE:   // NimBLE's spelling (sic); fires once per SMP pairing
+        ESP_LOGI(TAG, "pairing conn=%u status=%d",
+                 event->pairing_complete.conn_handle, event->pairing_complete.status);
+#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED && CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND
+        // A completed pairing during the window is the new bond — shut the door on its credential, not
+        // on any encryption. This fires only on a real pair (new or re-pair), never on a reconnect.
+        if (event->pairing_complete.status == 0 && s_pairing_open)
+            close_pairing_window("paired");
+#endif
+        break;
 
 #if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
     case BLE_GAP_EVENT_REPEAT_PAIRING: {
@@ -733,7 +752,7 @@ esp_err_t ble_init(const char *device_name) {
     strncpy(s_device_name, device_name, sizeof s_device_name - 1);
     s_device_name[sizeof s_device_name - 1] = '\0';
     for (size_t i = 0; i < MAX_CLIENTS; i++) s_conns[i] = BLE_HS_CONN_HANDLE_NONE;
-    s_status_byte = ports_get_state();
+    s_status_mask = ports_get_state();
     s_fault = false;
     s_ota_active = false;
     s_gatt_changed = false;

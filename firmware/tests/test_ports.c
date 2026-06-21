@@ -10,22 +10,22 @@ extern int     g_stub_xtaskcreate_fail;
 extern int     g_stub_sem_create_fail;
 extern void    stub_run_last_task_iterations(int n);
 
-extern int     g_fake_relay_set_mask_calls;
-extern uint8_t g_fake_relay_last_mask;
+extern int      g_fake_relay_set_mask_calls;
+extern uint16_t g_fake_relay_last_mask;
 extern esp_err_t g_fake_relay_set_mask_err;
 
-extern port_default_t g_fake_config_defaults[PORTS_COUNT];
-extern uint8_t   g_fake_config_last_state;
-extern uint8_t   g_fake_config_last_state_written;
+extern port_power_on_policy_t g_fake_config_policies[PORTS_COUNT];
+extern uint16_t  g_fake_config_last_state;
+extern uint16_t  g_fake_config_last_state_written;
 extern int       g_fake_config_set_last_state_calls;
-extern int       g_fake_config_set_defaults_calls;
+extern int       g_fake_config_set_policies_calls;
 extern esp_err_t g_fake_config_set_last_state_err;
-extern port_default_t g_fake_config_system_default;
+extern port_power_on_policy_t g_fake_config_system_policy;
 extern int       g_fake_config_set_system_calls;
 
-static uint8_t g_event_mask;
-static int     g_event_calls;
-static void on_event(uint8_t mask) { g_event_mask = mask; g_event_calls++; }
+static uint16_t g_event_mask;
+static int      g_event_calls;
+static void on_event(uint16_t mask) { g_event_mask = mask; g_event_calls++; }
 
 static void reset_world(void) {
     g_stub_xtaskcreate_fail = 0;
@@ -33,13 +33,13 @@ static void reset_world(void) {
     g_fake_relay_set_mask_calls = 0;
     g_fake_relay_last_mask = 0;
     g_fake_relay_set_mask_err = ESP_OK;
-    memset(g_fake_config_defaults, 0, sizeof g_fake_config_defaults);   // all OFF
+    memset(g_fake_config_policies, 0, sizeof g_fake_config_policies);   // all OFF
     g_fake_config_last_state = 0;
     g_fake_config_last_state_written = 0;
     g_fake_config_set_last_state_calls = 0;
-    g_fake_config_set_defaults_calls = 0;
+    g_fake_config_set_policies_calls = 0;
     g_fake_config_set_last_state_err = ESP_OK;
-    g_fake_config_system_default = PORT_DEFAULT_OFF;
+    g_fake_config_system_policy = PORT_POLICY_OFF;
     g_fake_config_set_system_calls = 0;
     g_event_mask = 0;
     g_event_calls = 0;
@@ -49,8 +49,8 @@ static void reset_world(void) {
 
 static void test_init_applies_resolved_startup_state(void) {
     reset_world();
-    g_fake_config_defaults[0] = PORT_DEFAULT_ON;
-    g_fake_config_defaults[2] = PORT_DEFAULT_LAST_STATE;
+    g_fake_config_policies[0] = PORT_POLICY_ON;
+    g_fake_config_policies[2] = PORT_POLICY_LAST_STATE;
     g_fake_config_last_state  = 0x04;            // port 2 was on
     TT_ASSERT_EQ(ports_init(), ESP_OK);
     TT_ASSERT_EQ(g_fake_relay_last_mask, 0x05);  // ports 0 + 2
@@ -120,38 +120,38 @@ static void test_relay_failure_rolls_back(void) {
     TT_ASSERT_EQ(g_event_calls, events_before);           // no emit on failure
 }
 
-static void test_init_resolves_system_ports_via_policy(void) {
+static void test_init_resolves_inherit_ports_via_policy(void) {
     reset_world();
-    g_fake_config_defaults[0] = PORT_DEFAULT_SYSTEM;
-    g_fake_config_defaults[1] = PORT_DEFAULT_SYSTEM;
-    g_fake_config_system_default = PORT_DEFAULT_ON;      // system policy = ON
+    g_fake_config_policies[0] = PORT_POLICY_INHERIT;
+    g_fake_config_policies[1] = PORT_POLICY_INHERIT;
+    g_fake_config_system_policy = PORT_POLICY_ON;        // system policy = ON
     TT_ASSERT_EQ(ports_init(), ESP_OK);
     TT_ASSERT_EQ(g_fake_relay_last_mask, 0x03);          // ports 0,1 inherit ON
     TT_ASSERT_EQ(ports_get_state(), 0x03);
 }
 
-static void test_set_system_default_delegates(void) {
+static void test_set_system_policy_delegates(void) {
     reset_world();
-    TT_ASSERT_EQ(ports_set_system_default(PORT_DEFAULT_LAST_STATE), ESP_OK);
+    TT_ASSERT_EQ(ports_set_system_policy(PORT_POLICY_LAST_STATE), ESP_OK);
     TT_ASSERT_EQ(g_fake_config_set_system_calls, 1);
-    TT_ASSERT_EQ(ports_get_system_default(), PORT_DEFAULT_LAST_STATE);
+    TT_ASSERT_EQ(ports_get_system_policy(), PORT_POLICY_LAST_STATE);
 }
 
-static void test_defaults_delegate_to_config(void) {
+static void test_policies_delegate_to_config(void) {
     reset_world();
-    port_default_t in[PORTS_COUNT] = {
-        PORT_DEFAULT_ON, PORT_DEFAULT_LAST_STATE, PORT_DEFAULT_OFF,
-        PORT_DEFAULT_OFF, PORT_DEFAULT_OFF, PORT_DEFAULT_OFF };
-    TT_ASSERT_EQ(ports_set_defaults(in), ESP_OK);
-    TT_ASSERT_EQ(g_fake_config_set_defaults_calls, 1);
-    port_default_t out[PORTS_COUNT];
-    ports_get_defaults(out);
+    port_power_on_policy_t in[PORTS_COUNT] = {
+        PORT_POLICY_ON, PORT_POLICY_LAST_STATE, PORT_POLICY_OFF,
+        PORT_POLICY_OFF, PORT_POLICY_OFF, PORT_POLICY_OFF };
+    TT_ASSERT_EQ(ports_set_policies(in), ESP_OK);
+    TT_ASSERT_EQ(g_fake_config_set_policies_calls, 1);
+    port_power_on_policy_t out[PORTS_COUNT];
+    ports_get_policies(out);
     TT_ASSERT(memcmp(in, out, sizeof in) == 0);
 }
 
 static void test_commit_task_persists_dirty_state(void) {
     reset_world();
-    g_fake_config_defaults[0] = PORT_DEFAULT_LAST_STATE;   // a port reads last-state → persist it
+    g_fake_config_policies[0] = PORT_POLICY_LAST_STATE;   // a port reads last-state → persist it
     ports_set_port(0, true);                 // live = 0x01, committed = 0x00
     stub_run_last_task_iterations(1);
     TT_ASSERT_EQ(g_fake_config_set_last_state_calls, 1);
@@ -160,7 +160,7 @@ static void test_commit_task_persists_dirty_state(void) {
 
 static void test_commit_task_skips_clean_state(void) {
     reset_world();
-    g_fake_config_defaults[0] = PORT_DEFAULT_LAST_STATE;
+    g_fake_config_policies[0] = PORT_POLICY_LAST_STATE;
     stub_run_last_task_iterations(1);        // live == committed == 0
     TT_ASSERT_EQ(g_fake_config_set_last_state_calls, 0);
 }
@@ -174,7 +174,7 @@ static void test_commit_task_skips_without_last_state_policy(void) {
 
 static void test_commit_task_survives_persist_error(void) {
     reset_world();
-    g_fake_config_defaults[0] = PORT_DEFAULT_LAST_STATE;
+    g_fake_config_policies[0] = PORT_POLICY_LAST_STATE;
     ports_set_port(2, true);
     g_fake_config_set_last_state_err = ESP_FAIL;
     stub_run_last_task_iterations(1);
@@ -191,9 +191,9 @@ TT_MAIN(
     TT_RUN(test_set_port_out_of_range_rejected);
     TT_RUN(test_toggle_and_masks);
     TT_RUN(test_relay_failure_rolls_back);
-    TT_RUN(test_init_resolves_system_ports_via_policy);
-    TT_RUN(test_set_system_default_delegates);
-    TT_RUN(test_defaults_delegate_to_config);
+    TT_RUN(test_init_resolves_inherit_ports_via_policy);
+    TT_RUN(test_set_system_policy_delegates);
+    TT_RUN(test_policies_delegate_to_config);
     TT_RUN(test_commit_task_persists_dirty_state);
     TT_RUN(test_commit_task_skips_clean_state);
     TT_RUN(test_commit_task_skips_without_last_state_policy);

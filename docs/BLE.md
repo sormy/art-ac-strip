@@ -1,262 +1,230 @@
 # art-ac-strip BLE interface
 
-> Everything the strip knows how to do, it does over one small Bluetooth service. No cloud, no
-> Wi-Fi, no app store — just a handful of characteristics and the three bytes that flip a relay.
+> Everything the strip does, it does over one small Bluetooth service. No cloud, no Wi-Fi, no app —
+> just a handful of characteristics and the three bytes that flip a relay.
+
+The outlet count **N** is a build constant (`CONFIG_APP_PORTS_COUNT`, 1–16, default 6), reported on
+the wire by [`info`](#info). All multi-byte fields are little-endian.
 
 ## Discovery
 
-On boot the strip starts shouting its name into the void: it advertises as `art-ac-strip-XXXXXX`,
-where `XXXXXX` is the lower 3 bytes of the ESP32-C3's factory BT MAC in lowercase hex. The same
-string is the standard **Device Information Service** Serial Number (`0x180A` → `0x2A25`), so even a
-dumb generic scanner knows what it found.
+The strip advertises as `art-ac-strip-XXXXXX` (`XXXXXX` = the low 3 bytes of the ESP32-C3's factory
+BT MAC, lowercase hex), which doubles as the DIS Serial Number (`0x180A` → `0x2A25`).
 
-The **primary advertisement** carries the name plus the manufacturer data (mode byte, and the status
-byte when `CONFIG_APP_ADV_STATUS_BYTE` is set) — flags 3 + name 21 + manufacturer data 6 = 30 of the
-31-byte budget. Keeping the name in the primary advert (not a scan response) means **passive**
-scanners — Home Assistant, ESPHome Bluetooth proxies, and adapters that don't surface scan responses —
-discover the strip by name without needing a scan-request round-trip.
-
-All multi-byte fields are little-endian.
+The name rides the **primary advertisement** next to the manufacturer data, so **passive** scanners
+(Home Assistant, ESPHome proxies) find the strip by name with no scan-request round-trip. Budget:
+flags 3 + name 21 + mfg 7 = 31, exactly full. The status mask is 16-bit, which is why **16 outlets
+is the ceiling**.
 
 ## Services and characteristics
 
-One custom service (UUID base `d05e0000-d055-4d05-e000-d055e6d055e6`, pinned in `main/ble.c`; the
-slot byte at offset 12 tells the characteristics apart):
+One custom service (base `d05e0000-d055-4d05-e000-d055e6d055e6`; the slot byte at offset 12 tells
+the characteristics apart):
 
-| Characteristic | Slot | Operations          | Purpose                                          |
-| -------------- | ---- | ------------------- | ------------------------------------------------ |
-| `ports`        | 02   | read, write, notify | outlet on/off state + control                    |
-| `defaults`     | 03   | read, write, notify | per-port power-on policy + system power-on policy         |
-| `ota_ctrl`     | 04   | write               | firmware update control (begin/end/abort/reboot) |
-| `ota_data`     | 05   | write               | firmware image bytes                             |
-| `counter`      | 06   | read                | open+hmac replay counter (for client resync)     |
-| `enroll`       | 07   | write               | open+hmac secret enrollment (window only)        |
-| DIS serial #   | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                            |
-| DIS fw rev #   | —    | read (`0x2A26`)     | running firmware version                         |
+| Characteristic    | Slot | Operations          | Purpose                                   |
+| ----------------- | ---- | ------------------- | ----------------------------------------- |
+| `ports`           | 02   | read, write, notify | outlet state + control                    |
+| `power_on_policy` | 03   | read, write, notify | per-port + system power-on policy         |
+| `ota_ctrl`        | 04   | write               | firmware-update control                   |
+| `ota_data`        | 05   | write               | firmware image bytes                      |
+| `counter`         | 06   | read                | open+hmac replay counter                  |
+| `enroll`          | 07   | write               | open+hmac secret enrollment (window only) |
+| `info`            | 08   | read                | contract version + outlet count           |
+| DIS serial #      | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                     |
+| DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
-The `counter`/`enroll` pair exists only in the `open+hmac` build.
+`counter`/`enroll` exist only in the `open+hmac` build. Who may _touch_ the control characteristics
+depends on the security mode (see [Security](#security-and-pairing)); reads are always open — your
+serial number was never a secret.
 
-Who's allowed to touch the four control characteristics depends on the security mode — the full
-story lives in [`SECURITY.md`](SECURITY.md). The short version: the **default** `bonding_required`
-mode demands an encrypted (bonded) link; the opt-in `open+hmac` mode keeps a plaintext link but
-requires every control _write_ to be signed (below). Reads are always open — your serial number was
-never a secret.
+## `info`
+
+Two bytes, read-only: `version | port_count` — `01 06` on a stock 6-outlet strip. Read it first: you
+need N to size the `power_on_policy` payload. The version byte is `1`; centrals can ignore it until
+a v2 contract diverges. Read post-connect (post-bond in `bonding_required`); it never changes, so
+there's no notify.
 
 ## `ports`
 
-The main event. One characteristic that both reports outlet state and takes commands.
+Reports outlet state and takes commands.
 
-### Read / notify (status, 1 byte)
+### Read / notify — status (2 bytes)
 
-A single byte bitmask: **bit _n_ = outlet _n_ ON** (bits 0–5; bits 6–7 are always 0 and have nothing
-to say). Subscribe (CCCD) and the strip **pushes the current value immediately**, then pushes it again
-on every change — a BLE write or a boot-time restore (the button does pairing and factory reset, not
-outlets); if reality changed, you hear about it.
+A 16-bit LE bitmask: **bit _n_ = outlet _n_ ON** (bits ≥ N always 0). Subscribe (CCCD) and the strip
+pushes the current value immediately, then on every change.
 
-**Notify is event-based and self-seeding** — every notifiable characteristic (`ports`, `defaults`)
-sends its current value the moment you subscribe, then every change after. So a client never needs to
-read to get the initial state: subscribe and the value arrives. This matters because **a read of an
-encrypted characteristic on an unbonded link wedges it on BlueZ/Linux** (the host's `ReadValue` retries
-pairing forever — fine on CoreBluetooth, and fine for the ESP32 server, but a Linux-central trap).
-Notify sidesteps it entirely: the CCCD subscribe isn't encryption-gated, and the value is pushed, never
-pulled. Prefer subscribe over read for any state you'll want again.
+**Why notify, not read:** a read of an encrypted characteristic on an _unbonded_ link **wedges it on
+BlueZ/Linux** — `ReadValue` retries pairing forever (fine on CoreBluetooth and the ESP32 itself, a
+Linux-central trap). Subscribe isn't encryption-gated and the value is pushed, so it sidesteps the
+trap entirely. Both notifiable chars (`ports`, `power_on_policy`) self-seed on subscribe — prefer it
+over a read for anything you'll want twice.
 
-### Write (command, 3 bytes)
+### Write — command (3 bytes)
 
-Three bytes, every time: `op | arg | value`
+`op | a | b`. Names read as **scope + action**: `PORT_*` hit one outlet (`a` = index), `ALL_*` hit
+every outlet. `ALL_MASK` is the only one carrying data — `a ‖ b` is a 16-bit LE mask, so a single
+3-byte command still addresses all 16.
 
-| op   | name     | arg       | value      | effect                     |
-| ---- | -------- | --------- | ---------- | -------------------------- |
-| 0x01 | SET_MASK | (ignored) | 6-bit mask | set all outlets to `value` |
-| 0x02 | SET_PORT | port 0–5  | 0 or 1     | set one outlet             |
-| 0x03 | TOGGLE   | port 0–5  | (ignored)  | flip one outlet            |
-| 0x04 | ALL_ON   | (ignored) | (ignored)  | all outlets on             |
-| 0x05 | ALL_OFF  | (ignored) | (ignored)  | all outlets off            |
-
-Examples (hex):
+| op   | name        | a           | b           | effect                        |
+| ---- | ----------- | ----------- | ----------- | ----------------------------- |
+| 0x01 | ALL_MASK    | mask low 8  | mask high 8 | set all outlets from the mask |
+| 0x02 | PORT_ON     | port 0..N-1 | —           | turn one outlet on            |
+| 0x03 | PORT_OFF    | port 0..N-1 | —           | turn one outlet off           |
+| 0x04 | PORT_TOGGLE | port 0..N-1 | —           | flip one outlet               |
+| 0x05 | ALL_ON      | —           | —           | all on                        |
+| 0x06 | ALL_OFF     | —           | —           | all off                       |
 
 ```
-# turn outlet 3 on
-02 03 01
-
-# toggle outlet 0
-03 00 00
-
-# set outlets 0 and 2 on, rest off (mask 0b000101)
-01 00 05
-
-# all off
-05 00 00
+02 03 00   # outlet 3 on
+04 00 00   # toggle outlet 0
+01 05 00   # mask 0x0005 → outlets 0 and 2 on, rest off
+06 00 00   # all off
 ```
 
-In `open+hmac` these three bytes are the _inner command_ of a signed write (see
-[open+hmac](#openhmac-signed-writes)); in `open`/`bonding_required` they're written bare.
+In `open+hmac` these three bytes are the inner command of a [signed write](#openhmac-signed-writes);
+otherwise they go bare.
 
-The parser is a pedant, and deliberately so — a bad command is rejected whole, never clamped, never
-half-applied. Better an honest error than a relay you didn't ask for:
+The parser is a pedant — a bad command is rejected whole, never clamped, never half-applied:
 
-| Failure                         | ATT error                       |
-| ------------------------------- | ------------------------------- |
-| length != 3                     | `INVALID_ATTR_VALUE_LEN` (0x0D) |
-| op ∉ {0x01…0x05}                | `WRITE_REQ_REJECTED` (0xFC)     |
-| SET_PORT / TOGGLE with port > 5 | `WRITE_REQ_REJECTED`            |
-| SET_PORT with value > 1         | `WRITE_REQ_REJECTED`            |
-| SET_MASK with any bit ≥ 6 set   | `WRITE_REQ_REJECTED`            |
+| Failure                       | ATT error                       |
+| ----------------------------- | ------------------------------- |
+| length ≠ 3                    | `INVALID_ATTR_VALUE_LEN` (0x0D) |
+| op ∉ {0x01…0x06}              | `WRITE_REQ_REJECTED` (0xFC)     |
+| `PORT_*` with port ≥ N        | `WRITE_REQ_REJECTED`            |
+| `ALL_MASK` with a bit ≥ N set | `WRITE_REQ_REJECTED`            |
 
-## `defaults` (7 bytes)
+## `power_on_policy` (`1 + ceil(N/4)` bytes)
 
-This is where the strip decides who it wants to be when the power comes back. Byte 0 = the **system
-power-on policy** that `DEFAULT` ports inherit; bytes 1–6 = per-port power-on policy (outlet 0–5). Byte 0
-sits first on purpose, so a future board with more outlets can grow off the end without shoving it
-around.
+Who the strip wants to be when the power comes back. **Byte 0 = the system policy** that `INHERIT`
+ports follow; bytes 1.. pack the per-port policies **2 bits each, 4 per byte, LSB-first** (outlet
+_p_ → byte `1 + p/4`, bits `(p%4)*2`). System byte first so a bigger N grows off the end. N=6 → 3
+bytes; 16 → 5.
 
-Like `ports`, `defaults` **notifies** — subscribe and the current 7 bytes arrive immediately, then
-again whenever another client changes them. There's no advert for `defaults` (too big), so notify is
-the way to read it without a read: subscribe, don't `ReadValue` (the encrypted-read-on-unbonded trap).
+| value | policy     | on power-up                                        |
+| ----- | ---------- | -------------------------------------------------- |
+| 0     | OFF        | stays off                                          |
+| 1     | ON         | turns on                                           |
+| 2     | LAST_STATE | restores its last on/off state                     |
+| 3     | INHERIT    | follows the system policy (byte 0) — per-port only |
 
-| value | policy     | behaviour on power-up                                    |
-| ----- | ---------- | -------------------------------------------------------- |
-| 0     | OFF        | outlet stays off                                         |
-| 1     | ON         | outlet turns on                                          |
-| 2     | LAST_STATE | restore the outlet's last on/off state                   |
-| 3     | DEFAULT    | inherit the system power-on policy (byte 0) — per-port bytes only |
+The system byte can't inherit from itself, so it takes only `OFF`/`ON`/`LAST_STATE` (factory default
+`CONFIG_APP_FACTORY_SYSTEM_POLICY`). The 2-bit per-port fields are always 0–3 — always valid — so
+only byte 0 can be out of range; padding bits past N are written 0 and ignored.
 
-Byte 0 (system power-on policy) takes only `OFF`/`ON`/`LAST_STATE` — it can't inherit from itself, so
-`DEFAULT` is off the menu. Its factory value is `CONFIG_APP_PORT_DEFAULT_POLICY`, overridable here
-at runtime.
-
-Write all 7 bytes at once. Length != 7 → `INVALID_ATTR_VALUE_LEN`; byte 0 > 2, or any per-port
-byte > 3 → `WRITE_REQ_REJECTED`. And note: changing defaults switches nothing _now_ — it's a letter
-to your future self, read only at the next power-up.
-
-Example (hex) — system power-on policy = ON, outlet 0 = ON, outlet 1 = LAST_STATE, outlets 2–5 = DEFAULT:
+Write the whole value at once (length mismatch → `INVALID_ATTR_VALUE_LEN`; byte 0 > 2 →
+`WRITE_REQ_REJECTED`). Like `ports`, it **notifies** (no advert for it, so subscribe — don't
+`ReadValue`). Changing it switches nothing _now_ — it's a letter to your future self, opened at the
+next power-up.
 
 ```
-01 01 02 03 03 03 03
+# system ON, outlet 0 ON, outlet 1 LAST_STATE, outlets 2–5 INHERIT
+01 F9 0F      # byte0=01; ports 0–3 → F9; ports 4–5 → 0F
 ```
 
-Last-known state is persisted to NVS through a debounce window
-(`CONFIG_APP_PORTS_COMMIT_DEBOUNCE_MS`, default 5 s) to spare the flash, so a hard power cut can
-swallow up to that last window of state.
+Last-known state is debounced to NVS (`CONFIG_APP_PORTS_COMMIT_DEBOUNCE_MS`, default 5 s) to spare
+the flash, so a hard power cut can lose up to that last window.
 
 ## Advertising manufacturer data
 
-The advertising manufacturer data reads `FF FF <mode> [<status>]`:
+`FF FF <mode> [<status_lo> <status_hi>]`:
 
-| Byte | Meaning |
-| ---- | ------- |
-| `FF FF` | `0xFFFF` "no registered company" test ID (we never paid the Bluetooth SIG for one) |
-| `<mode>` | security mode: `1` = `bonding_required`, `0` = open / open+hmac. Always present. |
-| `<status>` | current port bitmask, same as the `ports` read. Present only when `CONFIG_APP_ADV_STATUS_BYTE` is set (default). |
+| Field      | Meaning                                                           |
+| ---------- | ----------------------------------------------------------------- |
+| `FF FF`    | `0xFFFF` "no registered company" test ID (we never paid the SIG)  |
+| `<mode>`   | `1` = `bonding_required`, `0` = open / open+hmac. Always present. |
+| `<status>` | 16-bit LE outlet bitmask, same as the `ports` read                |
 
-The **mode** byte lets a passive scanner (Home Assistant) tell a bonding strip from an open one
-*without connecting* — no read or write on an unbonded encrypted link, which is what would otherwise
-wedge a characteristic (see the bonding notes). hmac isn't flagged here; it's detected from the
-`counter` characteristic's presence during discovery. The **status** byte is refreshed on every state
-change, so a scanner can watch outlets without connecting — outlet state is public by design.
+The **mode** byte lets a passive scanner route bonding-vs-open _without connecting_ (no unbonded
+encrypted read to wedge). hmac isn't flagged — it's inferred from the `counter` characteristic at
+discovery. The status bytes appear only with `CONFIG_APP_ADV_STATUS_BYTE` (default), refreshed on
+every change — outlet state is public by design.
 
 ## Security and pairing
 
-> The **default** mode, `bonding_required`. (Opt into `open+hmac` — signed writes below — for a
-> no-bond link that roams; for all three modes and the threat model see [`SECURITY.md`](SECURITY.md).)
+Default mode is `bonding_required`. For `open` / `open+hmac` and the full threat model, see
+[`SECURITY.md`](SECURITY.md).
 
-Pairing is **Just Works**: a power strip has no screen and no keypad, so there's no passkey to
-compare (LE Secure Connections, no MITM). Bonds persist in NVS, so a paired client comes home
-without knocking twice.
+Pairing is **Just Works** (no screen, no keypad → no passkey; LE Secure Connections, no MITM). Bonds
+persist in NVS, so a paired client comes home without knocking twice.
 
-- **Control requires a bonded link** (`bonding_required`): only bonded peers read or switch outlets;
-  the two DIS reads stay open to everyone.
-- **Pairing window**: a medium button hold cracks it open (`CONFIG_APP_BLE_PAIRING_WINDOW_SEC`,
-  default 60 s, LED breathing the whole time) — new bonds are accepted only while it's open. It
-  shuts on the first of: a new bond forming (`CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND`; a returning
-  bonded client doesn't count), a short button press (`CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS`), or
+- **Control needs a bonded link** — only bonded peers read or switch outlets; the two DIS reads stay
+  open.
+- **Pairing window** — a medium button-hold cracks it open (`CONFIG_APP_BLE_PAIRING_WINDOW_SEC`,
+  default 60 s, LED breathing). New bonds are accepted only while it's open. It shuts on the first
+  of: a new bond completing (a _returning_ bonded client doesn't count), a short button press, or
   the timeout.
-- **Factory reset** (long button hold): wipes the NVS partition — config **and** bonds — then
-  reboots with no memory of anyone.
+- **Factory reset** (long button-hold) — wipes NVS, config _and_ bonds, then reboots with no memory
+  of anyone.
 
-`CONFIG_APP_BLE_SECURITY=open` throws the encryption requirement out entirely (any client can
-control), which is strictly a bench-testing convenience and a bad idea anywhere with neighbours.
-Layer `CONFIG_APP_BLE_HMAC_AUTH=y` on top for the host-friendly `open+hmac` mode below.
+`open` drops encryption entirely (anyone in range can switch outlets) — bench-only. Add
+`CONFIG_APP_BLE_HMAC_AUTH=y` for `open+hmac`.
 
 ### open+hmac signed writes
 
-Plaintext link, but `ports`/`defaults`/`ota_*` **writes** must be signed; reads stay open. There's
-no handshake and no per-connection state — each write stands alone, which is what lets it survive
-Home Assistant's connection pooling and Bluetooth proxies. Every control write is an envelope:
+**The one un-simple corner, forced by the proxy topology.** Bonds are per-adapter and don't roam:
+bonding-required would mean carrying the strip to each Home Assistant adapter to pair it, and
+ESPHome proxies may not persist bonds at all. So open+hmac drops bonding for a plaintext link that
+roams anywhere, signing each _write_ with an HMAC (replay counter, secret table, a tag per command).
+Each write stands alone — no handshake, no session state — so it survives HA's pooling and proxy
+hops. Reads stay open; only `ports` / `power_on_policy` / `ota_*` writes are signed:
 
 ```
-command ‖ counter (8 B LE) ‖ HMAC-SHA256(secret, command ‖ counter)   [first 16 B]
+command ‖ counter (8 B LE) ‖ HMAC-SHA256(secret, command ‖ counter)[:16]
 ```
 
-- `command` is the same bytes `open`/`bonding_required` take (the tables above) — the signature
-  wraps it, byte-for-byte unchanged.
-- The strip recomputes the 16-byte tag against each enrolled secret; no match →
-  `INSUFFICIENT_AUTHEN`, wrong total length → `INVALID_ATTR_VALUE_LEN`.
-- `counter` (u64) must exceed the highest the strip has honoured, which it remembers across reboots
-  (reserve-ahead NVS, so not every write touches flash). A replayed or stale write →
-  `WRITE_REQ_REJECTED`. A client that lost track (fresh install, restored backup) reads `counter` to
-  resync to `last + 1`.
+- `command` is the same bytes the bare modes take — the signature wraps it untouched.
+- Tag checked against every enrolled secret; no match → `INSUFFICIENT_AUTHEN`, wrong length →
+  `INVALID_ATTR_VALUE_LEN`.
+- `counter` (u64) must beat the highest the strip has honoured — remembered across reboots,
+  reserve-ahead so not every write hits flash. Replay/stale → `WRITE_REQ_REJECTED`. Lost track? Read
+  `counter`, resume at `+1`.
 
-Enrollment reuses the button-gated window (same gesture/LED as bonding): while it's open, a 32-byte
-**write to `enroll`** stores a secret in NVS (deduped — re-enrolling an existing secret is a no-op).
-Writes outside the window are rejected (`INSUFFICIENT_AUTHEN`), as is a wrong length
-(`INVALID_ATTR_VALUE_LEN`).
+**Enrollment** reuses the button window: a 32-byte write to `enroll` stores a secret (re-enrolling
+an existing one is a no-op). Outside the window → `INSUFFICIENT_AUTHEN`; wrong length →
+`INVALID_ATTR_VALUE_LEN`. The table holds a few secrets (6 by default); when **full**:
 
-The table holds a small fixed number of secrets (a firmware constant, 6 by default). When it's
-**full**, behaviour is a build option:
-
-- default (`CONFIG_APP_BLE_HMAC_EVICT_OLDEST=y`) — the new secret **overwrites the oldest** (rolling
-  allow-list, logged), so enrollment never dead-ends; the least-recently-enrolled client silently
-  loses access.
-- with it off — the enroll is rejected with **`INSUFFICIENT_RES`**; clear room with a factory reset
-  (long button hold), which wipes the secrets along with everything else.
-
-The secret table is the no-bond analogue of the bond table; see [`SECURITY.md`](SECURITY.md) for the
-model and threat boundaries.
+- default (`…EVICT_OLDEST=y`) — overwrite the oldest (rolling allow-list); enrollment never
+  dead-ends.
+- off — reject with `INSUFFICIENT_RES`; clear room with a factory reset.
 
 ## Firmware update (OTA)
 
-Two app partitions (`ota_0`/`ota_1`): an update streams into whichever one _isn't_ running, then the
-strip reboots into it — so a botched flash can't brick the firmware you're standing on. There's **no
-Wi-Fi** here; the connected client (the CLI) _is_ the image source. No image signing (single-user
-build), but `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` quietly reverts an image that can't boot far
-enough to vouch for itself.
+Two app slots (`ota_0`/`ota_1`): the image streams into the one you're _not_ running, then the strip
+reboots into it — a botched flash can't brick the firmware under your feet. No Wi-Fi; the CLI is the
+image source. No signing (single-user), but `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` reverts an image
+that can't boot far enough to vouch for itself.
 
-`ota_ctrl` write (1–5 bytes): `op [+ args]`
+`ota_ctrl` write (1–5 bytes), `op [+ args]`:
 
-| op   | name   | args                | effect                                                |
-| ---- | ------ | ------------------- | ----------------------------------------------------- |
-| 0x01 | BEGIN  | total_size (u32 LE) | open the inactive slot for a `total_size`-byte image  |
-| 0x02 | END    | —                   | finalise + validate the image, stage it for next boot |
-| 0x03 | ABORT  | —                   | cancel the in-progress update                         |
-| 0x04 | REBOOT | —                   | restart now (client expects the link to drop)         |
+| op   | name   | args                | effect                               |
+| ---- | ------ | ------------------- | ------------------------------------ |
+| 0x01 | BEGIN  | total_size (u32 LE) | open the inactive slot for the image |
+| 0x02 | END    | —                   | validate + stage for next boot       |
+| 0x03 | ABORT  | —                   | cancel                               |
+| 0x04 | REBOOT | —                   | restart now (link drops)             |
 
-`ota_data` write: raw image bytes in order, chunked to the MTU. The device counts offsets and
-refuses anything out-of-order or over-long; `END` insists on the whole image and runs ESP-IDF's
-validation before it'll commit. The status LED double-blinks for the whole `BEGIN` → `END`/`ABORT`
-window. Drop the link mid-flash and the session aborts — the inactive slot is left untouched, no
-harm done.
+`ota_data` write: raw image bytes in order, MTU-chunked. The device rejects out-of-order / over-long
+writes; `END` insists on the whole image and runs ESP-IDF's validation before committing. LED
+double-blinks `BEGIN`→`END`/`ABORT`; drop the link mid-flash and the session aborts, inactive slot
+untouched.
 
 ```
 BEGIN(total) → ota_data × N → END → REBOOT
 ```
 
-In `open+hmac` every `ota_ctrl` and `ota_data` write is signed like any other control write; the
-counter just keeps climbing across the stream.
-
-A failed transfer only ever touches the inactive slot; the running firmware sails on untouched until
-a valid image is staged. The version you're actually running is at DIS Firmware Revision (`0x2A26`).
+In `open+hmac` every OTA write is signed too; the counter keeps climbing across the stream. A failed
+transfer only touches the inactive slot — the running firmware sails on. The version you're running
+is at DIS Firmware Revision (`0x2A26`).
 
 ## Connection limits
 
-`CONFIG_BT_NIMBLE_MAX_CONNECTIONS` (default 5) caps concurrent clients. Hit the cap and advertising
-politely goes quiet, resuming the moment a slot frees. Links that vanish without saying goodbye are
-reclaimed by the ~4 s supervision timeout. On an open link anyone in range can occupy a slot, and
-the strip doesn't fight back beyond that timeout — sustained connection-squatting from close range
-is a denial-of-service it doesn't try to win (see [`SECURITY.md`](SECURITY.md)).
+`CONFIG_BT_NIMBLE_MAX_CONNECTIONS` (default 5) caps concurrent clients; hit it and advertising goes
+quiet until a slot frees. Vanished links are reclaimed by the ~4 s supervision timeout. On an open
+link, sustained connection-squatting from close range is a DoS the strip doesn't try to win (see
+[`SECURITY.md`](SECURITY.md)).
 
 ## Outlet index → relay GPIO
 
-Outlet index _n_ (the byte clients write) maps to a physical relay GPIO via `RELAY_GPIO[]` in
-`main/relay.c` (the pin table lives in [`HARDWARE.md`](HARDWARE.md)). If a board revision rewires
-the relays, that table is the one place to fix it.
+Outlet _n_ (0..N-1) maps to a GPIO via `RELAY_GPIO[]` in `main/relay.c` (pins in
+[`HARDWARE.md`](HARDWARE.md)); a `_Static_assert` checks the array lists ≥ N pins. Rewiring a board
+revision? That table's the one place to fix it.
