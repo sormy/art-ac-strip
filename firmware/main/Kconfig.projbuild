@@ -68,13 +68,13 @@ config APP_ADV_STATUS_BYTE
 
 choice APP_BLE_SECURITY
     prompt "BLE access control"
-    default APP_BLE_SECURITY_BONDING_REQUIRED
+    default APP_BLE_SECURITY_BONDED
     help
         How strict link security is. The device has no display/keypad, so pairing
         is always Just Works (no passkey). Bonding is the default — opt into the
         open modes only when you specifically want them.
 
-    config APP_BLE_SECURITY_BONDING_REQUIRED
+    config APP_BLE_SECURITY_BONDED
         bool "Bonding required for control (default)"
         help
             Reading/controlling outlets needs an encrypted (bonded) link. New bonds
@@ -119,15 +119,6 @@ config APP_BLE_PAIRING_WINDOW_SEC
         After the pairing button gesture, accept new bonds for this long. Outside
         the window the stack won't persist new bonds, so a stranger can't gain
         lasting control. Bonded clients reconnect anytime.
-
-config APP_BLE_CLOSE_PAIRING_ON_BOND
-    bool "Close the pairing window after a new bond"
-    default y
-    help
-        End pairing mode as soon as one new device bonds (a peer security record is
-        persisted), instead of waiting out the whole window — so a second device
-        can't slip in during the remaining seconds. A bonded device merely
-        reconnecting does NOT close it (only a brand-new bond).
 
 config APP_BLE_CANCEL_PAIRING_ON_PRESS
     bool "Cancel pairing mode on a short button press"
@@ -177,5 +168,16 @@ config APP_BLE_LOGS
         readable over the air without opening the enclosure to reach USB. The esp_log hook
         only enqueues; a low-priority task does the notify (calling NimBLE from the hook would
         deadlock). Idle with no subscriber. On in the debug profile, off in release.
+
+config APP_BLE_LOGS_BUFFER_BYTES
+    int "BLE log backlog buffer (bytes)"
+    depends on APP_BLE_LOGS
+    default 32768
+    range 4096 65536
+    help
+        RAM ring that captures log output continuously — even with no subscriber — and replays
+        it when a client subscribes, so boot and connect logs are visible after the fact. The
+        XIAO C3 has no PSRAM and shares ~320 KB DRAM with the BT stack/heap, so keep this ≤64 KB.
+        DEBUG-level chatter fills it fast; the conservative default log level keeps it useful.
 
 endmenu

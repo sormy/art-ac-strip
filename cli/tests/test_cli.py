@@ -21,7 +21,12 @@ class FakeStrip:
         self.ota_fail_times = 0            # raise on this many leading attempts, then succeed
         self.ota_rebooted = True           # what update_firmware reports (link dropped?)
         self.disconnected = asyncio.Event()
+        self.controllable = True           # ensure_controllable() raises NotAuthorized when False
         self.calls: list[tuple] = []
+
+    async def ensure_controllable(self) -> None:
+        if not self.controllable:
+            raise ble_client.NotAuthorized("control refused")
 
     async def read_serial(self) -> str:
         if self.serial_raises:
@@ -336,6 +341,15 @@ def test_ui_command_dispatches(strip, monkeypatch) -> None:
     monkeypatch.setattr(tui, "run", fake_run)
     assert cli.main(["-a", "AA", "ui"]) == 0
     assert seen == [strip]
+
+
+def test_ui_refuses_to_start_when_not_authorized(strip, monkeypatch, capsys) -> None:
+    started = []
+    monkeypatch.setattr(tui, "run", lambda s: started.append(s))   # must never run
+    strip.controllable = False
+    assert cli.main(["-a", "AA", "ui"]) == 1
+    assert started == []
+    assert "control refused" in capsys.readouterr().err
 
 
 # ---- open+hmac: secret resolution + enroll ---------------------------------

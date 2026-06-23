@@ -53,9 +53,10 @@ struct os_mbuf *ble_hs_mbuf_from_flat(const void *data, uint16_t len) {
     return om;
 }
 
-int g_stub_infer_auto_err = 0;
+int g_stub_infer_auto_err = 0;       // fail infer_auto
 int ble_hs_id_infer_auto(uint8_t priv, uint8_t *out_addr_type) {
-    (void)priv; *out_addr_type = 0;
+    (void)priv;
+    *out_addr_type = 0;   // public
     return g_stub_infer_auto_err;
 }
 
@@ -128,12 +129,14 @@ int ble_gap_adv_rsp_set_fields(const struct ble_hs_adv_fields *fields) {
     g_stub_adv_rsp_set_fields_calls++;
     return 0;
 }
+uint8_t g_stub_last_adv_own_addr = 0xFF;       // own_addr_type of the last successful adv_start
 int ble_gap_adv_start(uint8_t own_addr_type, const void *direct_addr, int32_t duration_ms,
                        const struct ble_gap_adv_params *params,
                        ble_gap_event_fn cb, void *arg) {
-    (void)own_addr_type; (void)direct_addr; (void)duration_ms; (void)params; (void)arg;
+    (void)direct_addr; (void)duration_ms; (void)params; (void)arg;
     if (g_stub_adv_start_err) return g_stub_adv_start_err;
     g_stub_adv_start_calls++;
+    g_stub_last_adv_own_addr = own_addr_type;
     g_stub_adv_active = 1;
     g_stub_gap_event_cb = cb;
     return 0;
@@ -150,8 +153,10 @@ int ble_gap_update_params(uint16_t conn_handle, const struct ble_gap_upd_params 
     return g_stub_update_params_err;
 }
 int g_stub_conn_bonded = 0;
+int g_stub_conn_find_err = 0;   // non-zero → no live connection for the handle (a truly-failed connect)
 int ble_gap_conn_find(uint16_t conn_handle, struct ble_gap_conn_desc *out_desc) {
     (void)conn_handle;
+    if (g_stub_conn_find_err) return g_stub_conn_find_err;
     if (out_desc) {
         struct ble_gap_conn_desc d = {0};
         d.sec_state.bonded = (uint8_t)g_stub_conn_bonded;
@@ -188,6 +193,19 @@ esp_err_t g_stub_nimble_init_err = 0;
 esp_err_t nimble_port_init(void) {
     g_stub_nimble_init_calls++;
     return g_stub_nimble_init_err;
+}
+
+// npl events run synchronously on put so a deferred initial push is observable inline in tests.
+static struct ble_npl_eventq s_stub_dflt_eventq;
+struct ble_npl_eventq *nimble_port_get_dflt_eventq(void) { return &s_stub_dflt_eventq; }
+void ble_npl_event_init(struct ble_npl_event *ev, ble_npl_event_fn *fn, void *arg) {
+    ev->fn = fn;
+    ev->arg = arg;
+}
+void *ble_npl_event_get_arg(struct ble_npl_event *ev) { return ev->arg; }
+void ble_npl_eventq_put(struct ble_npl_eventq *q, struct ble_npl_event *ev) {
+    (void)q;
+    if (ev->fn) ev->fn(ev);
 }
 void      nimble_port_run(void)                        {}
 int       nimble_port_freertos_deinit(void)            { return 0; }

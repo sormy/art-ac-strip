@@ -294,14 +294,14 @@ def test_advert_requires_bonding() -> None:
 
 
 async def test_load_status_sets_mask(dev, monkeypatch) -> None:
-    # async_load_status SUBSCRIBES; the strip pushes the current mask on subscribe (never a read).
+    # async_load_status READS the current mask, then subscribes for later changes.
     patch_connect(monkeypatch, FakeClient(0b0101))
     await dev.async_load_status()
     assert dev.mask == 0b0101
 
 
 async def test_load_status_subscribes_once_per_connection(dev, monkeypatch) -> None:
-    """Re-loading on a held connection must not re-subscribe — that's what keeps the 10 s poll cheap."""
+    """Re-loading on a held connection re-reads but must not re-subscribe (keeps the change path cheap)."""
     client = FakeClient(0b0011)
     subscribes = 0
     real = client.start_notify
@@ -338,12 +338,13 @@ async def test_failed_write_drops_the_connection(dev, monkeypatch) -> None:
     assert client.disconnected                       # dead link is dropped, not held
 
 
-def _patch_silent_subscribe(monkeypatch, client: FakeClient) -> None:
-    """start_notify succeeds but the strip never pushes the initial value → the wait stalls."""
-    async def silent(_uuid, _cb):
-        return
+def _patch_hanging_read(monkeypatch, client: FakeClient) -> None:
+    """The initial read never returns → the load stalls until the op timeout fires."""
 
-    client.start_notify = silent       # type: ignore[method-assign]
+    async def hangs(_uuid):
+        await asyncio.Event().wait()
+
+    client.read_gatt_char = hangs      # type: ignore[method-assign]
 
     async def _connect(_cls, _ble, _name, **_kw):
         client.is_connected = True     # re-established on each retry
@@ -352,20 +353,20 @@ def _patch_silent_subscribe(monkeypatch, client: FakeClient) -> None:
     monkeypatch.setattr(device, "establish_connection", _connect)
 
 
-async def test_stalled_subscribe_clears_the_connection(dev, monkeypatch) -> None:
-    """If the initial notify never arrives, the load must drop the link (not hang forever)."""
+async def test_stalled_read_clears_the_connection(dev, monkeypatch) -> None:
+    """If the initial read never returns, the load must drop the link (not hang forever)."""
     monkeypatch.setattr(device, "READ_TIMEOUT", 0.01)
     client = FakeClient(0)
-    _patch_silent_subscribe(monkeypatch, client)
+    _patch_hanging_read(monkeypatch, client)
     with pytest.raises(BleakError):                  # exhausts retries, then raises "timed out"
         await dev.async_load_policy()
     assert client.disconnected
 
 
 async def test_external_cancel_mid_load_clears_the_connection(dev, monkeypatch) -> None:
-    """An outer cancellation while waiting for the initial notify must still clear the link."""
+    """An outer cancellation while the load is reading must still clear the link."""
     client = FakeClient(0)
-    _patch_silent_subscribe(monkeypatch, client)
+    _patch_hanging_read(monkeypatch, client)
     with pytest.raises(TimeoutError):
         async with asyncio.timeout(0.02):
             await dev.async_load_policy()

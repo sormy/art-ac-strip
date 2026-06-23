@@ -33,7 +33,9 @@ extern int  g_stub_notify_calls;
 extern uint16_t g_stub_last_notify_len;
 extern uint8_t  g_stub_last_notify_data[256];
 extern int  g_stub_adv_start_calls;
+extern uint8_t g_stub_last_adv_own_addr;
 extern int  g_stub_terminate_calls;
+extern int  g_stub_delete_peer_calls;
 extern uint16_t g_stub_last_terminate_handle;
 extern int  g_stub_update_params_calls;
 extern int  g_stub_adv_active;
@@ -117,8 +119,10 @@ static void reset_world(void) {
     g_stub_notify_calls = 0;
     g_stub_last_notify_len = 0;
     g_stub_adv_start_calls = 0;
+    g_stub_last_adv_own_addr = 0xFF;
     g_stub_terminate_calls = 0;
     g_stub_conn_bonded = 1;   // default: a bonded controller; gate tests set 0 for a stranger
+    g_stub_conn_find_err = 0; // default: the connection is live
     g_stub_last_terminate_handle = 0;
     g_stub_update_params_calls = 0;
     g_stub_adv_active = 0;
@@ -500,9 +504,18 @@ static void test_subscribe_sends_initial_value(void) {
     connect_with_handle(10);
     struct ble_gap_event ev = { .type = BLE_GAP_EVENT_SUBSCRIBE,
         .subscribe = { .conn_handle = 10, .attr_handle = PORTS_ATTR_HANDLE, .cur_notify = 1 } };
-    deliver_gap(&ev);                                    // subscribing pushes the current value now
+    deliver_gap(&ev);                                    // subscribing schedules the deferred initial push
     TT_ASSERT_EQ(g_stub_notify_calls, 1);
     TT_ASSERT_EQ(g_stub_last_notify_len, BLE_PROTO_STATUS_LEN);
+}
+
+static void test_unbonded_subscribe_gets_no_notify(void) {
+    reset_world();
+    g_stub_conn_bonded = 0;            // a stranger, window closed → can't read, so can't watch either
+    connect_with_handle(10);
+    subscribe_ports(10, true);         // CCCD write lands, but notify follows the read gate
+    g_fake_ports_cb(0x05);
+    TT_ASSERT_EQ(g_stub_notify_calls, 0);
 }
 
 static void test_event_dropped_after_disconnect(void) {
@@ -520,7 +533,7 @@ static void test_event_refreshes_adv_status_byte(void) {
     reset_world();                       // on_sync already started advertising
     g_fake_ports_cb(0x07);
     TT_ASSERT_EQ(g_stub_last_adv_mfg_len, 5);   // FF FF <mode> <status_lo> <status_hi>
-    TT_ASSERT_EQ(g_stub_last_adv_mfg[2], 1);    // bonding-required test build
+    TT_ASSERT_EQ(g_stub_last_adv_mfg[2], 1);    // bonded test build
     TT_ASSERT_EQ(g_stub_last_adv_mfg[3], 0x07);
     TT_ASSERT_EQ(g_stub_last_adv_mfg[4], 0x00);
 }
@@ -550,7 +563,7 @@ static void test_advertises_name_and_status_in_primary(void) {
     TT_ASSERT(g_stub_adv_start_calls >= 1);
     TT_ASSERT_EQ(g_stub_last_adv_mfg_len, 5);            // FF FF <mode> <status_lo> <status_hi>
     TT_ASSERT_EQ(g_stub_last_adv_mfg[0], 0xFF);
-    TT_ASSERT_EQ(g_stub_last_adv_mfg[2], 1);            // mode byte: bonding-required test build
+    TT_ASSERT_EQ(g_stub_last_adv_mfg[2], 1);            // mode byte: bonded test build
     TT_ASSERT_EQ(g_stub_adv_rsp_set_fields_calls, 0);   // name rides the primary advert, no scan response
 }
 
@@ -560,6 +573,11 @@ static void test_on_sync_aborts_when_infer_auto_fails(void) {
     int before = g_stub_adv_start_calls;
     ble_hs_cfg.sync_cb();
     TT_ASSERT_EQ(g_stub_adv_start_calls, before);
+}
+
+static void test_on_sync_advertises_public_addr(void) {
+    reset_world();                               // bonds key on the stable public identity address
+    TT_ASSERT_EQ(g_stub_last_adv_own_addr, 0);   // 0 = public
 }
 
 static void test_adv_set_fields_failure_aborts(void) {
@@ -715,23 +733,21 @@ static void test_enc_change_failure_keeps_pairing_window(void) {
     TT_ASSERT(ble_pairing_open());
 }
 
-static void test_unbonded_peer_dropped_outside_window(void) {
-    reset_world();                                               // window shut, peer not bonded
-    g_stub_conn_bonded = 0;
-    struct ble_gap_event ev = { .type = BLE_GAP_EVENT_ENC_CHANGE,
-                                .enc_change = { .status = 0, .conn_handle = 7 } };
-    deliver_gap(&ev);                                            // stranger transient-paired, no window
-    TT_ASSERT_EQ(g_stub_terminate_calls, 1);                    // refused — pairing is button-gated
-    TT_ASSERT_EQ(g_stub_last_terminate_handle, 7);
+static void test_out_of_window_pairing_not_terminated(void) {
+    reset_world();                                            // window shut
+    struct ble_gap_event ev = { .type = BLE_GAP_EVENT_PARING_COMPLETE,
+                                .pairing_complete = { .status = 0, .conn_handle = 7 } };
+    deliver_gap(&ev);                                         // outside the window the pair is non-bonding (bonded=0)
+    TT_ASSERT_EQ(g_stub_terminate_calls, 0);                 // not dropped — strict control denies it via bonded=0; terminating would just loop
+    TT_ASSERT(!ble_pairing_open());                          // window stays shut
 }
 
-static void test_bonded_peer_allowed_outside_window(void) {
-    reset_world();
-    g_stub_conn_bonded = 1;                                     // an existing bond reconnecting
+static void test_bonded_reconnect_survives_outside_window(void) {
+    reset_world();                                             // window shut
     struct ble_gap_event ev = { .type = BLE_GAP_EVENT_ENC_CHANGE,
                                 .enc_change = { .status = 0, .conn_handle = 7 } };
-    deliver_gap(&ev);
-    TT_ASSERT_EQ(g_stub_terminate_calls, 0);                    // bonded device reconnects freely
+    deliver_gap(&ev);                                          // a bonded peer re-encrypts (no re-pair)
+    TT_ASSERT_EQ(g_stub_terminate_calls, 0);                  // never dropped — reconnects without the window
 }
 
 static void test_unbonded_write_refused(void) {
@@ -743,13 +759,42 @@ static void test_unbonded_write_refused(void) {
     TT_ASSERT_EQ(g_fake_ports_set_port_calls, 0);              // not even one write lands
 }
 
-static void test_window_open_write_allowed(void) {
+static void test_window_open_unbonded_write_still_refused(void) {
     reset_world();
     g_stub_conn_bonded = 0;
-    ble_enter_pairing_window();                                // the button window authorises control
+    ble_enter_pairing_window();                                // the window enables bonding, not control
+    uint8_t buf[3] = {BLE_PROTO_OP_PORT_ON, 0, 1};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 3, NULL),
+                 BLE_ATT_ERR_INSUFFICIENT_AUTHEN);             // control needs a real bond, even in-window
+    TT_ASSERT_EQ(g_fake_ports_set_port_calls, 0);
+}
+
+static void test_bonded_write_allowed(void) {
+    reset_world();
+    g_stub_conn_bonded = 1;                                    // a bonded peer controls freely
     uint8_t buf[3] = {BLE_PROTO_OP_PORT_ON, 0, 1};
     TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 3, NULL), 0);
     TT_ASSERT_EQ(g_fake_ports_set_port_calls, 1);
+}
+
+static void test_unbonded_read_refused(void) {
+    reset_world();
+    g_stub_conn_bonded = 0;                                    // stranger: reads are bonded too
+    struct os_mbuf out = {0};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_READ_CHR, NULL, 0, &out),
+                 BLE_ATT_ERR_INSUFFICIENT_AUTHEN);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_POLICY, BLE_GATT_ACCESS_OP_READ_CHR, NULL, 0, &out),
+                 BLE_ATT_ERR_INSUFFICIENT_AUTHEN);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_INFO, BLE_GATT_ACCESS_OP_READ_CHR, NULL, 0, &out),
+                 BLE_ATT_ERR_INSUFFICIENT_AUTHEN);
+}
+
+static void test_unbonded_dis_read_still_open(void) {
+    reset_world();
+    g_stub_conn_bonded = 0;                                    // DIS stays open for discovery before bonding
+    struct os_mbuf out = {0};
+    TT_ASSERT_EQ(access(SVC_DIS, CHR_DIS_FW_REV, BLE_GATT_ACCESS_OP_READ_CHR, NULL, 0, &out), 0);
+    TT_ASSERT(out.len > 0);
 }
 
 static void test_bonds_persisted_to_nvs(void) {
@@ -820,12 +865,23 @@ static void test_connect_sentinel_terminates(void) {
     TT_ASSERT_EQ(g_stub_terminate_calls, before + 1);
 }
 
-static void test_connect_error_status_not_stored(void) {
+static void test_connect_no_live_conn_not_stored(void) {
     reset_world();
+    g_stub_conn_find_err = 1;   // a truly-failed connect: no live connection for the handle
     struct ble_gap_event ev = { .type = BLE_GAP_EVENT_CONNECT,
         .connect = { .status = 1, .conn_handle = 7 } };
     deliver_gap(&ev);
     TT_ASSERT_EQ(g_stub_update_params_calls, 0);
+}
+
+static void test_connect_live_despite_error_status_stored(void) {
+    // A peripheral's connect status is the read-remote-features result; a benign non-zero (BlueZ's
+    // 0x1A) on a live link must still be tracked, or notify can never reach the central.
+    reset_world();
+    struct ble_gap_event ev = { .type = BLE_GAP_EVENT_CONNECT,
+        .connect = { .status = 26, .conn_handle = 7 } };
+    deliver_gap(&ev);
+    TT_ASSERT_EQ(g_stub_update_params_calls, 1);
 }
 
 static void test_connect_continues_when_update_params_fails(void) {
@@ -916,12 +972,14 @@ TT_MAIN(
     TT_RUN(test_event_no_notify_without_subscription);
     TT_RUN(test_event_notifies_subscriber);
     TT_RUN(test_subscribe_sends_initial_value);
+    TT_RUN(test_unbonded_subscribe_gets_no_notify);
     TT_RUN(test_event_dropped_after_disconnect);
     TT_RUN(test_event_refreshes_adv_status_byte);
     TT_RUN(test_notify_survives_mbuf_alloc_fail);
     TT_RUN(test_notify_survives_send_error);
     TT_RUN(test_advertises_name_and_status_in_primary);
     TT_RUN(test_on_sync_aborts_when_infer_auto_fails);
+    TT_RUN(test_on_sync_advertises_public_addr);
     TT_RUN(test_adv_set_fields_failure_aborts);
     TT_RUN(test_adv_start_failure_does_not_mark_active);
     TT_RUN(test_on_sync_led_off_when_idle);
@@ -939,10 +997,13 @@ TT_MAIN(
     TT_RUN(test_bonded_reconnect_keeps_pairing_window);
     TT_RUN(test_pairing_failure_keeps_pairing_window);
     TT_RUN(test_enc_change_failure_keeps_pairing_window);
-    TT_RUN(test_unbonded_peer_dropped_outside_window);
-    TT_RUN(test_bonded_peer_allowed_outside_window);
+    TT_RUN(test_out_of_window_pairing_not_terminated);
+    TT_RUN(test_bonded_reconnect_survives_outside_window);
     TT_RUN(test_unbonded_write_refused);
-    TT_RUN(test_window_open_write_allowed);
+    TT_RUN(test_window_open_unbonded_write_still_refused);
+    TT_RUN(test_bonded_write_allowed);
+    TT_RUN(test_unbonded_read_refused);
+    TT_RUN(test_unbonded_dis_read_still_open);
     TT_RUN(test_bonds_persisted_to_nvs);
     TT_RUN(test_cancel_pairing_closes_window);
     TT_RUN(test_cancel_pairing_when_closed_is_noop);
@@ -950,7 +1011,8 @@ TT_MAIN(
     TT_RUN(test_conn_update_req_overrides_central);
     TT_RUN(test_full_slots_terminate_new_connection);
     TT_RUN(test_connect_sentinel_terminates);
-    TT_RUN(test_connect_error_status_not_stored);
+    TT_RUN(test_connect_no_live_conn_not_stored);
+    TT_RUN(test_connect_live_despite_error_status_stored);
     TT_RUN(test_connect_continues_when_update_params_fails);
     TT_RUN(test_disconnect_unknown_handle_noop);
     TT_RUN(test_subscribe_unknown_handle_no_crash);

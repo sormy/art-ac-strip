@@ -12,9 +12,31 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from bleak import BleakClient, BleakScanner
-from bleak.exc import BleakError
+from bleak.exc import BleakError, BleakGATTProtocolError, BleakGATTProtocolErrorCode
 
 from . import protocol as proto
+
+# A refused access surfaces here: an unbonded link on a bonded strip (reads and writes are both
+# bonded), or a missing/wrong secret on open+hmac. CoreBluetooth reports the firmware's
+# INSUFFICIENT_AUTHEN as one of these.
+_PAIRING_ERROR_CODES = frozenset({
+    BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION,
+    BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHORIZATION,
+    BleakGATTProtocolErrorCode.INSUFFICIENT_ENCRYPTION,
+})
+
+_CONTROL_REFUSED = ("control refused — this client isn't paired with the strip. "
+                    "Put it in pairing mode (hold the button) and pair again.")
+
+
+class NotAuthorized(RuntimeError):
+    """The strip refused access — not a cryptic ATT code. Re-pair (bonded) or fix the key (hmac)."""
+
+
+def _is_pairing_error(e: BaseException) -> bool:
+    if isinstance(e, BleakGATTProtocolError) and e.code in _PAIRING_ERROR_CODES:
+        return True
+    return "insufficient authentication" in str(e).lower()
 
 
 @dataclass(frozen=True, slots=True)
@@ -96,20 +118,42 @@ class StripClient:
             await asyncio.wait_for(self.disconnected.wait(), timeout=10.0)
         return self.disconnected.is_set()
 
+    async def _raw_write(self, char: str, data: bytes) -> None:
+        """Confirmed write; a refused control op (ATT Insufficient Authentication) becomes NotAuthorized."""
+        try:
+            await self._c.write_gatt_char(char, data, response=True)
+        except Exception as e:                       # noqa: BLE001 — translate auth, re-raise the rest
+            if _is_pairing_error(e):
+                raise NotAuthorized(_CONTROL_REFUSED) from e
+            raise
+
     async def _write_cmd(self, char: str, command: bytes) -> None:
         """Write a control command, wrapped in its open+hmac envelope when signing.
 
         On a counter rejection (the strip rebooted, or another client advanced it) resync from the
-        strip and retry once — the signed envelope is replay-protected, so a retry is safe.
+        strip and retry once — the signed envelope is replay-protected, so a retry is safe. A real auth
+        refusal raises NotAuthorized (not a BleakError), so it skips the resync and surfaces at once.
         """
         if self._secret is None:
-            await self._c.write_gatt_char(char, command, response=True)
+            await self._raw_write(char, command)
             return
         try:
-            await self._c.write_gatt_char(char, self._sign(command), response=True)
+            await self._raw_write(char, self._sign(command))
         except BleakError:
             self._counter = proto.decode_counter(bytes(await self._c.read_gatt_char(proto.CHR_COUNTER))) + 1
-            await self._c.write_gatt_char(char, self._sign(command), response=True)
+            await self._raw_write(char, self._sign(command))
+
+    async def ensure_controllable(self) -> None:
+        """Verify this link may control the strip before relying on it, with no side effect: rewrite the
+        current mask (the firmware drives no relays when the mask is unchanged). A bonded strip refuses the
+        read too; open+hmac refuses the signed write — both raise NotAuthorized."""
+        try:
+            mask = await self.read_status()
+        except Exception as e:                       # noqa: BLE001 — bonded reads are refused too
+            if _is_pairing_error(e):
+                raise NotAuthorized(_CONTROL_REFUSED) from e
+            raise
+        await self.set_mask(mask)
 
     def _sign(self, command: bytes) -> bytes:
         assert self._secret is not None

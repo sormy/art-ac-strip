@@ -15,7 +15,7 @@ stock Tuya CB2S Wi-Fi module. Local BLE control, no Wi-Fi/cloud. Protocol:
   policy.
 - **Advertised status byte** — scanners see outlet state without connecting
   (`CONFIG_APP_ADV_STATUS_BYTE`).
-- **Three security modes** — `bonding_required` (default: encrypted link, the strongest), `open+hmac`
+- **Three security modes** — `bonded` (default: encrypted link, the strongest), `open+hmac`
   (plaintext but control writes signed with HMAC + a replay counter, no bond — roams freely), or
   `open`. Secrets/bonds are admitted only in a button-opened enrollment window. Up to
   `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` clients (default 5).
@@ -28,7 +28,7 @@ The button gestures and LED patterns are in the [primary README](../README.md#co
 Firmware-specific notes:
 
 - Hold thresholds (2 s / 10 s), the pairing window, and the LED enable are Kconfig knobs.
-- Pairing ends on the first of: a new bond (`CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND`), a short press
+- Pairing ends on the first of: a new bond, a short press
   (`CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS`), or the `CONFIG_APP_BLE_PAIRING_WINDOW_SEC` timeout.
 - A hard crash halts the LED task — the strip just reboots rather than lying with a stale pattern.
 
@@ -70,12 +70,12 @@ then `make release flash`.
 
 ## Security mode at build time
 
-The default is `bonding_required` (see [`../docs/SECURITY.md`](../docs/SECURITY.md)). Opt into a
+The default is `bonded` (see [`../docs/SECURITY.md`](../docs/SECURITY.md)). Opt into a
 different mode with `EXTRA_SDKCFG=` — no need to edit the committed defaults. Use a **separate
 `BUILD_DIR` per mode** (idf caches `sdkconfig` per build dir, so reusing one won't switch the choice):
 
 ```sh
-make release flash                                                            # bonding_required (default)
+make release flash                                                            # bonded (default)
 make release flash EXTRA_SDKCFG=sdkconfig.openhmac BUILD_DIR=.build/openhmac  # open+hmac (signed, roams)
 make release flash EXTRA_SDKCFG=sdkconfig.open     BUILD_DIR=.build/open      # open, no auth
 ```
@@ -85,7 +85,7 @@ defaults). To push a non-default mode over BLE, give `ota` the same `EXTRA_SDKCF
 into its own per-mode dir, so no `BUILD_DIR` needed:
 
 ```sh
-make ota                                  # OTA the default bonding_required image
+make ota                                  # OTA the default bonded image
 make ota EXTRA_SDKCFG=sdkconfig.openhmac  # OTA an open+hmac image
 ```
 

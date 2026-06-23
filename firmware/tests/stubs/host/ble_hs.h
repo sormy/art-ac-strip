@@ -23,6 +23,7 @@
 #define BLE_ERR_CONN_TERM_LOCAL     0x16
 
 #define BLE_HS_IO_NO_INPUT_OUTPUT   3
+#define BLE_OWN_ADDR_PUBLIC         0
 #define BLE_SM_PAIR_KEY_DIST_ENC    0x01
 #define BLE_SM_PAIR_KEY_DIST_ID     0x02
 

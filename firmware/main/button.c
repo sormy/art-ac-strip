@@ -42,13 +42,24 @@ static uint32_t now_ms(void) {
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
+static const char *gesture_name(button_gesture_t g) {
+    switch (g) {
+    case BTN_SHORT:         return "short";
+    case BTN_ARMED_PAIRING: return "armed-pairing";
+    case BTN_ARMED_FACTORY: return "armed-factory";
+    case BTN_PAIRING:       return "pairing";
+    case BTN_FACTORY:       return "factory";
+    default:                return "none";
+    }
+}
+
 static void button_task(void *arg) {
     (void)arg;
     while (true) {
         bool pressed = gpio_get_level(BOARD_BTN_USER) == BTN_PRESSED_LEVEL;
         button_gesture_t g = button_sm_feed(&s_sm, pressed, now_ms());
         if (g != BTN_NONE) {
-            ESP_LOGI(TAG, "gesture %d", g);
+            ESP_LOGI(TAG, "gesture %s", gesture_name(g));
             if (s_cb) s_cb(g);
         }
         vTaskDelay(pdMS_TO_TICKS(POLL_MS));

@@ -144,7 +144,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         assert self._info is not None
         address = self._info.address
         if advert_requires_bonding(self._info.manufacturer_data):
-            _LOGGER.debug("%s: advert says bonding-required", address)
+            _LOGGER.debug("%s: advert says bonded", address)
             if await is_bonded(address):
                 _LOGGER.info("%s: already bonded, skipping pairing", address)
                 return self._create_entry("")                 # host already holds the bond → no pairing

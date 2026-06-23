@@ -10,6 +10,7 @@
 #include "button.h"
 #include "button_sm.h"
 #include "config.h"
+#include "debug_log.h"
 #include "device_id.h"
 #include "led.h"
 #include "ota.h"
@@ -57,6 +58,9 @@ static void on_button_gesture(button_gesture_t gesture) {
 }
 
 void app_main(void) {
+#if CONFIG_APP_BLE_LOGS
+    debug_log_init();        // install the capture ring first so the backlog spans the whole boot
+#endif
     nvs_bootstrap();
     ESP_ERROR_CHECK(led_init());     // LED HW up early (D9 OD) while BOOT may be held
     ESP_ERROR_CHECK(relay_init());   // all relays driven OFF before any state is resolved

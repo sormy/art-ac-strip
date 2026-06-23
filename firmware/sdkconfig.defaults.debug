@@ -1,6 +1,8 @@
 # Debug: bring-up + JTAG. Light-sleep tears down USB-Serial-JTAG, so PM off.
 CONFIG_PM_ENABLE=n
 
+# Verbose: surfaces NimBLE's SMP/pairing trace and the bond-store NVS writes (DEBUG), at the cost of
+# chatter. Release stays at INFO. The BLE log ring (32 KB) holds a bonding session; serial holds more.
 CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y
 CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
 

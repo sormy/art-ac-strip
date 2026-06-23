@@ -14,10 +14,10 @@ over BLE.
 
 - Home Assistant 2026.1+ with the Bluetooth integration set up.
 - One of the strip's security modes (see [docs/SECURITY.md](../docs/SECURITY.md)):
-  - **`bonding_required`** — the firmware **default** and the strongest mode: a one-time bond, done
-    right in the setup flow (the integration bonds natively — no `bluetoothctl`, no `make bond`). The
-    bond stays on one controller and can't roam, so for a strip that moves between adapters/proxies,
-    bond each — read [Bonding](#bonding-bonding_required-firmware-only).
+  - **`bonded`** — the firmware **default** and the strongest mode: a one-time bond, done right in
+    the setup flow (the integration bonds natively — no `bluetoothctl`, no `make bond`). The bond
+    stays on one controller and can't roam, so for a strip that moves between adapters/proxies, bond
+    each — read [Bonding](#bonding-bonded--the-default).
   - **`open+hmac`** — opt-in: plaintext link gated by an HMAC key, so **no bonding** and it roams
     freely across adapters and ESPHome proxies. Enroll a key once with the CLI, paste it at setup.
   - **`open`** — no auth, no key; anyone in range can switch outlets. Bench/trusted only. Just add
@@ -33,15 +33,15 @@ hex** into the **Key** field when you add the integration. That's it — no `mak
 If you add the integration without the key (or with a stale one), control fails and HA pops a
 **re-authenticate** dialog asking for it — paste the key there and you're set.
 
-## Bonding (`bonding_required` — the default)
+## Bonding (`bonded` — the default)
 
 > The default firmware. (Built `open+hmac` or `open` instead? Use the key / just-add notes above and
 > skip this section.)
 
-Adding a `bonding_required` strip shows a **Bond** dialog. Hold the strip's button ~2 s (LED
-breathes, opens the 60 s pairing window) and submit; the integration registers a Just-Works agent on
-the host's BlueZ and pairs. If the host already holds the bond (e.g. a re-add), setup skips straight
-to adding — no pairing screen. Bonds persist across reboots; a factory reset wipes the strip's bonds.
+Adding a `bonded` strip shows a **Bond** dialog. Hold the strip's button ~2 s (LED breathes, opens
+the 60 s pairing window) and submit; the integration registers a Just-Works agent on the host's
+BlueZ and pairs. If the host already holds the bond (e.g. a re-add), setup skips straight to adding
+— no pairing screen. Bonds persist across reboots; a factory reset wipes the strip's bonds.
 
 Roaming across controllers:
 
@@ -88,10 +88,10 @@ CONFIG_APP_ADV_STATUS_BYTE=n
 
 This integration still tracks state with the advert off — it **subscribes** to `CHR_PORTS` notify
 over the connection instead of reading from the advert, so switches refresh on every change (the
-strip pushes the current value on subscribe, then each change after). The CLI is the same: `subscribe`
-streams the live notifications. No advert, no leak. (Default is on — fast, no connection needed; turn
-it off only when you want the privacy. Notify, not a read: a read of an encrypted char on an unbonded
-link wedges BlueZ, so the integration never reads — it subscribes.)
+strip pushes the current value on subscribe, then each change after). The CLI is the same:
+`subscribe` streams the live notifications. No advert, no leak. (Default is on — fast, no connection
+needed; turn it off only when you want the privacy. Notify, not a read: a read of an encrypted char
+on an unbonded link wedges BlueZ, so the integration never reads — it subscribes.)
 
 ## Install (manual)
 
@@ -160,7 +160,7 @@ make coverage   # tests + ≥95% gate across all modules
 action: logger.set_level
 data:
   custom_components.art_ac_strip: debug
-  bleak.backends.bluezdbus.client: debug   # BlueZ ReadValue/WriteValue + InProgress retries
+  bleak.backends.bluezdbus.client: debug # BlueZ ReadValue/WriteValue + InProgress retries
 ```
 
 **Persistent** — add to `configuration.yaml` and restart:
@@ -192,17 +192,17 @@ Common failures:
 
 - `insufficient authentication` on a write — `open+hmac` strip with a missing/wrong key. HA should
   prompt to re-authenticate; enter the enrolled key (see
-  [Setting the key](#setting-the-key-openhmac)). On a `bonding_required` strip it instead means no
-  bond — re-add the integration to bond.
+  [Setting the key](#setting-the-key-openhmac)). On a `bonded` strip it instead means no bond —
+  re-add the integration to bond.
 - `TimeoutError` / `could not connect` — out of range, or the host's adapter is busy. Move closer,
   or check no other client holds the connection.
 - Switches stay `unavailable` — no status advert reaching HA (check the adapter, or that the
   firmware has `CONFIG_APP_ADV_STATUS_BYTE` enabled).
-- **(Bonding) re-add/re-bond fails — control dead, reads stuck** — after removing a
-  `bonding_required` device, adding it back may leave reads wedged (`org.bluez.Error.InProgress`):
-  BlueZ can keep an interrupted read pending and never clears it on reconnect. **Power-cycle the
-  whole Home Assistant host** (not just the integration or `ha core restart` — bluetoothd lives in
-  the host) to clear it, then re-add. See [bluez#21](https://github.com/bluez/bluez/issues/21).
+- **(Bonding) re-add/re-bond fails — control dead, reads stuck** — after removing a `bonded` device,
+  adding it back may leave reads wedged (`org.bluez.Error.InProgress`): BlueZ can keep an
+  interrupted read pending and never clears it on reconnect. **Power-cycle the whole Home Assistant
+  host** (not just the integration or `ha core restart` — bluetoothd lives in the host) to clear it,
+  then re-add. See [bluez#21](https://github.com/bluez/bluez/issues/21).
 
 ## Entities
 

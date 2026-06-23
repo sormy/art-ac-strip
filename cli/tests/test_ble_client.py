@@ -5,6 +5,7 @@ The fake records GATT traffic and serves canned reads, so every StripClient meth
 import asyncio
 
 import pytest
+from bleak.exc import BleakGATTProtocolError, BleakGATTProtocolErrorCode
 
 from art_ac_strip_cli import ble_client, protocol as proto
 from art_ac_strip_cli.protocol import PortPowerOnPolicy, PowerOnPolicy
@@ -25,6 +26,8 @@ class FakeClient:
         self.disconnect_raises = False
         self.fail_reboot_write = False
         self.has_counter_char = False   # open+hmac strips expose CHR_COUNTER
+        self.refuse_writes = False      # strip rejects control: ATT Insufficient Authentication
+        self.refuse_reads = False       # bonded strip rejects unbonded reads too
 
     class _Services:
         def __init__(self, present: bool) -> None:
@@ -46,9 +49,13 @@ class FakeClient:
             raise RuntimeError("disconnect boom")
 
     async def read_gatt_char(self, uuid: str) -> bytes:
+        if self.refuse_reads:
+            raise BleakGATTProtocolError(BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION)
         return self.reads[uuid]
 
     async def write_gatt_char(self, uuid: str, data: bytes, response: bool = False) -> None:
+        if self.refuse_writes:
+            raise BleakGATTProtocolError(BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION)
         self.writes.append((uuid, bytes(data), response))
         if self.fail_reboot_write and bytes(data) == proto.encode_ota_reboot():
             raise RuntimeError("link dropped before reboot ACK")
@@ -157,6 +164,33 @@ async def test_set_system_policy_read_modify_writes_system(strip, fake) -> None:
         PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF))
     await strip.set_system_policy(PortPowerOnPolicy.LAST)
     assert proto.decode_policy(fake.writes[-1][1]).system == PortPowerOnPolicy.LAST
+
+
+# ---- control authorization -------------------------------------------------
+
+async def test_refused_write_raises_not_authorized(strip, fake) -> None:
+    fake.refuse_writes = True                            # unbonded link → ATT Insufficient Authentication
+    with pytest.raises(ble_client.NotAuthorized):
+        await strip.set_port(0, True)
+
+
+async def test_ensure_controllable_rewrites_current_mask_without_change(strip, fake) -> None:
+    fake.reads[proto.CHR_PORTS] = bytes([0x05, 0x00])
+    await strip.ensure_controllable()                   # rewrites the same mask the strip already holds
+    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_set_mask(0x05), True)
+
+
+async def test_ensure_controllable_raises_when_refused(strip, fake) -> None:
+    fake.reads[proto.CHR_PORTS] = bytes([0x00, 0x00])
+    fake.refuse_writes = True
+    with pytest.raises(ble_client.NotAuthorized):
+        await strip.ensure_controllable()
+
+
+async def test_ensure_controllable_raises_when_read_refused(strip, fake) -> None:
+    fake.refuse_reads = True                            # bonded strips gate reads too
+    with pytest.raises(ble_client.NotAuthorized):
+        await strip.ensure_controllable()
 
 
 # ---- notify ----------------------------------------------------------------

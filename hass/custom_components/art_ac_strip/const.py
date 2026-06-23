@@ -39,9 +39,8 @@ ADV_COMPANY_ID: Final = 0xFFFF
 
 # ---- BLE connection tuning (seconds, except the counts) ----
 CONNECT_TIMEOUT: Final = 12        # connecting is the slow, flaky step (discovery + encryption)
-OP_TIMEOUT: Final = 10            # first op on a fresh bonded link waits on encryption elevation; too
-#                                   short cancels it mid-flight, which is what locks the char (bluez#21)
-READ_TIMEOUT: Final = 10           # same: give the (encrypted) cold read room rather than cancel + lock
+OP_TIMEOUT: Final = 3              # a live-link write is quick; a longer stall means a wedged link — fail fast, retry
+READ_TIMEOUT: Final = 3            # initial read; encryption is already up on the held/just-connected link
 BOND_TIMEOUT: Final = 30           # connect + Just-Works pair; bound it so the config flow can't hang
 DISCONNECT_DELAY: Final = 30       # drop the held connection after this many idle seconds
 MAX_ATTEMPTS: Final = 3            # operation-level retries: drop a dead link and re-establish

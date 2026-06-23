@@ -3,17 +3,19 @@
 > Threat models are like opinions: everyone controlling your outlets has one.
 
 This is a power strip, not a vault. The goal: stop a stranger in radio range from flipping your
-outlets, and otherwise stay out of the way. Reads (device info, status byte, notifications) are open
-in every mode — a mode decides only _who may change state_, never _who may look_.
+outlets, and otherwise stay out of the way. Every mode gates _who may change state_; what differs is
+_who may look_. The `open` modes leave reads (device info, status, notifications) open to anyone in
+range; `bonded` encrypts the link and hides them all — a passive scanner sees only the advertisement
+(name plus an optional status byte you can disable).
 
-`bonding_required` is the **default** (build flag `APP_BLE_SECURITY`); `open` and `open+hmac` are
+`bonded` is the **default** (build flag `APP_BLE_SECURITY`); `open` and `open+hmac` are
 opt-in. The trade in one table:
 
-| Mode                          | Link      | Control gated by               | Roams? | Confidential? | Reach for it when                          |
-| ----------------------------- | --------- | ------------------------------ | ------ | ------------- | ------------------------------------------ |
-| `bonding_required` *(default)* | encrypted | holding a BLE bond             | No¹    | **Yes**       | strongest; one fixed controller            |
-| `open+hmac`                   | plaintext | a signed, replay-proof command | Yes    | No            | it must roam across adapters / proxies     |
-| `open`                        | plaintext | nothing — anyone in range      | Yes    | No            | bench / everything in range is trusted     |
+| Mode               | Link      | Control gated by               | Roams? | Confidential? | Reach for it when                      |
+| ------------------ | --------- | ------------------------------ | ------ | ------------- | -------------------------------------- |
+| `bonded`           | encrypted | holding a BLE bond             | No¹    | **Yes**       | most secure; one fixed controller      |
+| `open+hmac`        | plaintext | a signed, replay-proof command | Yes    | No            | it must roam across adapters / proxies |
+| `open`             | plaintext | nothing — anyone in range      | Yes    | No            | bench / everything in range is trusted |
 
 ¹ A bond lives on the one controller that paired, so it can't follow the strip across adapters; bond
 each reachable controller to cover roaming. `open+hmac` carries its secret per-command, so it roams
@@ -22,16 +24,19 @@ for free.
 Credentials are admitted only during a **button-gated enrollment window**: no button, no new
 clients. What gets in persists across reboots; a factory reset is the great forgetting.
 
-## `bonding_required` (default)
+## `bonded` (default)
 
-> The textbook answer — and it works: Home Assistant drives bonded strips fine.
+> The textbook answer. The textbook had not met Home Assistant's Bluetooth proxies, a Linux BLE
+> adapter on bargain-bin firmware, a Mac that picks a fresh address for every reconnect, or an
+> Espressif controller that can't resolve the swap.
 
 Control needs an encrypted link, so the stack turns away any unbonded peer. The **default**, the
 strongest mode, and the only one with confidentiality (LE Secure Connections, Just Works — no MITM
 protection, since a strip has no screen for a passkey). Home Assistant pairs it natively (the
 integration includes a Just-Works agent) and drives it reliably. The one trade is host-side: a bond
-lives on one controller and can't roam, so for a strip that moves between adapters, bond each one (or
-pick `open+hmac`, whose secret lives in the client and roams for free).
+lives on one controller and can't roam, so for a strip that moves between adapters, bond each one.
+
+And if this mode gives you grief — don't grind on it: `open+hmac` exists for exactly this reason.
 
 ## `open`
 
@@ -64,27 +69,12 @@ Bluetooth proxies. A client need only remember its secret and last counter; revo
 forgetting its secret.
 
 It stops the real threats — a neighbour can't toggle your strip without the secret, and a recorded
-command can't be replayed. It deliberately shrugs at: **watching** (status is in the advert anyway),
+command can't be replayed. It deliberately shrugs at: **watching** (the link's plaintext — read all you like),
 **hogging the slots** (a close-range DoS no open link can win), and **a wrench** (if they're in your
 living room, Bluetooth was never the weak part). No confidentiality — it proves _who_ sent a
 command, not _what_ it was, which for an outlet is fine.
 
-## `open+enc` (not implemented)
-
-Confidentiality on top of `open+hmac`, in two parts:
-
-- **Commands** — replace the HMAC tag with an **AEAD** (AES-CCM/GCM), same secret, counter as the
-  nonce (`wire = counter ‖ ciphertext ‖ tag`). Same replay protection; bytes no longer in the clear.
-  The counter must stay monotonic/persisted — AEAD nonce reuse is catastrophic.
-- **State** — a contract revamp, not a flag: drop the advertised status byte, and since GATT can't
-  encrypt a read, turn reads into writes — request in, encrypted result back over a notify. One
-  sealed request/response channel replacing today's open reads + advert + writes.
-
-Not built: needs some motivation.
-
 ---
 
-So: `bonding_required` (the default) is strongest and confidential but host-bound, so it can't roam
-on one bond; `open+hmac` authenticates every command without bonding and roams freely; `open` trusts
-everyone in range. Confidentiality (`open+enc` above) is a documented but unbuilt extension, for the
-day commands are worth hiding. Pick your trade.
+So: `bonded` is strongest and the only confidential mode, but it rides one controller; `open+hmac`
+signs every command and roams freely; `open` trusts the whole room. Pick your trade.

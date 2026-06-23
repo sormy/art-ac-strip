@@ -35,16 +35,46 @@ the characteristics apart):
 | DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
 `counter`/`enroll` exist only in the `open+hmac` build; `logs` only when `CONFIG_APP_BLE_LOGS` is
-set (on in the debug profile, off in release). Who may _touch_ the control characteristics depends
-on the security mode (see [Security](#security-and-pairing)); reads are always open — your serial
-number was never a secret.
+set (on in the debug profile, off in release).
+
+**Access by mode.** Who may do what to each characteristic. "bond" = needs the persistent bonded
+(encrypted) link; "open" = no auth; "—" = operation unsupported.
+
+`bonded` (default) — every protected operation needs the bond, reads included:
+
+| Characteristic             | Read | Write | Notify |
+| -------------------------- | ---- | ----- | ------ |
+| `ports`, `power_on_policy` | bond | bond  | bond   |
+| `info`                     | bond | —     | —      |
+| `ota_ctrl`, `ota_data`     | —    | bond  | —      |
+| `logs` (debug)             | —    | —     | open   |
+| DIS serial, DIS fw rev     | open | —     | —      |
+
+`open+hmac` — reads and notify are open; only writes are authenticated (HMAC). `open` is identical
+but writes are unsigned (bench-only):
+
+| Characteristic             | Read | Write   | Notify |
+| -------------------------- | ---- | ------- | ------ |
+| `ports`, `power_on_policy` | open | signed¹ | open   |
+| `info`                     | open | —       | —      |
+| `ota_ctrl`, `ota_data`     | —    | signed¹ | —      |
+| `counter`                  | open | —       | —      |
+| `enroll`                   | —    | window² | —      |
+| `logs` (debug)             | —    | —       | open   |
+| DIS serial, DIS fw rev     | open | —       | —      |
+
+¹ HMAC-signed in `open+hmac`, unsigned in `open`. ² accepted only while the pairing window is open.
+
+So an unbonded peer on a `bonded` strip learns only serial/version (those were never secret) and, in
+debug builds, can tail the `logs` notify — but can never read, switch, or even _watch_ an outlet.
+See [Security](#security-and-pairing).
 
 ## `info`
 
 Two bytes, read-only: `version | port_count` — `01 06` on a stock 6-outlet strip. Read it first: you
 need N to size the `power_on_policy` payload. The version byte is `1`; centrals can ignore it until
-a v2 contract diverges. Read post-connect (post-bond in `bonding_required`); it never changes, so
-there's no notify.
+a v2 contract diverges. Read post-connect (post-bond in `bonded`); it never changes, so there's no
+notify.
 
 ## `ports`
 
@@ -52,14 +82,19 @@ Reports outlet state and takes commands.
 
 ### Read / notify — status (2 bytes)
 
-A 16-bit LE bitmask: **bit _n_ = outlet _n_ ON** (bits ≥ N always 0). Subscribe (CCCD) and the strip
-pushes the current value immediately, then on every change.
+A 16-bit LE bitmask: **bit _n_ = outlet _n_ ON** (bits ≥ N always 0).
 
-**Why notify, not read:** a read of an encrypted characteristic on an _unbonded_ link **wedges it on
-BlueZ/Linux** — `ReadValue` retries pairing forever (fine on CoreBluetooth and the ESP32 itself, a
-Linux-central trap). Subscribe isn't encryption-gated and the value is pushed, so it sidesteps the
-trap entirely. Both notifiable chars (`ports`, `power_on_policy`) self-seed on subscribe — prefer it
-over a read for anything you'll want twice.
+**Read for the current value, then subscribe (CCCD) for changes.** Don't depend on a value being
+pushed _on_ subscribe: on a bonded reconnect the stack restores the persisted CCCD, so the central's
+`StartNotify` writes no new value and fires no fresh subscribe, and the one restore-time push is
+dropped before the central arms its notify handler — the load stalls. A read is request/response and
+always returns the current state. Reads are safe here (the wedge below never arises): a bonding
+build is always bonded once connected, an open build is plaintext. Status is also mirrored into the
+advert, so a passive scanner tracks it without connecting.
+
+> The wedge to avoid: a read of an _encrypted_ characteristic on an _unbonded_ link hangs on
+> BlueZ/Linux (`ReadValue` retries pairing forever — BlueZ #21). This strip never exposes that
+> combination, so read freely; just never read an encrypted char before the link is bonded.
 
 ### Write — command (3 bytes)
 
@@ -114,9 +149,9 @@ The system byte can't inherit from itself, so it takes only `OFF`/`ON`/`LAST_STA
 only byte 0 can be out of range; padding bits past N are written 0 and ignored.
 
 Write the whole value at once (length mismatch → `INVALID_ATTR_VALUE_LEN`; byte 0 > 2 →
-`WRITE_REQ_REJECTED`). Like `ports`, it **notifies** (no advert for it, so subscribe — don't
-`ReadValue`). Changing it switches nothing _now_ — it's a letter to your future self, opened at the
-next power-up.
+`WRITE_REQ_REJECTED`). Like `ports`, **read it for the current value, then subscribe for changes**
+(it has no advert, so a subscription is the only live channel). Changing it switches nothing _now_ —
+it's a letter to your future self, opened at the next power-up.
 
 ```
 # system ON, outlet 0 ON, outlet 1 LAST_STATE, outlets 2–5 INHERIT
@@ -130,11 +165,11 @@ the flash, so a hard power cut can lose up to that last window.
 
 `FF FF <mode> [<status_lo> <status_hi>]`:
 
-| Field      | Meaning                                                           |
-| ---------- | ----------------------------------------------------------------- |
-| `FF FF`    | `0xFFFF` "no registered company" test ID (we never paid the SIG)  |
-| `<mode>`   | `1` = `bonding_required`, `0` = open / open+hmac. Always present. |
-| `<status>` | 16-bit LE outlet bitmask, same as the `ports` read                |
+| Field      | Meaning                                                          |
+| ---------- | ---------------------------------------------------------------- |
+| `FF FF`    | `0xFFFF` "no registered company" test ID (we never paid the SIG) |
+| `<mode>`   | `1` = `bonded`, `0` = open / open+hmac. Always present.          |
+| `<status>` | 16-bit LE outlet bitmask, same as the `ports` read               |
 
 The **mode** byte lets a passive scanner route bonding-vs-open _without connecting_ (no unbonded
 encrypted read to wedge). hmac isn't flagged — it's inferred from the `counter` characteristic at
@@ -143,14 +178,14 @@ every change — outlet state is public by design.
 
 ## Security and pairing
 
-Default mode is `bonding_required`. For `open` / `open+hmac` and the full threat model, see
+Default mode is `bonded`. For `open` / `open+hmac` and the full threat model, see
 [`SECURITY.md`](SECURITY.md).
 
 Pairing is **Just Works** (no screen, no keypad → no passkey; LE Secure Connections, no MITM). Bonds
 persist in NVS, so a paired client comes home without knocking twice.
 
-- **Control needs a bonded link** — only bonded peers read or switch outlets; the two DIS reads stay
-  open.
+- **Control needs a bonded link** — only bonded peers read, switch, **or subscribe to** outlets; the
+  two DIS reads (and, in debug builds, the `logs` notify) stay open.
 - **Pairing window** — a medium button-hold cracks it open (`CONFIG_APP_BLE_PAIRING_WINDOW_SEC`,
   default 60 s, LED breathing). New bonds are accepted only while it's open. It shuts on the first
   of: a new bond completing (a _returning_ bonded client doesn't count), a short button press, or
@@ -164,11 +199,11 @@ persist in NVS, so a paired client comes home without knocking twice.
 ### open+hmac signed writes
 
 **The one un-simple corner, forced by the proxy topology.** Bonds are per-adapter and don't roam:
-bonding-required would mean carrying the strip to each Home Assistant adapter to pair it, and
-ESPHome proxies may not persist bonds at all. So open+hmac drops bonding for a plaintext link that
-roams anywhere, signing each _write_ with an HMAC (replay counter, secret table, a tag per command).
-Each write stands alone — no handshake, no session state — so it survives HA's pooling and proxy
-hops. Reads stay open; only `ports` / `power_on_policy` / `ota_*` writes are signed:
+bonded mode would mean carrying the strip to each Home Assistant adapter to pair it, and ESPHome
+proxies may not persist bonds at all. So open+hmac drops bonding for a plaintext link that roams
+anywhere, signing each _write_ with an HMAC (replay counter, secret table, a tag per command). Each
+write stands alone — no handshake, no session state — so it survives HA's pooling and proxy hops.
+Reads stay open; only `ports` / `power_on_policy` / `ota_*` writes are signed:
 
 ```
 command ‖ counter (8 B LE) ‖ HMAC-SHA256(secret, command ‖ counter)[:16]
@@ -224,6 +259,10 @@ Present only when built with `CONFIG_APP_BLE_LOGS` (on in debug, off in release)
 `esp_log` line arrives as a UTF-8 notification; idle with no subscriber, best-effort under a burst
 (lines drop, never queue forever). An over-the-air mirror of the serial console — debugging without
 cracking the enclosure open. Diagnostic only, not part of the control contract.
+
+**Open by design, even in `bonded`.** `logs` is the one notify an unbonded peer may subscribe to —
+so you can connect _without_ bonding and watch the pairing handshake unfold (the carve-out is in the
+subscribe gate, not a leak). It exposes only log text, never outlet state or control.
 
 ## Connection limits
 

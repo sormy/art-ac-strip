@@ -59,7 +59,7 @@ Boxed strip → couch-controlled outlets, five steps:
    cd firmware && make bootstrap && make release flash
    ```
 
-3. **Pair it** — the default firmware is `bonding_required`: hold the button till the LED breathes
+3. **Pair it** — the default firmware is `bonded`: hold the button till the LED breathes
    (don't oversell it to a factory reset), then let your OS or Home Assistant bond. No key, no enroll.
 
    (Built `open+hmac` instead? Hold the button and hand it a secret — `cd cli && make sync` then
@@ -89,7 +89,7 @@ Boxed strip → couch-controlled outlets, five steps:
   with an inheritable global default for the indecisive.
 - **Open BLE protocol** — fully documented GATT, no reverse-engineering required. Any BLE central
   can drive it; see [`docs/BLE.md`](docs/BLE.md).
-- **Three security modes** — `bonding_required` (the default: encrypted link, strongest), `open+hmac`
+- **Three security modes** — `bonded` (the default: encrypted link, strongest), `open+hmac`
   (signed, replay-protected commands over a no-bond link that roams), or wide-`open` for the bench.
   Details and the threat model in [`docs/SECURITY.md`](docs/SECURITY.md).
 - **Python CLI** — reference client: scan, switch, set defaults, push OTA updates.
@@ -100,7 +100,7 @@ Boxed strip → couch-controlled outlets, five steps:
 
 There's no golden bullet — pick by how you'll actually use the strip:
 
-- **Default — `bonding_required`.** The strongest (an encrypted link, the only mode with
+- **Default — `bonded`.** The strongest (an encrypted link, the only mode with
   confidentiality), and it pairs cleanly with a phone, a Mac, _and_ Home Assistant (the integration
   bonds natively — no out-of-band dance). The one limit: a bond lives on the one controller that
   paired and can't roam, so if the strip moves between adapters or ESPHome proxies, bond each one

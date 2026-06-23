@@ -1,7 +1,7 @@
 """BlueZ bond helpers over the system D-Bus: a Just-Works pairing agent, and bond removal.
 
 HA's Bluetooth stack never registers a BlueZ pairing agent, so `Device1.Pair()` has nothing to
-authorise a Just-Works bond — which is why a `bonding_required` strip otherwise needs an out-of-band
+authorise a Just-Works bond — which is why a `bonded` strip otherwise needs an out-of-band
 `bluetoothctl` agent. `just_works_agent()` registers a minimal NoInputNoOutput agent for the duration
 of one bond, then unregisters it. `remove_bond()` forgets a device on removal; `is_bonded()` reports
 whether a bond already exists (so setup can skip the pairing screen). All three are BlueZ/Linux only —

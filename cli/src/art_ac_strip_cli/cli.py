@@ -132,6 +132,7 @@ async def _dispatch(args: argparse.Namespace) -> int:
             elif cmd == "logs":
                 await _logs(strip)
             elif cmd == "ui":
+                await strip.ensure_controllable()        # refuse to enter the TUI if we can't control
                 await tui.run(strip)
             else:
                 await _apply(cmd, args, strip)
@@ -244,7 +245,7 @@ async def _ota(address: str, path: str, secret: bytes | None = None) -> int:
                 else "power-cycle the strip to boot the new image"
             print(f"\n  staged & validated — {done}", file=sys.stderr)
             return 0
-        except ble_client.AuthRequired:
+        except (ble_client.AuthRequired, ble_client.NotAuthorized):
             raise                                            # deterministic — retrying won't help
         except Exception as e:                               # noqa: BLE001 — bleak/link errors
             if attempt == _OTA_ATTEMPTS:

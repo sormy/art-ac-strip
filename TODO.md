@@ -8,11 +8,62 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
   disconnect, so a write's 30 s held link should show green — it doesn't, so the link is likely
   opened/closed per-write. Check `connected`/`disconnected reason=R` logs; suspect the proxy ignoring
   the idle hold.
-- [ ] **Notify reliability (unconfirmed).** Earlier "dead `ports` notify" most likely came from flashing
-  the wrong build (old `make clean ota` pushed *release*); a fresh-subscribe probe on the current debug
-  build works (initial push + echoes). One real thing to check: the firmware clears `s_subscribed` on
-  every connect, so a bonded peer that doesn't re-subscribe on reconnect may get nothing — test
-  reconnect-without-resubscribe; if dead, restore from NimBLE's persisted CCCDs.
+- [ ] **A notify-only client doesn't light the connection LED.** A subscribed/streaming client (no
+  write) leaves the LED off — seems to track write activity, not an open link/subscription. Likely the
+  same root as the green-LED item above (and the connect-status bug below — untracked conn → no LED).
+- [ ] **Pairing + factory-reset LED indications must outrank the connection (solid) LED.** A client
+  connecting mid-pairing (or a factory-reset gesture in progress) must not clobber the breathe/reset
+  pattern with `LED_SOLID`. `update_connection_led` orders fault > OTA > pairing > connected, but confirm
+  nothing sets `LED_SOLID` directly on connect/disconnect bypassing that order, and that the factory-reset
+  indication is represented in the priority (it currently isn't). Matches the breathing→connected jump
+  seen when a central connects mid-bond.
+- [ ] **Notify load on BlueZ/HASS — resolved by contract change; awaiting hardware confirm.** RCA
+  (workflow + esp-nimble source): (A) `BLE_GAP_EVENT_CONNECT` status carries the read-remote-features
+  result; BlueZ reports `0x1A` on a live link, and the `status==0` store gate dropped it → untracked →
+  change-notifies dead. **Fixed** (Fix A): store on `ble_gap_conn_find`, not `status==0`. (B) The
+  initial-value-on-subscribe push can't be made reliable on a bonded reconnect: NimBLE restores the
+  persisted CCCD and fires SUBSCRIBE `reason=RESTORE`, but that push lands before BlueZ arms its handler
+  (dropped), and the central's same-value `StartNotify` is suppressed (XOR gate) → no second push. So
+  **clients now READ the initial value and use notify for changes only** — HASS hybrid (read + subscribe)
+  and CLI both do this; `LOAD_VIA_READ` toggle removed; `docs/BLE.md` updated. Change-notifies still flow
+  (`s_subscribed` set by the RESTORE event). **Confirm on hardware:** HASS load no longer times out;
+  a flip from another client notifies in while the link is held. Firmware still pushes on subscribe
+  (`notify_initial`/Fix B) — now dead vs the read contract; candidate for removal.
+- [x] **`enc_change` terminate replaced — bonded reconnect no longer needs the pairing window.** The
+  old `!bonded`-at-`enc_change` drop killed a bonded reconnect whenever `sec_state.bonded` wasn't set yet
+  at that event (the "needs pairing on 100 %" symptom). New-bond gating moved to `PARING_COMPLETE` (fires
+  only on a *fresh* pair — a reconnect re-encrypts and never lands there): admit one inside the window and
+  shut it, terminate an out-of-window pair; `enc_change` is now log-only. **Confirm on hardware:** a
+  reconnect with the window CLOSED connects + controls; firmware log shows `enc_change ok` and NO
+  `pairing … status=0` on reconnect.
+- [ ] **HASS read-fallback if the initial notify push is dropped.** Defense-in-depth: if
+  `_event.wait()` times out once, read the (now-subscribed, encrypted) char once before disconnecting —
+  so a dropped push can't churn the link even if some BlueZ version still races.
+- [x] **macOS RPA reconnect — fixed (address resolution was never enabled).** Hardware log proved the
+  Mac re-pairs on reconnect: NimBLE iterates `our_sec_*` with no LTK match because the reconnect RPA is
+  unresolved. Root cause (esp-nimble source): `BLE_HS_PVCY=1` and `restore_irks()` (ble_hs.c:488, just
+  before `sync_cb`) loads every stored peer IRK into the controller resolving list, but
+  `ble_hs_pvcy_set_resolve_enabled()` has no callers, so resolution is never turned on. **Fix:**
+  `ble_hs_pvcy_set_resolve_enabled(1)` in `on_sync` (bonding builds). Own address is untouched → stays
+  public, so the HASS public bond is unaffected; existing bonds resolve without a re-bond. **Confirm on
+  hardware:** reconnect from the Mac with the window CLOSED restores (no pair dialog, no `pairing
+  status=0`).
+- [ ] **Re-verify pairing-window closure under a concurrent connection.** With one host holding an
+  active link, confirm closing the window (timeout / new bond / button) behaves correctly — no mis-close
+  or leak.
+- [ ] **Pairing window seems to close on *any* successful connection, even an already-bonded reconnect.**
+  Only a fresh bond should close it: in bonding mode nothing closes the window on CONNECT/ENC_CHANGE/
+  SUBSCRIBE — only `PARING_COMPLETE` (`status==0` inside the window → `close_pairing_window("paired")`),
+  the timeout, or the button. So a bonded reconnect closing the window means that "reconnect" is actually
+  **re-pairing** (unresolved RPA → fresh SMP → `PARING_COMPLETE` fires → closes) — same root as the macOS
+  RPA item, and a tell that the software resolver isn't resolving yet. Capture the `pairing` /
+  `repeat_pairing` / `enc_change` lines on the reconnect: a `pairing … status=0` confirms re-pair (RPA),
+  its absence points to a stray close to hunt down.
+- [ ] **Log streaming flaky — likely two separate bugs.** Over the `logs` notify char: (1) sometimes
+  nothing prints until a reconnect — suspect the drain task / `debug_log_set_active` not picking up the
+  first subscribe (race between the SUBSCRIBE event and the drain enabling); (2) sometimes extra blank
+  lines appear — suspect newline framing in the `esp_log` hook or per-notify chunking. Investigate
+  `debug_log.c` (queue drain + per-line framing) and the `logs` subscribe path in `ble.c`.
 
 ## 1. Stabilize the firmware contract (target: 16 ports max)
 
@@ -57,8 +108,10 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 
 ## Backlog (after the wrap-up)
 
-- [x] **Flaky OTA — resolved.** Dropping the `store_write_cb` wrapper (pairing-window rework) cleared the
-  mid-flash store-write path. Reopen if it recurs.
+- [ ] **OTA unreliable — reopened.** Recurred after the earlier `store_write_cb`-drop fix, so that wasn't
+  the (whole) root. Symptoms: mid-flash drops / stalls. Re-investigate: NimBLE buffer/flow during the
+  large DATA stream, the store-write path during a flash, MTU/throughput, and whether the resolvable-RPA
+  / address-resolution changes affect it. Capture an OTA-with-`logs` trace when it fails.
 - [x] **BLE log streaming (`CONFIG_APP_BLE_LOGS`) — done.** `debug_log.c`: `esp_log` hook → drop-on-full
   queue → low-prio drain task notifies the `logs` char (slot `d05e0009`); hook never touches NimBLE
   (deadlock). Idle with no subscriber, debug-only. `art-ac-strip logs`; unit-tested (`test_debug_log.c`,
@@ -82,9 +135,16 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 - [ ] **Rename CLI `make run` → `make status`** (it scans + prints state).
 - [ ] **Rename per-port policy "Inherit" → "System"** (HASS label at least) — `PORT_POLICY_OPTIONS` in
   `const.py`; wire value unchanged. Align CLI too.
-- [ ] **HASS load mode: notify vs read (productionize).** Ship read only on a confirmed-bonded link
-  (encrypted read on unbonded wedges BlueZ); skip if should-be-bonded-but-isn't; cancel in-flight reads
-  before unbond. Expose as a real option, not the `LOAD_VIA_READ` const.
+- [x] **HASS load mode — settled on read-initial + notify-changes.** Load reads the value (reliable on
+  the always-bonded link), then subscribes for live changes; `LOAD_VIA_READ` toggle removed. Reads are
+  safe here (bonding build is bonded once connected; open build is plaintext) — *except* the lost-bond
+  case below. The held link drops after `DISCONNECT_DELAY` (30 s) idle and the subscription dies with it
+  — status stays fresh via adverts, policy via the 300 s re-poll.
+- [ ] **Guard the HASS read against a lost bond (strip factory-reset).** Read-initial is safe only while
+  the bond holds. If the strip is factory-reset its bond vanishes, but HASS still believes it's bonded, so
+  an encrypted read on the now-unbonded link **hangs BlueZ** (#21). Detect the mismatch — advert mode-byte
+  says bonded but the link isn't encrypted/bonded — and skip the read (re-bond via the window)
+  instead of wedging; cancel any in-flight read before unbond.
 - [ ] **Reevaluate HASS log levels** (currently off) — `DEBUG` noisy-only, `INFO` trace, `WARN`/`ERROR`
   by severity, per `firmware/CLAUDE.md`.
 - [ ] **Extract power-on-policy logic** out of `switch.py`/`select.py` into `power_on_policy.py` (HA

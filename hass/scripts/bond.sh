@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Bond an art-ac-strip to the local BlueZ adapter so Home Assistant can use the
-# encrypted link (bonding_required firmware). Run ON the Home Assistant host (`make bond`).
+# encrypted link (bonded firmware). Run ON the Home Assistant host (`make bond`).
 #
 # Home Assistant's passive scanner keeps the controller busy, so an LE connect from
 # bluetoothctl fails with EBUSY (kernel: "LE Create Connection ... failed: -16"). We stop

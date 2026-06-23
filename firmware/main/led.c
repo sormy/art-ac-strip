@@ -46,6 +46,7 @@ static const char *TAG = "led";
 static volatile led_pattern_t s_pattern;   // written by callers, read by the tick
 static led_pattern_t          s_applied;   // owned by the tick
 static uint16_t               s_tick;
+static int                    s_last_brightness = -1;   // -1 forces the next apply (init / pattern switch)
 
 static void apply(uint8_t brightness) {
     uint32_t duty = (brightness == BRIGHTNESS_MAX) ? LEDC_DUTY_FULL : brightness;
@@ -75,6 +76,7 @@ void led_pattern_tick(void) {
     if (s_pattern != s_applied) {
         s_applied = s_pattern;
         s_tick = 0;
+        s_last_brightness = -1;   // re-apply on a pattern switch even if the value coincides
     }
     uint8_t brightness;
     switch (s_applied) {
@@ -86,7 +88,10 @@ void led_pattern_tick(void) {
     case LED_OFF:
     default:               brightness = 0; break;
     }
-    apply(brightness);
+    if ((int)brightness != s_last_brightness) {   // skip redundant ledc writes (and the driver's per-write debug spam)
+        apply(brightness);
+        s_last_brightness = brightness;
+    }
     s_tick++;
 }
 
@@ -102,6 +107,7 @@ esp_err_t led_init(void) {
     s_pattern = LED_OFF;
     s_applied = LED_OFF;
     s_tick    = 0;
+    s_last_brightness = -1;
 
     ledc_timer_config_t timer = {
         .speed_mode      = LEDC_MODE,

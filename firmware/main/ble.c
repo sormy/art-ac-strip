@@ -12,6 +12,7 @@
 #include <host/ble_hs.h>
 #include <host/util/util.h>
 #include <host/ble_store.h>
+#include <nimble/nimble_npl.h>
 #include <nimble/nimble_port.h>
 #include <nimble/nimble_port_freertos.h>
 #include <sdkconfig.h>
@@ -46,7 +47,7 @@ extern void ble_store_config_init(void);
 
 #define MAX_CLIENTS           CONFIG_BT_NIMBLE_MAX_CONNECTIONS
 
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#if CONFIG_APP_BLE_SECURITY_BONDED
 #define CTRL_READ   (BLE_GATT_CHR_F_READ  | BLE_GATT_CHR_F_READ_ENC)
 #define CTRL_WRITE  (BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC)
 #else
@@ -104,6 +105,7 @@ static portMUX_TYPE s_conns_mux = portMUX_INITIALIZER_UNLOCKED;
 static uint16_t s_conns       [MAX_CLIENTS];
 static uint32_t s_conn_generation[MAX_CLIENTS];
 static bool     s_subscribed  [MAX_CLIENTS][SUB_COUNT];
+static bool     s_initial_pending[MAX_CLIENTS][SUB_COUNT];   // freshly-subscribed, push deferred (see defer_initial)
 
 static uint8_t  s_own_addr_type;
 static char     s_device_name[DEVICE_ID_LEN];
@@ -172,6 +174,7 @@ static void clear_connection(uint16_t handle) {
             s_conns[i] = BLE_HS_CONN_HANDLE_NONE;
             s_conn_generation[i]++;
             memset(&s_subscribed[i], 0, sizeof s_subscribed[i]);
+            memset(&s_initial_pending[i], 0, sizeof s_initial_pending[i]);
             break;
         }
     }
@@ -263,6 +266,36 @@ static void notify_initial(subscription_id_t sub, uint16_t conn) {
     if (om) ble_gatts_notify_custom(conn, s_h_chr[sub], om);
 }
 
+// Sending the initial push synchronously from the SUBSCRIBE handler races BlueZ: it goes on-air before
+// the CCCD-write ATT response, so the central drops it as unsubscribed and a notify-only load stalls.
+// Defer it onto the host queue so it lands after the response. The slot scan re-checks liveness, so a
+// connection that drops between subscribe and drain never gets a stale push.
+static struct ble_npl_event s_initial_ev;
+
+static void send_initials_cb(struct ble_npl_event *ev) {
+    (void)ev;
+    struct { uint16_t conn; subscription_id_t sub; } todo[MAX_CLIENTS * SUB_COUNT];
+    size_t n = 0;
+    portENTER_CRITICAL(&s_conns_mux);
+    for (size_t i = 0; i < MAX_CLIENTS; i++)
+        for (int s = 0; s < SUB_COUNT; s++)
+            if (s_initial_pending[i][s]) {
+                s_initial_pending[i][s] = false;
+                if (s_conns[i] != BLE_HS_CONN_HANDLE_NONE)
+                    todo[n++] = (typeof(todo[0])){ s_conns[i], (subscription_id_t)s };
+            }
+    portEXIT_CRITICAL(&s_conns_mux);
+    for (size_t j = 0; j < n; j++) notify_initial(todo[j].sub, todo[j].conn);
+}
+
+static void defer_initial(uint16_t handle, subscription_id_t sub) {
+    portENTER_CRITICAL(&s_conns_mux);
+    for (size_t i = 0; i < MAX_CLIENTS; i++)
+        if (s_conns[i] == handle) { s_initial_pending[i][sub] = true; break; }
+    portEXIT_CRITICAL(&s_conns_mux);
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &s_initial_ev);
+}
+
 static void signal_fault(void);
 static void update_connection_led(void);
 #if APP_BLE_ENROLLMENT_WINDOW
@@ -291,15 +324,16 @@ static int unwrap_signed(const uint8_t *buf, uint16_t len, size_t *cmd_len) {
 #define UNWRAP(buf, len, plen) do { *(plen) = (len); } while (0)
 #endif
 
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
-// Control is button-gated: an unbonded peer may write only while the pairing window is open. The
-// session is also dropped on enc_change, but reject here too so not even the first write lands.
-static bool peer_may_control(uint16_t conn) {
-    if (s_pairing_open) return true;
+#if CONFIG_APP_BLE_SECURITY_BONDED
+// Every protected access — read, write, notify — needs a persistent bond, nothing less. The pairing
+// window only enables bonding (sm_bonding=1): an unbonded peer's first access returns INSUFFICIENT_AUTHEN,
+// which triggers pairing; only once it has actually bonded does it get in. A transient (non-bonding) pair
+// never clears this, even inside the window.
+static bool peer_is_bonded(uint16_t conn) {
     struct ble_gap_conn_desc desc;
     return ble_gap_conn_find(conn, &desc) == 0 && desc.sec_state.bonded;
 }
-#define REQUIRE_BONDED(ch) do { if (!peer_may_control(ch)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN; } while (0)
+#define REQUIRE_BONDED(ch) do { if (!peer_is_bonded(ch)) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN; } while (0)
 #else
 #define REQUIRE_BONDED(ch) ((void)(ch))
 #endif
@@ -318,13 +352,13 @@ static ports_sm_err_t dispatch_ports_cmd(const ble_proto_ports_cmd_t *c) {
 
 static int ports_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ah; (void)arg;
+    REQUIRE_BONDED(ch);                            // bond gates read and write alike
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
         uint8_t buf[BLE_PROTO_STATUS_LEN];
         size_t n = ble_proto_encode_status(buf, ports_get_state());
         return os_mbuf_append(ctxt->om, buf, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
-    REQUIRE_BONDED(ch);
 
     uint8_t buf[BLE_PROTO_PORTS_CMD_LEN + SIGNED_OVERHEAD];
     uint16_t len = 0;
@@ -350,6 +384,7 @@ static int ports_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *c
 
 static int policy_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ah; (void)arg;
+    REQUIRE_BONDED(ch);                            // bond gates read and write alike
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
         port_power_on_policy_t d[PORTS_COUNT];
         ports_get_policies(d);
@@ -358,7 +393,6 @@ static int policy_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *
         return os_mbuf_append(ctxt->om, buf, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
     }
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
-    REQUIRE_BONDED(ch);
 
     uint8_t buf[BLE_PROTO_POLICY_LEN + SIGNED_OVERHEAD];
     uint16_t len = 0;
@@ -392,14 +426,26 @@ static int logs_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ct
     return BLE_ATT_ERR_READ_NOT_PERMITTED;
 }
 
-static void logs_notify_sink(const uint8_t *data, size_t len) {
-    notify_subscribers(SUB_LOGS, data, len);
+// Returns false on mbuf exhaustion so the drain backs off and retries instead of dropping the chunk.
+static bool logs_notify_sink(const uint8_t *data, size_t len) {
+    notify_target_t targets[MAX_CLIENTS];
+    size_t n = snapshot_subscribers(SUB_LOGS, targets);
+    if (n == 0) return true;
+    bool ok = true;
+    for (size_t i = 0; i < n; i++) {
+        if (!target_still_valid(&targets[i], SUB_LOGS)) continue;
+        struct os_mbuf *om = ble_hs_mbuf_from_flat(data, len);
+        if (!om) { ok = false; continue; }                    // pool exhausted → backpressure
+        if (ble_gatts_notify_custom(targets[i].handle, s_h_chr[SUB_LOGS], om) != 0) ok = false;
+    }
+    return ok;
 }
 #endif
 
 // Device/protocol facts, read first on connect: [version][port_count]. Static; no notify, no write.
 static int info_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
-    (void)ch; (void)ah; (void)arg;
+    (void)ah; (void)arg;
+    REQUIRE_BONDED(ch);
     if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
     uint8_t buf[BLE_PROTO_INFO_LEN];
     size_t n = ble_proto_encode_info(buf);
@@ -541,7 +587,7 @@ static void signal_fault(void) {
     update_connection_led();
 }
 
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#if CONFIG_APP_BLE_SECURITY_BONDED
 #define ADV_SECURITY_BONDING 1   // mfg byte 0: a control client must bond (Home Assistant detects this)
 #else
 #define ADV_SECURITY_BONDING 0   // open / open+hmac — hmac is detected from the counter characteristic
@@ -599,6 +645,7 @@ static void start_advertising(void) {
 
 static void on_ports_event(uint16_t mask) {
     s_status_mask = mask;
+    ESP_LOGI(TAG, "ports state=0x%04x", mask);   // authoritative state after any change (cmd, startup, reset)
     uint8_t buf[BLE_PROTO_STATUS_LEN];
     size_t n = ble_proto_encode_status(buf, mask);
     notify_subscribers(SUB_PORTS, buf, n);
@@ -608,8 +655,15 @@ static void on_ports_event(uint16_t mask) {
 static int on_gap_event(struct ble_gap_event *event, void *arg) {
     (void)arg;
     switch (event->type) {
-    case BLE_GAP_EVENT_CONNECT:
-        if (event->connect.status == 0) {
+    case BLE_GAP_EVENT_CONNECT: {
+        // On a peripheral, connect.status carries the Read-Remote-Features result, not link liveness —
+        // BlueZ reports 0x1A (UNSUPP_REM_FEATURE) on a perfectly live link where macOS reports 0. Trust
+        // ble_gap_conn_find, or the link is dropped from s_conns and notify can never reach it.
+        struct ble_gap_conn_desc desc;
+        if (ble_gap_conn_find(event->connect.conn_handle, &desc) == 0) {
+            if (event->connect.status != 0)
+                ESP_LOGW(TAG, "conn=%u live despite link-proc status=%d",
+                         event->connect.conn_handle, event->connect.status);
             if (!store_connection(event->connect.conn_handle)) {
                 ESP_LOGW(TAG, "no free slot for handle=%u — terminating", event->connect.conn_handle);
                 ble_gap_terminate(event->connect.conn_handle, BLE_ERR_CONN_REJ_RESOURCES);
@@ -623,15 +677,18 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
                 int rc = ble_gap_update_params(event->connect.conn_handle, &p);
                 if (rc != 0) ESP_LOGW(TAG, "update_params rc=%d conn=%u", rc, event->connect.conn_handle);
                 s_fault = false;   // a working connection clears a latched fault
-                ESP_LOGI(TAG, "conn_handle=%u connected (%u/%u slots used)",
-                         event->connect.conn_handle, (unsigned)connection_count(), MAX_CLIENTS);
+                const uint8_t *a = desc.peer_ota_addr.val;   // type 0=public, 1=random (RPA if top bits 0b01)
+                ESP_LOGI(TAG, "conn_handle=%u connected from %02x:%02x:%02x:%02x:%02x:%02x type=%u (%u/%u slots used)",
+                         event->connect.conn_handle, a[5], a[4], a[3], a[2], a[1], a[0],
+                         desc.peer_ota_addr.type, (unsigned)connection_count(), MAX_CLIENTS);
             }
         } else {
-            ESP_LOGW(TAG, "connect failed status=%d", event->connect.status);
+            ESP_LOGW(TAG, "connect failed status=%d (no live conn)", event->connect.status);
         }
         update_connection_led();
         start_advertising();
         break;
+    }
 
     case BLE_GAP_EVENT_DISCONNECT:
         clear_connection(event->disconnect.conn.conn_handle);
@@ -642,9 +699,15 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
             ota_abort();
             s_ota_active = false;
         }
-        ESP_LOGI(TAG, "conn_handle=%u disconnected reason=%d (%u/%u slots used)",
-                 event->disconnect.conn.conn_handle, event->disconnect.reason,
-                 (unsigned)connection_count(), MAX_CLIENTS);
+        // BLE_HS_HCI_ERR wraps the HCI reason in the low byte; 0x3d = MIC failure = the bonded link's
+        // stored key didn't match → the classic broken-bond signature, so flag it loud.
+        if ((event->disconnect.reason & 0xff) == 0x3d)
+            ESP_LOGW(TAG, "conn_handle=%u disconnected: MIC failure (stale/mismatched bond key) (%u/%u slots used)",
+                     event->disconnect.conn.conn_handle, (unsigned)connection_count(), MAX_CLIENTS);
+        else
+            ESP_LOGI(TAG, "conn_handle=%u disconnected reason=0x%02x (%u/%u slots used)",
+                     event->disconnect.conn.conn_handle, event->disconnect.reason & 0xff,
+                     (unsigned)connection_count(), MAX_CLIENTS);
         update_connection_led();
         start_advertising();
         break;
@@ -657,42 +720,38 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         break;
 
     case BLE_GAP_EVENT_ENC_CHANGE: {
+        // bonded=1 with no preceding "pairing status=0" = a restored bond (reconnect worked); bonded=1
+        // right after "pairing status=0" = a fresh pair; bonded=0 = an encrypted-but-not-bonded session.
+        struct ble_gap_conn_desc desc;
+        int bonded = ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 ? desc.sec_state.bonded : -1;
         if (event->enc_change.status != 0)
             ESP_LOGW(TAG, "enc_change conn=%u failed status=%d",
                      event->enc_change.conn_handle, event->enc_change.status);
         else
-            ESP_LOGI(TAG, "enc_change conn=%u ok", event->enc_change.conn_handle);
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
-        if (event->enc_change.status == 0) {
-            struct ble_gap_conn_desc desc;
-            bool bonded = ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0
-                          && desc.sec_state.bonded;
-            // Pairing is button-gated: with the window shut, only an existing bond may encrypt.
-            // A stranger that just Just-Works-paired isn't bonded → drop it; the window is the only
-            // way in. A new bond shuts the window in PARING_COMPLETE (below), not here — a reconnecting
-            // bonded peer re-encrypts (this event) but never re-pairs, so it can't slam the window shut.
-            if (!s_pairing_open && !bonded)
-                ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-        }
-#endif
+            ESP_LOGI(TAG, "enc_change conn=%u bonded=%d ok", event->enc_change.conn_handle, bonded);
         break;
     }
 
-    case BLE_GAP_EVENT_PARING_COMPLETE:   // NimBLE's spelling (sic); fires once per SMP pairing
-        ESP_LOGI(TAG, "pairing conn=%u status=%d",
-                 event->pairing_complete.conn_handle, event->pairing_complete.status);
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED && CONFIG_APP_BLE_CLOSE_PAIRING_ON_BOND
-        // A completed pairing during the window is the new bond — shut the door on its credential, not
-        // on any encryption. This fires only on a real pair (new or re-pair), never on a reconnect.
-        if (event->pairing_complete.status == 0 && s_pairing_open)
-            close_pairing_window("paired");
+    case BLE_GAP_EVENT_PARING_COMPLETE:   // NimBLE's spelling (sic); fires once per fresh SMP pairing
+        if (event->pairing_complete.status != 0)
+            ESP_LOGW(TAG, "pairing conn=%u failed status=%d",
+                     event->pairing_complete.conn_handle, event->pairing_complete.status);
+        else
+            ESP_LOGI(TAG, "pairing conn=%u ok", event->pairing_complete.conn_handle);
+#if CONFIG_APP_BLE_SECURITY_BONDED
+        // A fresh in-window pair is the new bond — shut the window on it. An out-of-window pair got
+        // sm_bonding=0, so it's non-bonding (bonded=0) and strict control already denies it; don't drop the
+        // link — terminating just makes the central reconnect and re-pair in a loop.
+        if (event->pairing_complete.status == 0 && s_pairing_open) close_pairing_window("paired");
 #endif
         break;
 
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#if CONFIG_APP_BLE_SECURITY_BONDED
     case BLE_GAP_EVENT_REPEAT_PAIRING: {
-        // A bonded peer is pairing again (host bond cleared, re-added). Re-bond only inside the
-        // window — drop the stale bond and retry; outside it, keep the bond and refuse.
+        // A bonded peer is pairing again (its host cleared the bond, e.g. "forget device"). Re-bond only
+        // inside the window — drop the stale bond and retry; outside it, keep the bond and refuse.
+        ESP_LOGI(TAG, "repeat_pairing conn=%u window=%d", event->repeat_pairing.conn_handle,
+                 (int)s_pairing_open);
         if (!s_pairing_open) return BLE_GAP_REPEAT_PAIRING_IGNORE;
         struct ble_gap_conn_desc desc;
         if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0)
@@ -707,17 +766,37 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
 
     case BLE_GAP_EVENT_SUBSCRIBE: {
         int sub = sub_from_handle(event->subscribe.attr_handle);
+        bool wants = event->subscribe.cur_notify || event->subscribe.cur_indicate;
+        bool refused = false;
         if (sub >= 0) {
-            bool wants = event->subscribe.cur_notify || event->subscribe.cur_indicate;
-            set_subscription(event->subscribe.conn_handle, sub, wants);
-            if (wants) notify_initial(sub, event->subscribe.conn_handle);   // push current value now
+#if CONFIG_APP_BLE_SECURITY_BONDED
+            // Notify follows the read policy: ports/policy are bonded-read, so don't stream them to a peer
+            // that couldn't read them. NimBLE's CCCD permission is global (can't gate per-char), so enforce
+            // it here by not tracking the subscription. logs is the deliberate exception — open so you can
+            // connect unbonded and watch the bonding handshake itself.
+            bool open_char = false;
 #if CONFIG_APP_BLE_LOGS
-            if (sub == SUB_LOGS) debug_log_set_active(has_subscriber(SUB_LOGS));
+            open_char = (sub == SUB_LOGS);
+#endif
+            refused = wants && !open_char && !peer_is_bonded(event->subscribe.conn_handle);
+            if (refused) wants = false;
+#endif
+            set_subscription(event->subscribe.conn_handle, sub, wants);
+            if (wants) defer_initial(event->subscribe.conn_handle, sub);   // push after the CCCD ack
+#if CONFIG_APP_BLE_LOGS
+            if (sub == SUB_LOGS) {
+                debug_log_set_active(has_subscriber(SUB_LOGS));
+                if (wants) debug_log_flush_backlog();   // replay the boot/lifecycle backlog to the new client
+            }
 #endif
         }
-        ESP_LOGI(TAG, "subscribe conn=%u attr=%u notify=%d sub_id=%d",
-                 event->subscribe.conn_handle, event->subscribe.attr_handle,
-                 event->subscribe.cur_notify, sub);
+        if (refused)
+            ESP_LOGW(TAG, "subscribe conn=%u attr=%u sub_id=%d refused: not bonded",
+                     event->subscribe.conn_handle, event->subscribe.attr_handle, sub);
+        else
+            ESP_LOGI(TAG, "subscribe conn=%u attr=%u notify=%d sub_id=%d",
+                     event->subscribe.conn_handle, event->subscribe.attr_handle,
+                     event->subscribe.cur_notify, sub);
         break;
     }
 
@@ -730,7 +809,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
 static void close_pairing_window(const char *why) {
     if (!s_pairing_open) return;
     s_pairing_open = false;
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
+#if CONFIG_APP_BLE_SECURITY_BONDED
     ble_hs_cfg.sm_bonding = 0;
 #endif
     if (s_pairing_timer) esp_timer_stop(s_pairing_timer);
@@ -745,8 +824,8 @@ static void pairing_timeout(void *arg) {
 
 void ble_enter_pairing_window(void) {
     s_pairing_open = true;
-#if CONFIG_APP_BLE_SECURITY_BONDING_REQUIRED
-    ble_hs_cfg.sm_bonding = 1;     // open mode enrols a secret, not a bond
+#if CONFIG_APP_BLE_SECURITY_BONDED
+    ble_hs_cfg.sm_bonding = 1;     // persist a bond only for a pair that completes inside the window
 #endif
     if (s_pairing_timer) {
         esp_timer_stop(s_pairing_timer);
@@ -768,7 +847,7 @@ void ble_announce_gatt_change(void) {
 }
 
 static void on_sync(void) {
-    int rc = ble_hs_id_infer_auto(0, &s_own_addr_type);
+    int rc = ble_hs_id_infer_auto(0, &s_own_addr_type);   // advertise the public identity; bonds key on it
     if (rc != 0) { ESP_LOGE(TAG, "infer_auto rc=%d", rc); return; }
     rc = ble_svc_gap_device_name_set(s_device_name);
     if (rc != 0) ESP_LOGW(TAG, "device_name_set rc=%d", rc);
@@ -808,9 +887,9 @@ esp_err_t ble_init(const char *device_name) {
     ble_hs_cfg.sm_sc            = 1;
     ble_hs_cfg.sm_mitm          = 0;                            // Just Works (no display/keypad)
     ble_hs_cfg.sm_io_cap        = BLE_HS_IO_NO_INPUT_OUTPUT;
-    ble_hs_cfg.sm_bonding       = 0;                            // opened only by the pairing window
-    ble_hs_cfg.sm_our_key_dist  = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
-    ble_hs_cfg.sm_their_key_dist= BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_bonding       = 0;                            // off by default; the pairing window flips it to 1 so only an in-window pair bonds
+    ble_hs_cfg.sm_our_key_dist  = BLE_SM_PAIR_KEY_DIST_ENC;     // LTK only — bonds key on the public address, no IRK
+    ble_hs_cfg.sm_their_key_dist= BLE_SM_PAIR_KEY_DIST_ENC;
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
@@ -824,9 +903,10 @@ esp_err_t ble_init(const char *device_name) {
     rc = ble_gatts_add_svcs(s_svcs);
     if (rc != 0) { ESP_LOGE(TAG, "add_svcs rc=%d", rc); return ESP_FAIL; }
 
+    ble_npl_event_init(&s_initial_ev, send_initials_cb, NULL);
     ports_set_event_cb(on_ports_event);
 #if CONFIG_APP_BLE_LOGS
-    debug_log_init(logs_notify_sink);
+    debug_log_set_sink(logs_notify_sink);   // capture ring is already up from app_main; just wire delivery
 #endif
 
 #if APP_BLE_ENROLLMENT_WINDOW

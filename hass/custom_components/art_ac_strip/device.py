@@ -51,7 +51,7 @@ from .pairing_agent import just_works_agent
 _LOGGER = logging.getLogger(__name__)
 
 def advert_requires_bonding(manufacturer_data: dict[int, bytes]) -> bool:
-    """Manufacturer-data byte 0 is the security-mode flag: 1 = bonding-required firmware."""
+    """Manufacturer-data byte 0 is the security-mode flag: 1 = bonded firmware."""
     data = manufacturer_data.get(ADV_COMPANY_ID)
     return bool(data and data[0])
 
@@ -93,9 +93,7 @@ class StripDevice:
         self._signing = False   # _is_hmac AND we hold the key → sign control writes
         self._counter = 0       # next counter to sign with; read from the strip per connection
         self._policy_subscribed = False       # CHR_POLICY notify active on the held connection
-        self._policy_event = asyncio.Event()  # set when a policy notify (initial or change) lands
         self._status_subscribed = False       # CHR_PORTS notify active (advert-off fallback)
-        self._status_event = asyncio.Event()  # set when a status notify (initial or change) lands
 
     @property
     def _mask_all(self) -> int:
@@ -287,7 +285,7 @@ class StripDevice:
                 await self._async_disconnect()   # probe only — never hold the link into runtime
 
     async def async_bond(self) -> None:
-        """Bond with a `bonding_required` strip, HA-natively.
+        """Bond with a `bonded` strip, HA-natively.
 
         HA's stack registers no BlueZ pairing agent, so we bring our own: register a Just-Works
         agent on the system bus, connect, then pair (which also trusts the device). Needs the
@@ -314,46 +312,40 @@ class StripDevice:
         await self._execute(lambda c: c.write_gatt_char(CHR_ENROLL, secret, response=True))
 
     def _on_policy_notify(self, _sender: object, data: bytearray) -> None:
-        """CHR_POLICY notify (initial value on subscribe, or a later change)."""
+        """CHR_POLICY change notify (while the connection is held)."""
         self._set_policy(bytes(data))
-        self._policy_event.set()
 
     async def async_load_policy(self) -> None:
-        """Get power-on policies via NOTIFY, never a read.
+        """Read the current power-on policy, then subscribe for later changes.
 
-        A read of the encrypted `power_on_policy` char on an unbonded link wedges it (bluez#21); the
-        strip notifies instead — the current value arrives the moment we subscribe, then on every
-        change. Subscribe once per connection and wait for that first push.
+        Read for the initial value, not a notify-on-subscribe wait: on a bonded reconnect the
+        restored-CCCD initial push is dropped before BlueZ arms its handler, and the peer's same-value
+        StartNotify fires no fresh subscribe. The subscription only carries changes during the held link.
         """
         async def action(client: BleakClientWithServiceCache) -> None:
-            if self._policy_subscribed:
-                return
-            self._policy_event.clear()
-            await client.start_notify(CHR_POLICY, self._on_policy_notify)
-            self._policy_subscribed = True
-            await self._policy_event.wait()   # the initial push; bounded by _execute's op_timeout
+            self._set_policy(bytes(await client.read_gatt_char(CHR_POLICY)))
+            if not self._policy_subscribed:
+                await client.start_notify(CHR_POLICY, self._on_policy_notify)
+                self._policy_subscribed = True
 
         await self._execute(action, op_timeout=READ_TIMEOUT)
 
     def _on_status_notify(self, _sender: object, data: bytearray) -> None:
-        """CHR_PORTS notify (initial value on subscribe, or a later state change)."""
+        """CHR_PORTS change notify (the advert-off fallback, while the connection is held)."""
         self._set_mask(int.from_bytes(bytes(data), "little") & self._mask_all)
-        self._status_event.set()
 
     async def async_load_status(self) -> None:
-        """Get port state via NOTIFY — the fallback when a build doesn't advertise the status byte.
+        """Read port state, then subscribe — the fallback when a build doesn't advertise the status byte.
 
-        Same as the policy path: a read of `CHR_PORTS` on a bonded link wedges it (bluez#21), so we
-        subscribe and the strip pushes the current value plus every change. Lets a full-private build
-        (bonding + advert off) still drive switches.
+        Same as the policy path: the initial value comes from a read (reliable on a bonded or open link);
+        the subscription only carries later changes, for advert-off builds while the link is held.
         """
         async def action(client: BleakClientWithServiceCache) -> None:
-            if self._status_subscribed:
-                return
-            self._status_event.clear()
-            await client.start_notify(CHR_PORTS, self._on_status_notify)
-            self._status_subscribed = True
-            await self._status_event.wait()   # the initial push; bounded by _execute's op_timeout
+            data = await client.read_gatt_char(CHR_PORTS)
+            self._set_mask(int.from_bytes(bytes(data), "little") & self._mask_all)
+            if not self._status_subscribed:
+                await client.start_notify(CHR_PORTS, self._on_status_notify)
+                self._status_subscribed = True
 
         await self._execute(action, op_timeout=READ_TIMEOUT)
 

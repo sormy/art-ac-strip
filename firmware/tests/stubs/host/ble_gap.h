@@ -63,10 +63,12 @@ struct ble_gap_sec_state {
 
 struct ble_gap_conn_desc {
     ble_addr_t peer_id_addr;
+    ble_addr_t peer_ota_addr;
     struct ble_gap_sec_state sec_state;
 };
 
 extern int g_stub_conn_bonded;   // ble_gap_conn_find reports this as desc.sec_state.bonded
+extern int g_stub_conn_find_err; // non-zero → ble_gap_conn_find fails (no live connection)
 
 typedef int (*ble_gap_event_fn)(struct ble_gap_event *event, void *arg);
 

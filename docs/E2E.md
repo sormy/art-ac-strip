@@ -7,7 +7,7 @@ Manual, real-hardware checks (SMP bonding, NVS, the button, OTA — not coverabl
 - Client = CLI (`art-ac-strip -a <ADDR> …`) or Home Assistant.
 - Open window = hold the button ~2 s (LED breathes). Factory reset = hold ~10 s. Reset =
   power-cycle.
-- Flash the mode under test: default `bonding_required`, or
+- Flash the mode under test: default `bonded`, or
   `EXTRA_SDKCFG=sdkconfig.openhmac` / `sdkconfig.open`.
 - Run **Functional** plus the **one** security section for the mode you flashed.
 
@@ -84,7 +84,7 @@ enrolled in the window; monotonic counter for replay protection.
       control fails → **⋮ → Reconfigure**, open window, submit → re-enrolls the stored key with **no
       key prompt**; control works; device, entities, automations kept
 
-### `bonding_required`
+### `bonded`
 
 Encrypted link; control gated by the button window. OTA is gated like any control (open the window).
 

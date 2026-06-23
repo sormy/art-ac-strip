@@ -107,6 +107,7 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
     fd = sys.stdin.fileno()
     old_attrs = termios.tcgetattr(fd)
     quit_evt = asyncio.Event()
+    failure: list[BaseException] = []                   # a write that fails ends the session, surfaced once
 
     def draw() -> None:
         sys.stdout.write("\x1b[H\x1b[J" + render(serial, state["mask"], policy, state["selected"]) + "\n")
@@ -118,19 +119,23 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
 
     async def apply(action: Action) -> None:
         sel = state["selected"]
-        if action is Action.ON:       await strip.set_port(sel, True)
-        elif action is Action.OFF:    await strip.set_port(sel, False)
-        elif action is Action.TOGGLE: await strip.toggle(sel)
-        elif action is Action.ALL_ON: await strip.all_on()
-        elif action is Action.ALL_OFF: await strip.all_off()
-        elif action is Action.CYCLE_POLICY:             # power-on policy only — doesn't switch the outlet
-            policy.per_port[sel] = next_port_policy(policy.per_port[sel])
-            await strip.write_policy(policy)
-        elif action is Action.CYCLE_SYSTEM:
-            policy.system = next_system_policy(policy.system)
-            await strip.write_policy(policy)
-        state["mask"] = await strip.read_status()       # notify also refreshes; this covers no-ops
-        draw()
+        try:
+            if action is Action.ON:       await strip.set_port(sel, True)
+            elif action is Action.OFF:    await strip.set_port(sel, False)
+            elif action is Action.TOGGLE: await strip.toggle(sel)
+            elif action is Action.ALL_ON: await strip.all_on()
+            elif action is Action.ALL_OFF: await strip.all_off()
+            elif action is Action.CYCLE_POLICY:         # power-on policy only — doesn't switch the outlet
+                policy.per_port[sel] = next_port_policy(policy.per_port[sel])
+                await strip.write_policy(policy)
+            elif action is Action.CYCLE_SYSTEM:
+                policy.system = next_system_policy(policy.system)
+                await strip.write_policy(policy)
+            state["mask"] = await strip.read_status()   # notify also refreshes; this covers no-ops
+            draw()
+        except Exception as e:                          # noqa: BLE001 — end the UI, cli prints the reason
+            failure.append(e)
+            quit_evt.set()
 
     def on_key() -> None:
         action = decode_key(os.read(fd, 8))
@@ -161,5 +166,7 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
         termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
         sys.stdout.write("\x1b[?25h\n")                 # show cursor
         sys.stdout.flush()
+    if failure:
+        raise failure[0]
     if strip.disconnected.is_set() and not quit_evt.is_set():
         raise ConnectionError("connection lost")
