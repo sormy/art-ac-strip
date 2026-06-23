@@ -43,10 +43,17 @@
 
 static const char *TAG = "led";
 
-static volatile led_pattern_t s_pattern;   // written by callers, read by the tick
+static volatile led_pattern_t s_pattern;   // resolved target: written by the setters, read by the tick
 static led_pattern_t          s_applied;   // owned by the tick
 static uint16_t               s_tick;
 static int                    s_last_brightness = -1;   // -1 forces the next apply (init / pattern switch)
+
+// Indicator inputs. Single-core C3, so the setters and resolve() see each other's writes without a lock.
+static bool      s_fault;
+static bool      s_ota;
+static bool      s_pairing;
+static bool      s_connected;
+static led_arm_t s_armed;
 
 static void apply(uint8_t brightness) {
     uint32_t duty = (brightness == BRIGHTNESS_MAX) ? LEDC_DUTY_FULL : brightness;
@@ -68,9 +75,29 @@ static uint8_t double_blink_brightness(uint16_t tick) {
     return lit ? BRIGHTNESS_MAX : 0;
 }
 
-void led_set_pattern(led_pattern_t pattern) {
+static void set_pattern(led_pattern_t pattern) {
     s_pattern = pattern;
 }
+
+// One priority chain governs the whole indicator: fault first, then live button-hold feedback (it must
+// outrank a connect — the bug that hid here), then OTA, the pairing window, a connection, idle.
+static led_pattern_t resolve(void) {
+    if (s_fault)                    return LED_FAST_BLINK;
+    if (s_armed == LED_ARM_FACTORY) return LED_SLOW_BLINK;
+    if (s_armed == LED_ARM_PAIRING) return LED_BREATHE;
+    if (s_ota)                      return LED_DOUBLE_BLINK;
+    if (s_pairing)                  return LED_BREATHE;
+    if (s_connected)                return LED_SOLID;
+    return LED_OFF;
+}
+
+void led_set_fault(bool latched)  { s_fault = latched;  set_pattern(resolve()); }
+void led_set_ota(bool active)     { s_ota = active;     set_pattern(resolve()); }
+void led_set_pairing(bool open)   { s_pairing = open;   set_pattern(resolve()); }
+void led_set_connected(bool any)  { s_connected = any;  set_pattern(resolve()); }
+void led_set_armed(led_arm_t arm) { s_armed = arm;      set_pattern(resolve()); }
+
+led_pattern_t led_current(void) { return s_pattern; }
 
 void led_pattern_tick(void) {
     if (s_pattern != s_applied) {
@@ -108,6 +135,8 @@ esp_err_t led_init(void) {
     s_applied = LED_OFF;
     s_tick    = 0;
     s_last_brightness = -1;
+    s_fault = s_ota = s_pairing = s_connected = false;
+    s_armed = LED_ARM_NONE;
 
     ledc_timer_config_t timer = {
         .speed_mode      = LEDC_MODE,

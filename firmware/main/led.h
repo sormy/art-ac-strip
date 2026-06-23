@@ -1,5 +1,7 @@
 #pragma once
 
+#include <stdbool.h>
+
 #include <esp_err.h>
 
 typedef enum {
@@ -7,10 +9,24 @@ typedef enum {
     LED_SOLID,        // client connected
     LED_SLOW_BLINK,   // factory-reset armed
     LED_FAST_BLINK,   // detected fault (latched)
-    LED_BREATHE,      // pairing window open
+    LED_BREATHE,      // pairing: window open, or held to pair
     LED_DOUBLE_BLINK, // OTA flash in progress
 } led_pattern_t;
 
+typedef enum {
+    LED_ARM_NONE = 0,   // not mid button-hold
+    LED_ARM_PAIRING,    // held past the pairing threshold (release to pair)
+    LED_ARM_FACTORY,    // held past the factory threshold (release to factory-reset)
+} led_arm_t;
+
 esp_err_t led_init(void);                 // configure LED GPIO; spawn tick task when enabled
-void      led_set_pattern(led_pattern_t pattern);
-void      led_pattern_tick(void);         // advance the active pattern one step
+
+// Indicator inputs — led.c owns the priority and renders the winner; callers never pick a pattern.
+void led_set_fault(bool latched);
+void led_set_ota(bool active);
+void led_set_pairing(bool window_open);
+void led_set_connected(bool any);
+void led_set_armed(led_arm_t arm);
+
+led_pattern_t led_current(void);          // the pattern now showing — for the debug observable / tests
+void          led_pattern_tick(void);     // advance the active pattern one step

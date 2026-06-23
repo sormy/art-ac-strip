@@ -62,6 +62,7 @@ extern port_power_on_policy_t g_fake_ports_policies[PORTS_COUNT];
 extern port_power_on_policy_t g_fake_ports_system_policy;
 extern int g_fake_ports_set_system_calls;
 extern led_pattern_t g_fake_led_pattern;
+extern void     fake_led_reset(void);
 extern int      g_stub_svc_gatt_changed_calls;
 extern uint16_t g_stub_svc_gatt_changed_start;
 extern uint16_t g_stub_svc_gatt_changed_end;
@@ -144,7 +145,7 @@ static void reset_world(void) {
     memset(g_fake_ports_policies, 0, sizeof g_fake_ports_policies);
     g_fake_ports_system_policy = PORT_POLICY_OFF;
     g_fake_ports_set_system_calls = 0;
-    g_fake_led_pattern = LED_OFF;
+    fake_led_reset();
 
     g_fake_ota_version = "1.2.3";
     g_fake_ota_begin_ret = OTA_RESULT_OK;

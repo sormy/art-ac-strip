@@ -38,14 +38,15 @@ static void on_button_gesture(button_gesture_t gesture) {
 #endif
         break;
     case BTN_ARMED_PAIRING:
-        led_set_pattern(LED_BREATHE);      // live "release now to pair"
+        led_set_armed(LED_ARM_PAIRING);    // live "release now to pair"
         break;
     case BTN_PAIRING:
-        ble_enter_pairing_window();        // keeps the breathe, opens the window
+        led_set_armed(LED_ARM_NONE);       // hold ended; the open window now drives the breathe
+        ble_enter_pairing_window();
         break;
 #endif
     case BTN_ARMED_FACTORY:
-        led_set_pattern(LED_SLOW_BLINK);   // live "release now to factory-reset"
+        led_set_armed(LED_ARM_FACTORY);    // live "release now to factory-reset"
         break;
     case BTN_FACTORY:
         ESP_LOGW(TAG, "factory reset");

@@ -39,15 +39,13 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
 - [ ] **HASS read-fallback if the initial notify push is dropped.** Defense-in-depth: if
   `_event.wait()` times out once, read the (now-subscribed, encrypted) char once before disconnecting —
   so a dropped push can't churn the link even if some BlueZ version still races.
-- [x] **macOS RPA reconnect — fixed (address resolution was never enabled).** Hardware log proved the
-  Mac re-pairs on reconnect: NimBLE iterates `our_sec_*` with no LTK match because the reconnect RPA is
-  unresolved. Root cause (esp-nimble source): `BLE_HS_PVCY=1` and `restore_irks()` (ble_hs.c:488, just
-  before `sync_cb`) loads every stored peer IRK into the controller resolving list, but
-  `ble_hs_pvcy_set_resolve_enabled()` has no callers, so resolution is never turned on. **Fix:**
-  `ble_hs_pvcy_set_resolve_enabled(1)` in `on_sync` (bonding builds). Own address is untouched → stays
-  public, so the HASS public bond is unaffected; existing bonds resolve without a re-bond. **Confirm on
-  hardware:** reconnect from the Mac with the window CLOSED restores (no pair dialog, no `pairing
-  status=0`).
+- [ ] **RPA reconnect "fix" retracted — the premise was wrong.** Previously marked fixed via
+  `ble_hs_pvcy_set_resolve_enabled(1)` in `on_sync`. Two problems: (a) that call was **removed** in the
+  textbook-public `on_sync` cleanup (no `pvcy`/resolving code in `ble.c` now), and (b) the dev Mac
+  connects **public** (`f4:d4:88:…` type 0), not RPA — so there was never an RPA to resolve and the
+  original symptom wasn't RPA. Real RPA support is unbuilt; see **RPA support** in the backlog. If a
+  bonded **public** Mac still re-pairs on reconnect, the cause is NOT RPA — re-diagnose from the connect
+  logs.
 - [ ] **Re-verify pairing-window closure under a concurrent connection.** With one host holding an
   active link, confirm closing the window (timeout / new bond / button) behaves correctly — no mis-close
   or leak.
@@ -55,10 +53,11 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
   Only a fresh bond should close it: in bonding mode nothing closes the window on CONNECT/ENC_CHANGE/
   SUBSCRIBE — only `PARING_COMPLETE` (`status==0` inside the window → `close_pairing_window("paired")`),
   the timeout, or the button. So a bonded reconnect closing the window means that "reconnect" is actually
-  **re-pairing** (unresolved RPA → fresh SMP → `PARING_COMPLETE` fires → closes) — same root as the macOS
-  RPA item, and a tell that the software resolver isn't resolving yet. Capture the `pairing` /
-  `repeat_pairing` / `enc_change` lines on the reconnect: a `pairing … status=0` confirms re-pair (RPA),
-  its absence points to a stray close to hunt down.
+  **re-pairing** (fresh SMP → `PARING_COMPLETE` fires → closes). For the **public** dev Mac that's NOT an
+  RPA-resolution issue (a public bond needs no resolving) — suspect the central cleared its bond
+  (→ `repeat_pairing`) or a stray close. Capture the `pairing` / `repeat_pairing` / `enc_change` lines on
+  the reconnect: a `pairing … status=0` confirms a re-pair, its absence points to a stray close to hunt
+  down.
 - [ ] **Log streaming flaky — likely two separate bugs.** Over the `logs` notify char: (1) sometimes
   nothing prints until a reconnect — suspect the drain task / `debug_log_set_active` not picking up the
   first subscribe (race between the SUBSCRIBE event and the drain enabling); (2) sometimes extra blank
@@ -149,6 +148,17 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   by severity, per `firmware/CLAUDE.md`.
 - [ ] **Extract power-on-policy logic** out of `switch.py`/`select.py` into `power_on_policy.py` (HA
   mandates those filenames — leave them thin shims).
+- [ ] **RPA (resolvable private address) support — not implemented.** iOS/Android/BlueZ-privacy
+  centrals rotate RPAs; the strip can't resolve them, so a bonded RPA central looks like a stranger on
+  reconnect (fresh SMP, no LTK match). The dev Mac connects **public**, so this was never exercised —
+  don't infer RPA behaviour from it. To add (bonded build): request/store the peer IRK
+  (`BLE_SM_PAIR_KEY_DIST_ID` in `sm_their_key_dist`, persisted in the bond store) and enable controller
+  resolution (`ble_hs_pvcy_set_resolve_enabled(1)` in `on_sync`; `restore_irks()` already loads stored
+  IRKs into the resolving list). Own address stays public, so the HASS public bond is unaffected.
+  **Prereq** for the bonded-only accept-list — whitelisting an RPA central needs resolution first.
+  **Test (no Apple-side knob forces a Mac to RPA):** a Linux/BlueZ adapter with `btmgmt privacy on`
+  (forceable rotation, scriptable, headless) or an iPhone via nRF Connect; the open `logs` notify is the
+  oracle — a resolved reconnect shows `enc_change … bonded=1` with NO `pairing … status=0`.
 - [ ] **Verify bond-per-controller roaming.** Re-bond near each adapter/proxy; confirm each then works.
 - [ ] **Adverts-off live check.** With `CONFIG_APP_ADV_STATUS_BYTE=n`, HASS+CLI subscribe to `CHR_PORTS`
   notify. Verify on hardware.

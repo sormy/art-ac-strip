@@ -297,7 +297,7 @@ static void defer_initial(uint16_t handle, subscription_id_t sub) {
 }
 
 static void signal_fault(void);
-static void update_connection_led(void);
+static void refresh_led(void);
 #if APP_BLE_ENROLLMENT_WINDOW
 static void close_pairing_window(const char *why);
 #endif
@@ -482,10 +482,10 @@ static int ota_ctrl_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
     case OTA_OP_BEGIN:
         if (cmd_len != 5) return BLE_PROTO_ATT_INVALID_LEN;
         r = ota_begin(get_u32_le(&buf[1]));
-        if (r == OTA_RESULT_OK) { s_ota_active = true; update_connection_led(); }
+        if (r == OTA_RESULT_OK) { s_ota_active = true; refresh_led(); }
         break;
-    case OTA_OP_END:    r = ota_end(); s_ota_active = false; update_connection_led(); break;
-    case OTA_OP_ABORT:  ota_abort(); r = OTA_RESULT_OK; s_ota_active = false; update_connection_led(); break;
+    case OTA_OP_END:    r = ota_end(); s_ota_active = false; refresh_led(); break;
+    case OTA_OP_ABORT:  ota_abort(); r = OTA_RESULT_OK; s_ota_active = false; refresh_led(); break;
     case OTA_OP_REBOOT: esp_restart(); return 0;        // never returns on device; client sees a drop
     default:            ESP_LOGW(TAG, "ota unknown op=0x%02x", buf[0]); return BLE_PROTO_ATT_REJECTED;
     }
@@ -572,19 +572,19 @@ static const struct ble_gatt_svc_def s_svcs[] = {
 
 static int on_gap_event(struct ble_gap_event *event, void *arg);
 
-static void update_connection_led(void) {
-    if (s_fault)                   led_set_pattern(LED_FAST_BLINK);   // detected fault, latched
-    else if (s_ota_active)         led_set_pattern(LED_DOUBLE_BLINK); // OTA flash in progress
+// Push ble-owned indicator inputs to led.c, which resolves them (with app.c's armed state) into a pattern.
+static void refresh_led(void) {
+    led_set_fault(s_fault);
+    led_set_ota(s_ota_active);
 #if APP_BLE_ENROLLMENT_WINDOW
-    else if (s_pairing_open)       led_set_pattern(LED_BREATHE);      // enrollment window open
+    led_set_pairing(s_pairing_open);
 #endif
-    else if (connection_count())   led_set_pattern(LED_SOLID);        // ≥1 client connected
-    else                           led_set_pattern(LED_OFF);          // idle / advertising
+    led_set_connected(connection_count() > 0);
 }
 
 static void signal_fault(void) {
     s_fault = true;
-    update_connection_led();
+    refresh_led();
 }
 
 #if CONFIG_APP_BLE_SECURITY_BONDED
@@ -685,7 +685,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         } else {
             ESP_LOGW(TAG, "connect failed status=%d (no live conn)", event->connect.status);
         }
-        update_connection_led();
+        refresh_led();
         start_advertising();
         break;
     }
@@ -708,7 +708,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
             ESP_LOGI(TAG, "conn_handle=%u disconnected reason=0x%02x (%u/%u slots used)",
                      event->disconnect.conn.conn_handle, event->disconnect.reason & 0xff,
                      (unsigned)connection_count(), MAX_CLIENTS);
-        update_connection_led();
+        refresh_led();
         start_advertising();
         break;
 
@@ -813,7 +813,7 @@ static void close_pairing_window(const char *why) {
     ble_hs_cfg.sm_bonding = 0;
 #endif
     if (s_pairing_timer) esp_timer_stop(s_pairing_timer);
-    update_connection_led();
+    refresh_led();
     ESP_LOGI(TAG, "enrollment window closed (%s)", why);
 }
 
@@ -831,7 +831,7 @@ void ble_enter_pairing_window(void) {
         esp_timer_stop(s_pairing_timer);
         esp_timer_start_once(s_pairing_timer, PAIRING_WINDOW_US);
     }
-    update_connection_led();
+    refresh_led();
     start_advertising();
     ESP_LOGI(TAG, "enrollment window open %ds", CONFIG_APP_BLE_PAIRING_WINDOW_SEC);
 }
@@ -853,7 +853,7 @@ static void on_sync(void) {
     if (rc != 0) ESP_LOGW(TAG, "device_name_set rc=%d", rc);
     if (s_gatt_changed) ble_svc_gatt_changed(1, 0xffff);   // re-assert across a host re-sync
     start_advertising();
-    update_connection_led();
+    refresh_led();
 }
 
 static void on_reset(int reason) {
