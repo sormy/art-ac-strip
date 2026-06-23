@@ -113,6 +113,7 @@ static uint16_t s_status_mask;                 // current port bitmask, mirrored
 
 static volatile bool   s_ota_active;   // an OTA transfer is open → LED double-blinks
 static volatile bool   s_fault;        // a detected fault latches the LED to fast-blink until reconnect
+static uint16_t        s_repair_conn = BLE_HS_CONN_HANDLE_NONE;  // conn re-pairing an existing bond (not a new arrival)
 static volatile bool   s_gatt_changed; // force bonded peers to re-discover the GATT after an update
 #if APP_BLE_ENROLLMENT_WINDOW
 static volatile bool      s_pairing_open;
@@ -692,6 +693,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
 
     case BLE_GAP_EVENT_DISCONNECT:
         clear_connection(event->disconnect.conn.conn_handle);
+        if (event->disconnect.conn.conn_handle == s_repair_conn) s_repair_conn = BLE_HS_CONN_HANDLE_NONE;
 #if CONFIG_APP_BLE_LOGS
         debug_log_set_active(has_subscriber(SUB_LOGS));   // last log subscriber may have dropped
 #endif
@@ -739,10 +741,12 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         else
             ESP_LOGI(TAG, "pairing conn=%u ok", event->pairing_complete.conn_handle);
 #if CONFIG_APP_BLE_SECURITY_BONDED
-        // A fresh in-window pair is the new bond — shut the window on it. An out-of-window pair got
-        // sm_bonding=0, so it's non-bonding (bonded=0) and strict control already denies it; don't drop the
-        // link — terminating just makes the central reconnect and re-pair in a loop.
-        if (event->pairing_complete.status == 0 && s_pairing_open) close_pairing_window("paired");
+        // Close the window only on a NEW bond. A re-pair of an existing peer (its REPEAT_PAIRING fired)
+        // re-bonds the same device, not a new arrival, so it leaves the window open. An out-of-window pair
+        // is non-bonding (sm_bonding=0) and strict control denies it; don't terminate — that just loops.
+        bool rebond = (event->pairing_complete.conn_handle == s_repair_conn);
+        s_repair_conn = BLE_HS_CONN_HANDLE_NONE;
+        if (event->pairing_complete.status == 0 && s_pairing_open && !rebond) close_pairing_window("paired");
 #endif
         break;
 
@@ -756,6 +760,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         struct ble_gap_conn_desc desc;
         if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0)
             ble_store_util_delete_peer(&desc.peer_id_addr);
+        s_repair_conn = event->repeat_pairing.conn_handle;   // its PARING_COMPLETE re-bonds an existing peer
         return BLE_GAP_REPEAT_PAIRING_RETRY;
     }
 #endif
@@ -874,6 +879,7 @@ esp_err_t ble_init(const char *device_name) {
     s_status_mask = ports_get_state();
     s_fault = false;
     s_ota_active = false;
+    s_repair_conn = BLE_HS_CONN_HANDLE_NONE;
     s_gatt_changed = false;
 #if APP_BLE_ENROLLMENT_WINDOW
     s_pairing_open = false;

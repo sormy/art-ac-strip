@@ -834,6 +834,19 @@ static void test_repeat_pairing_rebonds_only_in_window(void) {
     TT_ASSERT_EQ(g_stub_delete_peer_calls, 1);
 }
 
+static void test_repeat_pairing_keeps_window_open(void) {   // a re-pair is the same device, not a new bond
+    reset_world();
+    ble_enter_pairing_window();
+    struct ble_gap_event rp = { .type = BLE_GAP_EVENT_REPEAT_PAIRING,
+                                .repeat_pairing = { .conn_handle = 1 } };
+    deliver_gap(&rp);                                            // an already-bonded peer re-pairs (RETRY)
+    struct ble_gap_event pc = { .type = BLE_GAP_EVENT_PARING_COMPLETE,
+                                .pairing_complete = { .status = 0, .conn_handle = 1 } };
+    deliver_gap(&pc);                                            // its re-bond completes
+    TT_ASSERT(ble_pairing_open());                             // same device, not a new arrival → stays open
+    TT_ASSERT_EQ(g_fake_led_pattern, LED_BREATHE);             // and keeps breathing — no jump to SOLID
+}
+
 // ---- GAP plumbing ----
 
 static void test_conn_update_req_overrides_central(void) {
@@ -1009,6 +1022,7 @@ TT_MAIN(
     TT_RUN(test_cancel_pairing_closes_window);
     TT_RUN(test_cancel_pairing_when_closed_is_noop);
     TT_RUN(test_repeat_pairing_rebonds_only_in_window);
+    TT_RUN(test_repeat_pairing_keeps_window_open);
     TT_RUN(test_conn_update_req_overrides_central);
     TT_RUN(test_full_slots_terminate_new_connection);
     TT_RUN(test_connect_sentinel_terminates);
