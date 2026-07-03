@@ -44,6 +44,7 @@ static uint32_t now_ms(void) {
 
 static const char *gesture_name(button_gesture_t g) {
     switch (g) {
+    case BTN_PRESS_START:   return "press-start";
     case BTN_SHORT:         return "short";
     case BTN_ARMED_PAIRING: return "armed-pairing";
     case BTN_ARMED_FACTORY: return "armed-factory";

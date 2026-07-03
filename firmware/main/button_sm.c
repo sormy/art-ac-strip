@@ -27,7 +27,7 @@ button_gesture_t button_sm_feed(button_sm_t *b, bool raw_pressed, uint32_t now_m
         b->pressed = true;
         b->press_start_ms = now_ms;
         b->stage = 0;
-        return BTN_NONE;
+        return BTN_PRESS_START;
     }
     if (!debounced && b->pressed) {
         b->pressed = false;

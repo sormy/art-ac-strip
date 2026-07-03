@@ -74,8 +74,15 @@ static void test_long_hold_arms_factory_then_release_emits_factory(void) {
     TT_ASSERT_EQ(g_armed_factory_seen, 1);
 }
 
+static void test_press_emits_press_start_to_disarm(void) {
+    reset_world();
+    set_pressed(true); set_time_ms(0); stub_run_last_task_iterations(2);
+    TT_ASSERT_EQ(g_last_gesture, BTN_PRESS_START);   // lets app.c clear a stale armed indicator
+}
+
 TT_MAIN(
     TT_RUN(test_init_fails_when_task_create_fails);
+    TT_RUN(test_press_emits_press_start_to_disarm);
     TT_RUN(test_quick_tap_emits_short_press);
     TT_RUN(test_medium_hold_arms_then_release_emits_pairing);
     TT_RUN(test_long_hold_arms_factory_then_release_emits_factory);

@@ -45,6 +45,9 @@ static void on_button_gesture(button_gesture_t gesture) {
         ble_enter_pairing_window();
         break;
 #endif
+    case BTN_PRESS_START:
+        led_set_armed(LED_ARM_NONE);       // new hold clears any stale armed indicator
+        break;
     case BTN_ARMED_FACTORY:
         led_set_armed(LED_ARM_FACTORY);    // live "release now to factory-reset"
         break;

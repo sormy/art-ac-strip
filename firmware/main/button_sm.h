@@ -5,6 +5,7 @@
 
 typedef enum {
     BTN_NONE = 0,
+    BTN_PRESS_START,     // debounced press began → clear any stale live indicator
     BTN_SHORT,           // quick tap (released before the pairing threshold)
     BTN_ARMED_PAIRING,   // crossed the pairing threshold while held → "release to pair"
     BTN_ARMED_FACTORY,   // crossed the factory threshold while held → "release to factory-reset"

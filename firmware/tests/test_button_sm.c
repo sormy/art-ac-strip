@@ -58,7 +58,13 @@ static void test_release_in_factory_zone_is_factory(void) {
     TT_ASSERT_EQ(feed_stable(&b, false, FACTORY_MS + 50), BTN_FACTORY);   // executes on release
 }
 
+static void test_press_edge_emits_press_start(void) {
+    button_sm_t b; button_sm_reset(&b);
+    TT_ASSERT_EQ(feed_stable(&b, true, 0), BTN_PRESS_START);
+}
+
 TT_MAIN(
+    TT_RUN(test_press_edge_emits_press_start);
     TT_RUN(test_quick_tap_is_short_press);
     TT_RUN(test_single_bounce_does_not_register_press);
     TT_RUN(test_crossing_pairing_threshold_arms_while_held);
