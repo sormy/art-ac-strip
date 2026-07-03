@@ -114,14 +114,14 @@ async def test_poll_policy_populates_then_relaxes() -> None:
     assert sleeps == [POLICY_POLL_INTERVAL]           # loaded → relaxed cadence
 
 
-async def test_poll_status_pulls_when_advert_absent() -> None:
-    """No advert refreshes status for a grace → pull it over a connection; failure heals + retries."""
+async def test_poll_status_subscribes_when_adverts_lack_status() -> None:
+    """A strip whose adverts carry no status (ADV_STATUS_BYTE=n) → subscribe over a link; heal + retry."""
     from bleak.exc import BleakError
     from custom_components.art_ac_strip import _poll_status
 
     class FakeDevice:
         address = ADDRESS
-        advert_count = 0   # never moves → adverts absent
+        advert_has_status = False   # adverts carry no status → must subscribe over a connection
 
         def __init__(self) -> None:
             self.mask: int | None = None
@@ -154,31 +154,62 @@ async def test_poll_status_pulls_when_advert_absent() -> None:
     assert device.mask == 0b0101      # second pull landed
 
 
-async def test_poll_status_skips_pull_when_advert_fresh() -> None:
-    """A fresh advert (advert_count moved during the wait) clears the need to pull."""
+async def test_poll_status_skips_when_adverts_carry_status() -> None:
+    """A strip that advertises status (default) never pins a link — HA de-dups the stable repeats."""
     from custom_components.art_ac_strip import _poll_status
 
     class FakeDevice:
         address = ADDRESS
+        advert_has_status = True   # adverts deliver every change → no link needed
 
         def __init__(self) -> None:
-            self.advert_count = 0
             self.pulls = 0
 
         async def async_load_status(self) -> None:
             self.pulls += 1
 
     device = FakeDevice()
+    ticks = 0
 
     async def fake_sleep(_delay: float) -> None:
-        device.advert_count += 1   # an advert arrives during every wait → always fresh
-        if device.advert_count >= 3:
+        nonlocal ticks
+        ticks += 1
+        if ticks >= 3:
             raise _StopLoop
 
     with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
         with pytest.raises(_StopLoop):
             await _poll_status(device)  # type: ignore[arg-type]
-    assert device.pulls == 0   # never pulled — adverts kept state fresh
+    assert device.pulls == 0   # adverts carry status → never subscribed
+
+
+async def test_poll_status_waits_when_no_advert_yet() -> None:
+    """No advert seen yet (advert_has_status is None) → wait for one, don't pin a link."""
+    from custom_components.art_ac_strip import _poll_status
+
+    class FakeDevice:
+        address = ADDRESS
+        advert_has_status = None   # cold start, no advert observed
+
+        def __init__(self) -> None:
+            self.pulls = 0
+
+        async def async_load_status(self) -> None:
+            self.pulls += 1
+
+    device = FakeDevice()
+    ticks = 0
+
+    async def fake_sleep(_delay: float) -> None:
+        nonlocal ticks
+        ticks += 1
+        if ticks >= 3:
+            raise _StopLoop
+
+    with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
+        with pytest.raises(_StopLoop):
+            await _poll_status(device)  # type: ignore[arg-type]
+    assert device.pulls == 0   # unknown → wait, don't subscribe
 
 
 async def test_remove_entry_clears_bond(hass: HomeAssistant, mock_ble) -> None:

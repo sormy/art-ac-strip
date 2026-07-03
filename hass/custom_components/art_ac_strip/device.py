@@ -82,7 +82,7 @@ class StripDevice:
         self._secret = secret   # open+hmac signing key; None for bonding/open strips
         self.mask: int | None = None
         self.policy: PowerOnPolicy | None = None
-        self.advert_count = 0   # status-bearing adverts seen; a poll watches this for freshness
+        self.advert_has_status: bool | None = None   # None: no advert yet; True/False: adverts carry status (False = ADV_STATUS_BYTE=n)
         self.port_count = PORTS_COUNT   # from config (CONF_PORT_COUNT); sizes the wire decoders
         self._callbacks: list[Callable[[], None]] = []
         self._operation_lock = asyncio.Lock()   # serialises whole operations
@@ -129,6 +129,7 @@ class StripDevice:
         if mask == self.mask:
             return
         self.mask = mask
+        _LOGGER.debug("%s: status → %s", self.address, "unknown" if mask is None else f"0x{mask:03x}")
         self._notify()
 
     def _set_policy(self, data: bytes) -> None:
@@ -142,6 +143,9 @@ class StripDevice:
             system=data[0],
             per_port=[(data[1 + i // 4] >> ((i % 4) * 2)) & 0x3 for i in range(n)],
         )
+        _LOGGER.debug(
+            "%s: policy → system=%d per_port=%s", self.address, self.policy.system, self.policy.per_port
+        )
         self._notify()
 
     def update_advertisement(
@@ -149,9 +153,15 @@ class StripDevice:
     ) -> None:
         """Refresh the BLE handle and state from an advert: byte 0 = security mode, bytes 1-2 = status."""
         self._ble_device = ble_device
-        if (data := manufacturer_data.get(ADV_COMPANY_ID)) and len(data) >= 1 + STATUS_LEN:
-            self.advert_count += 1   # marks status freshness even when the value is unchanged
+        data = manufacturer_data.get(ADV_COMPANY_ID)
+        _LOGGER.debug("%s: advert rx — mfg=%s", self.address, data.hex() if data else "none")
+        if data is None:
+            return
+        if len(data) >= 1 + STATUS_LEN:
+            self.advert_has_status = True
             self._set_mask(int.from_bytes(data[1:1 + STATUS_LEN], "little") & self._mask_all)
+        elif self.advert_has_status is None:
+            self.advert_has_status = False   # status-less advert before any with status ⇒ ADV_STATUS_BYTE=n
 
     # ---- connection management ------------------------------------------------
 
@@ -186,7 +196,7 @@ class StripDevice:
             return client
 
     def _on_disconnected(self, _client: BleakClientWithServiceCache) -> None:
-        _LOGGER.debug("%s: disconnected", self.address)
+        _LOGGER.info("%s: disconnected", self.address)
         self._client = None
         self._signing = False
         self._policy_subscribed = self._status_subscribed = False   # subscriptions die with the link
@@ -197,9 +207,11 @@ class StripDevice:
         self._disconnect_timer = asyncio.get_running_loop().call_later(
             DISCONNECT_DELAY, self._disconnect_timeout
         )
+        _LOGGER.debug("%s: idle-disconnect timer armed (+%ds)", self.address, DISCONNECT_DELAY)
 
     def _disconnect_timeout(self) -> None:
         self._disconnect_timer = None
+        _LOGGER.info("%s: idle %ds → disconnecting", self.address, DISCONNECT_DELAY)
         asyncio.ensure_future(self._async_disconnect())   # noqa: RUF006 — fire-and-forget cleanup
 
     async def _async_disconnect(self) -> None:

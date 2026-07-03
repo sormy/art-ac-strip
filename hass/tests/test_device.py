@@ -114,6 +114,19 @@ def test_advertisement_without_company_id_keeps_mask(dev: StripDevice) -> None:
     assert dev.mask == 0b1
 
 
+def test_advert_has_status_false_for_mode_only(dev: StripDevice) -> None:
+    assert dev.advert_has_status is None
+    dev.update_advertisement(FakeBLEDevice(), adv(None))   # mode byte only (ADV_STATUS_BYTE=n)
+    assert dev.advert_has_status is False
+
+
+def test_advert_has_status_sticky_true(dev: StripDevice) -> None:
+    dev.update_advertisement(FakeBLEDevice(), adv(0b1))    # status-bearing advert
+    assert dev.advert_has_status is True
+    dev.update_advertisement(FakeBLEDevice(), adv(None))   # a later mode-only advert must not un-flag it
+    assert dev.advert_has_status is True
+
+
 def test_callback_fires_only_on_change(dev: StripDevice) -> None:
     calls = []
     dev.register_callback(lambda: calls.append(1))

@@ -100,31 +100,28 @@ async def _poll_policy(device: StripDevice) -> None:
 
 
 async def _poll_status(device: StripDevice) -> None:
-    """Keep switch state fresh when adverts stop arriving, self-healing on failure.
+    """Hold a CHR_PORTS notify subscription only for strips that don't advertise status.
 
-    Switches normally take state from passive adverts (instant, no connection). If none arrives for
-    STATUS_ADVERT_GRACE, `async_load_status` SUBSCRIBES to CHR_PORTS (no read, never wedges the link)
-    and keep retrying — healing the link each time — relentlessly until the first push lands or adverts
-    resume. A fresh advert (advert_count moved) clears the need, so a recovered scanner ends the
-    polling on its own.
+    When the strip advertises its status (`CONFIG_APP_ADV_STATUS_BYTE=y`, the default), every change
+    rides a *changed* advert; HA delivers it instantly and de-dups the unchanged rebroadcasts — so
+    "no advert callback lately" means "state unchanged", not "adverts gone", and holding a connection
+    for status would needlessly pin the link. We fall back to a held subscription only when the strip's
+    adverts carry no status (`=n`, `advert_has_status is False`), healing the link on failure.
     """
-    seen = device.advert_count
     failing = False   # warn once per outage streak, not every tick
     while True:
         await asyncio.sleep(STATUS_ADVERT_GRACE)
-        if device.advert_count != seen:
-            seen = device.advert_count          # adverts are flowing → state is current, no pull
-            failing = False
-            continue
+        if device.advert_has_status is not False:
+            continue   # True: adverts carry status. None: no advert yet — wait for one, don't pin a link.
+        _LOGGER.debug("%s: adverts carry no status → subscribing over connection", device.address)
         try:
             await device.async_load_status()
             failing = False
         except Exception as e:  # noqa: BLE001 — best-effort; heal the link, retry next tick
             if not failing:
-                _LOGGER.warning("%s: status poll failing (no advert): %r", device.address, e)
+                _LOGGER.warning("%s: status subscribe failing: %r", device.address, e)
                 failing = True
             await device.async_reset_connection()
-        seen = device.advert_count
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: StripConfigEntry) -> bool:
