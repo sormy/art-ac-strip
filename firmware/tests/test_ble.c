@@ -581,6 +581,13 @@ static void test_on_sync_advertises_public_addr(void) {
     TT_ASSERT_EQ(g_stub_last_adv_own_addr, 0);   // 0 = public
 }
 
+static void test_on_sync_enables_address_resolution(void) {
+    extern int g_stub_resolve_enabled;
+    g_stub_resolve_enabled = -1;
+    reset_world();                               // fires on_sync
+    TT_ASSERT_EQ(g_stub_resolve_enabled, 1);     // resolve a bonded peer's RPA against its stored IRK
+}
+
 static void test_adv_set_fields_failure_aborts(void) {
     reset_world();
     g_stub_adv_active = 0;
@@ -699,11 +706,28 @@ static void test_new_bond_closes_pairing_window(void) {
     reset_world();
     ble_enter_pairing_window();
     TT_ASSERT(ble_pairing_open());
-    struct ble_gap_event ev = { .type = BLE_GAP_EVENT_PARING_COMPLETE,
-                                .pairing_complete = { .status = 0, .conn_handle = 1 } };
-    deliver_gap(&ev);                                            // a fresh pairing completed → new bond
-    TT_ASSERT(!ble_pairing_open());                             // that — not a mere encrypt — shuts it
+    union ble_store_value val = {0};
+    TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val), 0);   // a new bond persists
+    TT_ASSERT(!ble_pairing_open());                            // persisting a sec entry shuts it (a restore won't)
     TT_ASSERT_EQ(ble_hs_cfg.sm_bonding, 0);
+}
+
+static void test_restore_keeps_pairing_window_open(void) {
+    reset_world();
+    ble_enter_pairing_window();
+    struct ble_gap_event pc = { .type = BLE_GAP_EVENT_PARING_COMPLETE,    // a restore fires this too —
+                                .pairing_complete = { .status = 0, .conn_handle = 1 } };
+    deliver_gap(&pc);                                            // but persists no sec entry
+    TT_ASSERT(ble_pairing_open());                             // so the window stays open
+    TT_ASSERT_EQ(g_fake_led_pattern, LED_BREATHE);
+}
+
+static void test_cccd_persist_keeps_pairing_window_open(void) {
+    reset_world();
+    ble_enter_pairing_window();
+    union ble_store_value val = {0};
+    TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_CCCD, &val), 0);   // a subscribe persists a CCCD
+    TT_ASSERT(ble_pairing_open());                            // CCCD is not a bond → window stays open
 }
 
 static void test_bonded_reconnect_keeps_pairing_window(void) {
@@ -832,19 +856,6 @@ static void test_repeat_pairing_rebonds_only_in_window(void) {
     ble_enter_pairing_window();
     TT_ASSERT_EQ(g_stub_gap_event_cb(&ev, NULL), BLE_GAP_REPEAT_PAIRING_RETRY);
     TT_ASSERT_EQ(g_stub_delete_peer_calls, 1);
-}
-
-static void test_repeat_pairing_keeps_window_open(void) {   // a re-pair is the same device, not a new bond
-    reset_world();
-    ble_enter_pairing_window();
-    struct ble_gap_event rp = { .type = BLE_GAP_EVENT_REPEAT_PAIRING,
-                                .repeat_pairing = { .conn_handle = 1 } };
-    deliver_gap(&rp);                                            // an already-bonded peer re-pairs (RETRY)
-    struct ble_gap_event pc = { .type = BLE_GAP_EVENT_PARING_COMPLETE,
-                                .pairing_complete = { .status = 0, .conn_handle = 1 } };
-    deliver_gap(&pc);                                            // its re-bond completes
-    TT_ASSERT(ble_pairing_open());                             // same device, not a new arrival → stays open
-    TT_ASSERT_EQ(g_fake_led_pattern, LED_BREATHE);             // and keeps breathing — no jump to SOLID
 }
 
 // ---- GAP plumbing ----
@@ -994,6 +1005,7 @@ TT_MAIN(
     TT_RUN(test_advertises_name_and_status_in_primary);
     TT_RUN(test_on_sync_aborts_when_infer_auto_fails);
     TT_RUN(test_on_sync_advertises_public_addr);
+    TT_RUN(test_on_sync_enables_address_resolution);
     TT_RUN(test_adv_set_fields_failure_aborts);
     TT_RUN(test_adv_start_failure_does_not_mark_active);
     TT_RUN(test_on_sync_led_off_when_idle);
@@ -1008,6 +1020,8 @@ TT_MAIN(
     TT_RUN(test_pairing_window_opens_bonding_and_breathes);
     TT_RUN(test_pairing_timeout_closes_window);
     TT_RUN(test_new_bond_closes_pairing_window);
+    TT_RUN(test_restore_keeps_pairing_window_open);
+    TT_RUN(test_cccd_persist_keeps_pairing_window_open);
     TT_RUN(test_bonded_reconnect_keeps_pairing_window);
     TT_RUN(test_pairing_failure_keeps_pairing_window);
     TT_RUN(test_enc_change_failure_keeps_pairing_window);
@@ -1022,7 +1036,6 @@ TT_MAIN(
     TT_RUN(test_cancel_pairing_closes_window);
     TT_RUN(test_cancel_pairing_when_closed_is_noop);
     TT_RUN(test_repeat_pairing_rebonds_only_in_window);
-    TT_RUN(test_repeat_pairing_keeps_window_open);
     TT_RUN(test_conn_update_req_overrides_central);
     TT_RUN(test_full_slots_terminate_new_connection);
     TT_RUN(test_connect_sentinel_terminates);

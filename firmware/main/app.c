@@ -59,6 +59,8 @@ static void on_button_gesture(button_gesture_t gesture) {
 }
 
 void app_main(void) {
+    esp_log_level_set("ledc", ESP_LOG_INFO);
+    esp_log_level_set("nvs", ESP_LOG_INFO);
 #if CONFIG_APP_BLE_LOGS
     debug_log_init();        // install the capture ring first so the backlog spans the whole boot
 #endif

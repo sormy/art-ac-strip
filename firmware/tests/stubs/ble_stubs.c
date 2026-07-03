@@ -60,6 +60,12 @@ int ble_hs_id_infer_auto(uint8_t priv, uint8_t *out_addr_type) {
     return g_stub_infer_auto_err;
 }
 
+int g_stub_resolve_enabled = -1;     // last enable passed to ble_hs_pvcy_set_resolve_enabled
+int ble_hs_pvcy_set_resolve_enabled(int enable) {
+    g_stub_resolve_enabled = enable;
+    return 0;
+}
+
 // ---- ble_gatts -------------------------------------------------------------
 const struct ble_gatt_svc_def *g_stub_registered_svcs = NULL;
 

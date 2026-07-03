@@ -10,6 +10,7 @@
 #include <host/ble_gap.h>
 #include <host/ble_gatt.h>
 #include <host/ble_hs.h>
+#include <host/ble_hs_pvcy.h>
 #include <host/util/util.h>
 #include <host/ble_store.h>
 #include <nimble/nimble_npl.h>
@@ -113,8 +114,9 @@ static uint16_t s_status_mask;                 // current port bitmask, mirrored
 
 static volatile bool   s_ota_active;   // an OTA transfer is open → LED double-blinks
 static volatile bool   s_fault;        // a detected fault latches the LED to fast-blink until reconnect
-static uint16_t        s_repair_conn = BLE_HS_CONN_HANDLE_NONE;  // conn re-pairing an existing bond (not a new arrival)
 static volatile bool   s_gatt_changed; // force bonded peers to re-discover the GATT after an update
+static int (*s_store_write)(int obj_type, const union ble_store_value *val);   // wrapped default NVS write
+static bool s_bond_persisted;          // a sec entry was written this pairing → a NEW bond, not a restore
 #if APP_BLE_ENROLLMENT_WINDOW
 static volatile bool      s_pairing_open;
 static esp_timer_handle_t s_pairing_timer;
@@ -693,7 +695,6 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
 
     case BLE_GAP_EVENT_DISCONNECT:
         clear_connection(event->disconnect.conn.conn_handle);
-        if (event->disconnect.conn.conn_handle == s_repair_conn) s_repair_conn = BLE_HS_CONN_HANDLE_NONE;
 #if CONFIG_APP_BLE_LOGS
         debug_log_set_active(has_subscriber(SUB_LOGS));   // last log subscriber may have dropped
 #endif
@@ -722,32 +723,30 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         break;
 
     case BLE_GAP_EVENT_ENC_CHANGE: {
-        // bonded=1 with no preceding "pairing status=0" = a restored bond (reconnect worked); bonded=1
-        // right after "pairing status=0" = a fresh pair; bonded=0 = an encrypted-but-not-bonded session.
+        // PARING_COMPLETE fires on a restore too, so the honest signal is the persist: a NEW bond wrote a sec
+        // entry this pairing (s_bond_persisted); a restore wrote nothing. bonded=0 = encrypted, not bonded.
         struct ble_gap_conn_desc desc;
         int bonded = ble_gap_conn_find(event->enc_change.conn_handle, &desc) == 0 ? desc.sec_state.bonded : -1;
+        bool fresh = s_bond_persisted;
+        s_bond_persisted = false;
         if (event->enc_change.status != 0)
             ESP_LOGW(TAG, "enc_change conn=%u failed status=%d",
                      event->enc_change.conn_handle, event->enc_change.status);
+        else if (bonded > 0)
+            ESP_LOGI(TAG, "enc_change conn=%u bonded=1 ok (%s)",
+                     event->enc_change.conn_handle, fresh ? "new bond" : "restored");
         else
             ESP_LOGI(TAG, "enc_change conn=%u bonded=%d ok", event->enc_change.conn_handle, bonded);
         break;
     }
 
-    case BLE_GAP_EVENT_PARING_COMPLETE:   // NimBLE's spelling (sic); fires once per fresh SMP pairing
+    case BLE_GAP_EVENT_PARING_COMPLETE:   // NimBLE's spelling (sic). Fires on a restore too, so success is
+                                          // reported at ENC_CHANGE; here only a failure is worth a line. The
+                                          // window close moved to the bond persist (store_write) — a restore
+                                          // persists nothing, so only a NEW bond shuts the window.
         if (event->pairing_complete.status != 0)
             ESP_LOGW(TAG, "pairing conn=%u failed status=%d",
                      event->pairing_complete.conn_handle, event->pairing_complete.status);
-        else
-            ESP_LOGI(TAG, "pairing conn=%u ok", event->pairing_complete.conn_handle);
-#if CONFIG_APP_BLE_SECURITY_BONDED
-        // Close the window only on a NEW bond. A re-pair of an existing peer (its REPEAT_PAIRING fired)
-        // re-bonds the same device, not a new arrival, so it leaves the window open. An out-of-window pair
-        // is non-bonding (sm_bonding=0) and strict control denies it; don't terminate — that just loops.
-        bool rebond = (event->pairing_complete.conn_handle == s_repair_conn);
-        s_repair_conn = BLE_HS_CONN_HANDLE_NONE;
-        if (event->pairing_complete.status == 0 && s_pairing_open && !rebond) close_pairing_window("paired");
-#endif
         break;
 
 #if CONFIG_APP_BLE_SECURITY_BONDED
@@ -760,7 +759,6 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         struct ble_gap_conn_desc desc;
         if (ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0)
             ble_store_util_delete_peer(&desc.peer_id_addr);
-        s_repair_conn = event->repeat_pairing.conn_handle;   // its PARING_COMPLETE re-bonds an existing peer
         return BLE_GAP_REPEAT_PAIRING_RETRY;
     }
 #endif
@@ -854,6 +852,12 @@ void ble_announce_gatt_change(void) {
 static void on_sync(void) {
     int rc = ble_hs_id_infer_auto(0, &s_own_addr_type);   // advertise the public identity; bonds key on it
     if (rc != 0) { ESP_LOGE(TAG, "infer_auto rc=%d", rc); return; }
+#if CONFIG_APP_BLE_SECURITY_BONDED
+    // restore_irks() loaded stored peer IRKs into the controller resolving list just before this; turn on
+    // resolution so a bonded peer reconnecting from a rotating RPA resolves to its bond instead of re-pairing.
+    rc = ble_hs_pvcy_set_resolve_enabled(1);
+    if (rc != 0) ESP_LOGW(TAG, "resolve_enable rc=%d", rc);
+#endif
     rc = ble_svc_gap_device_name_set(s_device_name);
     if (rc != 0) ESP_LOGW(TAG, "device_name_set rc=%d", rc);
     if (s_gatt_changed) ble_svc_gatt_changed(1, 0xffff);   // re-assert across a host re-sync
@@ -872,6 +876,19 @@ static void host_task(void *arg) {
     nimble_port_freertos_deinit();
 }
 
+// Wrap the NVS store: a persisted sec entry means a NEW bond just formed (a restore persists nothing). That
+// is the precise signal to shut the pairing window — and to render "new bond" vs "restored" at ENC_CHANGE.
+static int store_write(int obj_type, const union ble_store_value *val) {
+    int rc = s_store_write(obj_type, val);
+    if (rc == 0 && (obj_type == BLE_STORE_OBJ_TYPE_OUR_SEC || obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC)) {
+        s_bond_persisted = true;
+#if APP_BLE_ENROLLMENT_WINDOW
+        close_pairing_window("paired");   // one new bond admitted, then the window shuts
+#endif
+    }
+    return rc;
+}
+
 esp_err_t ble_init(const char *device_name) {
     strncpy(s_device_name, device_name, sizeof s_device_name - 1);
     s_device_name[sizeof s_device_name - 1] = '\0';
@@ -879,7 +896,7 @@ esp_err_t ble_init(const char *device_name) {
     s_status_mask = ports_get_state();
     s_fault = false;
     s_ota_active = false;
-    s_repair_conn = BLE_HS_CONN_HANDLE_NONE;
+    s_bond_persisted = false;
     s_gatt_changed = false;
 #if APP_BLE_ENROLLMENT_WINDOW
     s_pairing_open = false;
@@ -894,14 +911,21 @@ esp_err_t ble_init(const char *device_name) {
     ble_hs_cfg.sm_mitm          = 0;                            // Just Works (no display/keypad)
     ble_hs_cfg.sm_io_cap        = BLE_HS_IO_NO_INPUT_OUTPUT;
     ble_hs_cfg.sm_bonding       = 0;                            // off by default; the pairing window flips it to 1 so only an in-window pair bonds
-    ble_hs_cfg.sm_our_key_dist  = BLE_SM_PAIR_KEY_DIST_ENC;     // LTK only — bonds key on the public address, no IRK
-    ble_hs_cfg.sm_their_key_dist= BLE_SM_PAIR_KEY_DIST_ENC;
+    // ENC = the LTK; ID = identity (IRK + addr). We distribute our identity so the central records a
+    // reusable bond (else it re-pairs every reconnect), and request the peer's IRK so the controller can
+    // resolve a rotating-RPA central back to its bond on reconnect. Own address stays public.
+    ble_hs_cfg.sm_our_key_dist  = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist= BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
 
     ble_svc_gap_init();
     ble_svc_gatt_init();
 
 #if CONFIG_BT_NIMBLE_NVS_PERSIST
     if (ble_hs_cfg.store_write_cb == NULL) ble_store_config_init();   // persist bonds across reboots
+    if (ble_hs_cfg.store_write_cb != store_write) {                   // wrap once: close the window on a new bond
+        s_store_write = ble_hs_cfg.store_write_cb;
+        ble_hs_cfg.store_write_cb = store_write;
+    }
 #endif
 
     int rc = ble_gatts_count_cfg(s_svcs);
