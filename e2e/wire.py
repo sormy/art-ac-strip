@@ -1,7 +1,8 @@
-"""Wire format for the E2E suite (docs/BLE.md is the spec).
+"""Wire format for the E2E suite, derived from docs/BLE.md (the spec).
 
-Re-implemented here rather than imported from the CLI on purpose: a second, independent encoder means
-a bug that happens to match between firmware and CLI still fails a test. Keep in step with BLE.md.
+Encoded from scratch here rather than lifting any implementation: an independent second encoder means
+a bug in the firmware's own packing still fails a test instead of matching a shared mistake. Keep in
+step with BLE.md.
 """
 
 from __future__ import annotations

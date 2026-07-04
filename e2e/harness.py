@@ -3,8 +3,8 @@
 Runs against a live strip flashed with the debug profile (`CONFIG_APP_BLE_DEBUG=y`). The `debug`
 characteristic (slot 0A) is the oracle — it notifies a state line on every change and takes
 `button <ms>` / `reboot` writes, so the suite can open the pairing window and power-cycle with no
-finger on the button. Wire format is reused from the CLI's `protocol` module; connection handling is
-kept minimal and E2E-specific (unit tests own the CLI client).
+finger on the button. Wire format lives in `wire.py`; connection handling here stays minimal and
+E2E-specific.
 """
 
 from __future__ import annotations
