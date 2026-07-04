@@ -22,6 +22,9 @@ ruleset, everywhere.
 
 - One responsibility per module; each owns its own task, wiring stays at the top. Merge rather than
   over-split.
+- Write modules to lift cleanly into a sibling project — keep them generic and dependency-light so a
+  layer like bonding-auth copies over as-is, as long as staying generic doesn't bloat them. Exception:
+  small standalone scripts, where atomic and dependency-free wins.
 - Reject input, don't clamp. Return errors, don't panic. No silent failures — propagate and terminate
   at the top; roll state back rather than report a lie.
 - Relax on inputs, strict on outputs — tolerate benign, forward-compatible input variation (ignore
