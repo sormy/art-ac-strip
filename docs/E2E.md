@@ -98,9 +98,12 @@ enrolled in the window; monotonic counter for replay protection.
 - [ ] **Replay rejected** — resend an accepted signed command (same counter) → rejected **[auto]**
 - [ ] **Counter resync** — after a strip reboot, client reads the counter, resyncs, control works **[auto]**
 - [ ] **Roams** — control works via an ESPHome proxy and whichever adapter HA picks
-- [ ] **(HA) Reconfigure re-enrolls the key** — factory-reset the strip (wipes the key table) →
-      control fails → **⋮ → Reconfigure**, open window, submit → re-enrolls the stored key with **no
-      key prompt**; control works; device, entities, automations kept
+
+HA integration specifics:
+
+- [ ] **Reconfigure re-enrolls the key** — factory-reset the strip (wipes the key table) → control
+      fails → **⋮ → Reconfigure**, open window, submit → re-enrolls the stored key with **no key
+      prompt**; control works; device, entities, automations kept
 
 ### `bonded`
 
