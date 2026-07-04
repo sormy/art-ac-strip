@@ -260,13 +260,14 @@ The items below are the gaps found, most-severe first.
   connects during your 60 s. Fundamental to a no-display device; the short button-gated window is
   the mitigation. No action — recorded so it isn't re-discovered as a bug.
 
-## 1. Stabilize the firmware contract (target: 16 ports max)
+## 1. Stabilize the firmware contract (default 6 outlets, protocol ceiling 255)
 
-Freeze the wire shape before the split. Nothing's published, so break it freely now. 16 ports fits
-direct GPIO and the default MTU (state stays one integer). The DC-strip fork keeps its own contract in
-an isolated encode/decode layer. `BLE.md` is canonical.
+Freeze the wire shape. Nothing's published, so break it freely now. The default build is 6 outlets
+(direct GPIO); the wire scales to 255 (`port_count` is a u8), state carried as a `ceil(N/8)`-byte
+little-endian mask that clients size off `info`. The DC-strip fork keeps its own contract in an isolated
+encode/decode layer. `BLE.md` is canonical.
 
-      info            (read)              [version=1] [port_count 1–16]
+      info            (read)              [version=1] [port_count 1–255]
       power_on_policy (read/write/notify) [system_policy] [per_port: ceil(N/4) B, 2-bit packed]
       ports           (read/notify/write) ceil(N/8) status bitmask + control (op|index|value)
 
@@ -274,7 +275,8 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 - [x] **`defaults` → `power_on_policy`** (UUID `d05e0003`): `[system_policy][per_port ceil(N/4) B]`.
 - [x] **Bit-pack per-port policy** 2 bits/port, LSB-first; decode reads only N fields. Round-trip test.
 - [x] **Rename "default" → policy** across firmware/CLI/HASS/`BLE.md`; follow-system = Inherit.
-- [x] **`ports` status → `ceil(N/8)` bitmask** LE; control write stays `op|a|b` (`ALL_MASK` = 16-bit).
+- [x] **`ports` status → `ceil(N/8)` bitmask** LE; control write stays `op|a|b` (`ALL_MASK` carries the
+  `ceil(N/8)`-byte mask).
 - [x] **Widen mask `uint8_t`→`uint16_t`** (NVS last-state u16, schema 2→3); `PORTS_COUNT` → Kconfig
   `APP_PORTS_COUNT` (range 1 16, default 6).
 - [x] **`pins.h` sized to N** — `_Static_assert` rejects `PORTS_COUNT` past the wired pins.
