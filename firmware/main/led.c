@@ -7,6 +7,7 @@
 #include <esp_check.h>
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <freertos/task.h>
 #include <sdkconfig.h>
 
@@ -43,12 +44,13 @@
 
 static const char *TAG = "led";
 
-static volatile led_pattern_t s_pattern;   // resolved target: written by the setters, read by the tick
-static led_pattern_t          s_applied;   // owned by the tick
-static uint16_t               s_tick;
+static SemaphoreHandle_t      s_mux;       // guards s_pattern + the indicator inputs across tasks/cores
+static led_pattern_t          s_pattern;   // resolved target (guarded by s_mux)
+static led_pattern_t          s_applied;   // owned by the tick task
+static uint16_t               s_tick;      // owned by the tick task
 static int                    s_last_brightness = -1;   // -1 forces the next apply (init / pattern switch)
 
-// Indicator inputs. Single-core C3, so the setters and resolve() see each other's writes without a lock.
+// Indicator inputs, all guarded by s_mux — the setters run on different tasks (and cores on a dual-core part).
 static bool      s_fault;
 static bool      s_ota;
 static bool      s_pairing;
@@ -75,13 +77,7 @@ static uint8_t double_blink_brightness(uint16_t tick) {
     return lit ? BRIGHTNESS_MAX : 0;
 }
 
-static void (*s_observer)(led_pattern_t);   // called from whichever task changed an input; no lock (single-core)
-
-static void set_pattern(led_pattern_t pattern) {
-    if (pattern == s_pattern) return;
-    s_pattern = pattern;
-    if (s_observer) s_observer(pattern);
-}
+static void (*s_observer)(led_pattern_t);   // set at init; snapshotted under the lock, emitted after release
 
 // One priority chain governs the whole indicator: fault first, then live button-hold feedback (it must
 // outrank a connect — the bug that hid here), then OTA, the pairing window, a connection, idle.
@@ -95,13 +91,30 @@ static led_pattern_t resolve(void) {
     return LED_OFF;
 }
 
-void led_set_fault(bool latched)  { s_fault = latched;  set_pattern(resolve()); }
-void led_set_ota(bool active)     { s_ota = active;     set_pattern(resolve()); }
-void led_set_pairing(bool open)   { s_pairing = open;   set_pattern(resolve()); }
-void led_set_connected(bool any)  { s_connected = any;  set_pattern(resolve()); }
-void led_set_armed(led_arm_t arm) { s_armed = arm;      set_pattern(resolve()); }
+// Caller holds s_mux. Recompute + publish the indicator, then RELEASE the lock and emit any change to
+// the observer — it notifies over NimBLE, and a module mutex must never be held across a NimBLE call
+// (deadlock). The shared tail of every setter.
+static void republish_and_release(void) {
+    led_pattern_t p = resolve();
+    bool changed = (p != s_pattern);
+    s_pattern = p;
+    void (*obs)(led_pattern_t) = s_observer;   // snapshot under the lock; call it after releasing
+    xSemaphoreGive(s_mux);
+    if (changed && obs) obs(p);
+}
 
-led_pattern_t led_current(void) { return s_pattern; }
+void led_set_fault(bool latched)  { xSemaphoreTake(s_mux, portMAX_DELAY); s_fault = latched;  republish_and_release(); }
+void led_set_ota(bool active)     { xSemaphoreTake(s_mux, portMAX_DELAY); s_ota = active;     republish_and_release(); }
+void led_set_pairing(bool open)   { xSemaphoreTake(s_mux, portMAX_DELAY); s_pairing = open;   republish_and_release(); }
+void led_set_connected(bool any)  { xSemaphoreTake(s_mux, portMAX_DELAY); s_connected = any;  republish_and_release(); }
+void led_set_armed(led_arm_t arm) { xSemaphoreTake(s_mux, portMAX_DELAY); s_armed = arm;      republish_and_release(); }
+
+led_pattern_t led_current(void) {
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    led_pattern_t p = s_pattern;
+    xSemaphoreGive(s_mux);
+    return p;
+}
 
 const char *led_pattern_name(led_pattern_t p) {
     switch (p) {
@@ -115,11 +128,18 @@ const char *led_pattern_name(led_pattern_t p) {
     }
 }
 
-void led_set_observer(void (*cb)(led_pattern_t)) { s_observer = cb; }
+void led_set_observer(void (*cb)(led_pattern_t)) {
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    s_observer = cb;
+    xSemaphoreGive(s_mux);
+}
 
 void led_pattern_tick(void) {
-    if (s_pattern != s_applied) {
-        s_applied = s_pattern;
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    led_pattern_t pattern = s_pattern;   // snapshot; the rest works off tick-owned state
+    xSemaphoreGive(s_mux);
+    if (pattern != s_applied) {
+        s_applied = pattern;
         // Breathe eases DOWN from full-on: seed the phase at its peak so a switch from SOLID doesn't
         // flash to black (breathe_brightness(0)==0) before ramping up.
         s_tick = (s_applied == LED_BREATHE) ? BREATHE_HALF_TICKS : 0;
@@ -151,6 +171,10 @@ static void led_task(void *arg) {
 }
 
 esp_err_t led_init(void) {
+    if (s_mux == NULL) {   // idempotent: don't leak the mutex if init runs twice (tests reinit)
+        s_mux = xSemaphoreCreateMutex();
+        if (s_mux == NULL) return ESP_ERR_NO_MEM;
+    }
     s_pattern = LED_OFF;
     s_applied = LED_OFF;
     s_tick    = 0;
