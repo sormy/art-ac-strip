@@ -76,10 +76,10 @@ openocd: ## start openocd against PROFILE's build dir
 erase: ## erase flash
 	$(call idf,idf.py -B $(BUILD_DIR) erase-flash)
 
-ota: ## flash over BLE instead of USB — same profile rules as `flash` (`release ota` for release; ADDRESS=)
+ota: ## flash over BLE instead of USB — same profile rules as `flash` (`release ota`; ADDRESS=, KEY=)
 	@echo ">>> ota $(PROFILE) → build + push over BLE"
 	$(call idf,idf.py -B $(BUILD_DIR) -D SDKCONFIG=$(BUILD_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(SDKCFG)" build)
-	@cd ../cli && uv run art-ac-strip $(if $(ADDRESS),-a $(ADDRESS),) ota $(ROOT)/$(BUILD_DIR)/art-ac-strip.bin
+	@uv run --script tools/ota.py $(if $(ADDRESS),-a $(ADDRESS),) $(if $(KEY),--key $(KEY),) $(BUILD_DIR)/art-ac-strip.bin
 
 clean: ## remove build outputs
 	@rm -rf .build sdkconfig sdkconfig.old

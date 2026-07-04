@@ -60,7 +60,7 @@ make flash              # flash, builds if stale  (make flash monitor = + serial
 make openocd            # OpenOCD for JTAG (or use the .vscode debug config)
 make test               # host unit tests
 make coverage           # tests + ≥95% line / 85% branch + HTML report
-make ota                # build release + push over BLE (ADDRESS=AA:BB:.. optional)
+make ota                # build release + push over BLE (ADDRESS=AA:BB:.. and KEY=<hex> optional)
 make help               # all targets
 ```
 
@@ -82,12 +82,16 @@ make release flash EXTRA_SDKCFG=sdkconfig.open     BUILD_DIR=.build/open      # 
 
 `make menuconfig` is the interactive alternative (it edits the build dir's `sdkconfig`, not the
 defaults). To push a non-default mode over BLE, give `ota` the same `EXTRA_SDKCFG=` — it builds release
-into its own per-mode dir, so no `BUILD_DIR` needed:
+into its own per-mode dir, so no `BUILD_DIR` needed. `bonded` pushes over the already-bonded link
+(pair once first); `open+hmac` needs the enrolled key as `KEY=<64 hex>`:
 
 ```sh
-make ota                                  # OTA the default bonded image
-make ota EXTRA_SDKCFG=sdkconfig.openhmac  # OTA an open+hmac image
+make ota                                            # OTA the default bonded image
+make ota EXTRA_SDKCFG=sdkconfig.openhmac KEY=<hex>  # OTA an open+hmac image (signed writes)
 ```
+
+The pusher is `tools/ota.py` — a self-contained `uv run --script` (its own `bleak`, no CLI, no
+`pip install`); run it directly for a bench push: `uv run --script tools/ota.py <image.bin>`.
 
 ## Layout
 

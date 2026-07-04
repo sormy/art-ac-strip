@@ -253,8 +253,11 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   at root. One commit, so each repo is `git init` + subdir (no `subtree split`).
 - [ ] **Per-repo `.vscode/`** — split the mixed config; pick one firmware C/C++ language server.
 - [ ] **Repoint GitHub links** to `sormy/art-ac-strip`/`-cli`/`-hass`; manifest links move to `-hass`.
-- [ ] **Standalone OTA pusher in the firmware repo** — `make ota` shells into `../cli`, which vanishes
-  after the split. Add a trimmed BLE OTA script (BEGIN/DATA/END/REBOOT + retry), no CLI dependency.
+- [x] **Standalone OTA pusher in the firmware repo (2026-07-04).** `firmware/tools/ota.py` — a
+  self-contained PEP 723 script (`uv run --script`, inline `bleak` dep, no pyproject/venv, zero CLI
+  import) driving BEGIN/DATA/END/REBOOT with the same 10× retry + open+hmac signing + reboot-confirm
+  as the CLI. `make ota` now calls it (`ADDRESS=`, `KEY=`); the `../cli` dependency is gone. API
+  verified against bleak 3.0.2. **Confirm on hardware:** a bench `make ota` completes end to end.
 - [ ] **Tag releases** — `-hass` v1.0.0 (HACS), `-cli` (PyPI), `art-ac-strip` (OTA images).
 
 ## 3. Refine docs
