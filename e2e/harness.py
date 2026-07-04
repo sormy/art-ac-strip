@@ -274,3 +274,56 @@ async def detect_mode(address: str) -> str:
             return "bonded"
     async with connect(address) as s:
         return "hmac" if s.client.services.get_characteristic(proto.CHR_COUNTER) else "open"
+
+
+@dataclass
+class Found:
+    address: str
+    name: str
+    rssi: int
+    bonded: bool | None   # advert settings-byte bit0 — a bonded-mode strip that holds a bond
+    status: int | None    # advert outlet mask, or None when adverts carry no status
+
+
+async def list_strips(timeout: float = 6.0) -> list[Found]:
+    """Passive scan for art-ac-strip advertisers, strongest RSSI first. No connection, no auth."""
+    found: dict[str, Found] = {}
+
+    async def _collect() -> None:
+        async with BleakScanner() as scanner:
+            async for dev, adv in scanner.advertisement_data():
+                name = adv.local_name or dev.name or ""
+                if not name.startswith(proto.NAME_PREFIX):
+                    continue
+                data = adv.manufacturer_data.get(proto.ADV_COMPANY_ID)
+                found[dev.address] = Found(
+                    dev.address, name, adv.rssi,
+                    bool(data[0] & 1) if data else None,
+                    proto.decode_adv_status(adv.manufacturer_data),
+                )
+
+    try:
+        await asyncio.wait_for(_collect(), timeout)
+    except asyncio.TimeoutError:
+        pass
+    return sorted(found.values(), key=lambda f: f.rssi, reverse=True)
+
+
+def _format(f: Found) -> str:
+    dots = ("·" * proto.PORTS_COUNT if f.status is None
+            else "".join("●" if on else "○" for on in proto.port_states(f.status)))
+    return f"{f.name:<22} {f.address:<18} {f.rssi:>4} dBm  {dots}{'  bonded' if f.bonded else ''}"
+
+
+async def _print_strips() -> None:
+    strips = await list_strips()
+    if not strips:
+        print("no art-ac-strip devices in range (advertising? adapter on?)")
+        return
+    for f in strips:
+        print(_format(f))
+    print(f"\nrun with:  STRIP_ADDR={strips[0].address} make smoke")
+
+
+if __name__ == "__main__":
+    asyncio.run(_print_strips())
