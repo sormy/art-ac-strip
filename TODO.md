@@ -460,14 +460,28 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   `reason=0x05` (auth failure; strip logs `enc_change failed status=7` ENOTCONN as the drop races SM) —
   ~3 connects/sec, forever, with no plugin involvement (Trusted = BlueZ-autonomous). Manual fix:
   `bluetoothctl remove <MAC>` + re-pair in-window. Auto-heal: detect the auth-fail loop (N
-  `enc_change`/connect failures in a row, or HA's connect errors), then `remove_bond()` (exists in
-  `pairing_agent.py`) and raise an HA repair/reauth issue prompting a re-pair via the button window.
-  Folds in the read-guard below: advert says bonded + link won't encrypt = the same stale-bond state.
-- [ ] **Guard the HASS read against a lost bond (strip factory-reset).** Read-initial is safe only while
-  the bond holds. If the strip is factory-reset its bond vanishes, but HASS still believes it's bonded, so
-  an encrypted read on the now-unbonded link **hangs BlueZ** (#21). Detect the mismatch — advert mode-byte
-  says bonded but the link isn't encrypted/bonded — and skip the read (re-bond via the window)
-  instead of wedging; cancel any in-flight read before unbond.
+  `enc_change`/connect failures in a row, or HA's connect errors), then `remove_bond()` (the `RemoveDevice`
+  D-Bus call, in `pairing_agent.py`) and raise an HA repair/reauth issue prompting a re-pair via the button
+  window. Folds in the read-guard below (same stale-bond state; that item's BlueZ #21 hang is the other
+  half — advert says bonded + link won't encrypt); `RemoveDevice` is the shared heal primitive.
+- [ ] **Guard the HASS read against a lost bond (strip factory-reset) — root cause is BlueZ #21, unfixed.**
+  Read-initial is safe only while the bond holds. If the strip is factory-reset its bond vanishes, but
+  BlueZ still holds the LTK + Trusted, so an encrypted **read _or subscribe_** (a CCCD `WriteValue`)
+  triggers [BlueZ #21](https://github.com/bluez/bluez/issues/21): the op needs auth → stale LTK rejected →
+  pairing fallback → strip rejects (window shut) → bluetoothd **retries the op every ~1.2 s forever** and
+  the D-Bus call **never returns** (no success, no error), wedging the `_operation_lock`
+  (`org.bluez.Error.InProgress` on every later op). #21 is **unfixed** (opened 2020 on 5.54, closed
+  not-planned/stale), and its title is *ReadValue AND WriteValue* — so subscribe-only can't dodge it (a
+  subscribe is a CCCD `WriteValue`). Fix is entirely client-side:
+  1. **Timeout every bond-gated op** (`asyncio.wait_for`) so a #21 hang becomes a caught error, not an
+     indefinite wedge — never issue a read/subscribe without one.
+  2. **On timeout/auth-fail: `Disconnect` then `RemoveDevice`** (= `remove_bond()` in `pairing_agent.py`;
+     bleak-retry-connector exposes the same as `clear_cache()`/`close_stale_connections_by_address`) — the
+     disconnect aborts the stuck ATT op via channel teardown, `RemoveDevice` clears BlueZ's stale LTK so
+     the next connect re-pairs clean instead of re-looping.
+  3. **Detect early to avoid triggering it:** advert mode-byte says bonded but the link won't encrypt / the
+     read times out → skip the read, `RemoveDevice` + raise a reauth/repair issue (re-pair via the window).
+     Cancel any in-flight read before unbond.
 - [ ] **Reevaluate HASS log levels** (currently off) — `DEBUG` noisy-only, `INFO` trace, `WARN`/`ERROR`
   by severity, per `firmware/CLAUDE.md`.
 - [ ] **Extract power-on-policy logic** out of `switch.py`/`select.py` into `power_on_policy.py` (HA
