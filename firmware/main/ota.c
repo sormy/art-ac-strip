@@ -33,7 +33,10 @@ ota_result_t ota_begin(uint32_t total_size) {
     s_part = esp_ota_get_next_update_partition(NULL);
     if (s_part == NULL) return OTA_RESULT_NO_SLOT;
     if (ota_sm_begin(&s_sm, total_size, s_part->size) != OTA_SM_OK) return OTA_RESULT_BAD_SIZE;
-    if (esp_ota_begin(s_part, total_size, &s_handle) != ESP_OK) {
+    // Passing total_size erases the whole image region up front — seconds of blocked host task that
+    // starve the radio past the supervision timeout and drop EVERY link. Sequential-writes mode
+    // erases per-sector during the (ota_sm-ordered) writes instead: many ~ms pauses, no dropouts.
+    if (esp_ota_begin(s_part, OTA_WITH_SEQUENTIAL_WRITES, &s_handle) != ESP_OK) {
         ota_sm_reset(&s_sm);
         return OTA_RESULT_FLASH;
     }

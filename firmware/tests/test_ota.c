@@ -60,6 +60,11 @@ static void test_begin_bad_size(void) {
     TT_ASSERT_EQ(ota_begin(s_part.size + 1), OTA_RESULT_BAD_SIZE);
 }
 
+static void test_begin_erases_incrementally(void) {
+    begin_ok(1024);   // an upfront full-image erase blocks the host task and drops every BLE link
+    TT_ASSERT_EQ(g_stub_ota_begin_size, (size_t)OTA_WITH_SEQUENTIAL_WRITES);
+}
+
 static void test_begin_flash_error(void) {
     reset_world();
     g_stub_ota_begin_err = ESP_FAIL;
@@ -149,6 +154,7 @@ TT_MAIN(
     TT_RUN(test_init_survives_mark_valid_error);
     TT_RUN(test_begin_no_slot);
     TT_RUN(test_begin_bad_size);
+    TT_RUN(test_begin_erases_incrementally);
     TT_RUN(test_begin_flash_error);
     TT_RUN(test_begin_ok);
     TT_RUN(test_write_without_begin);

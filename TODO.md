@@ -276,14 +276,20 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   (`ble.c:37`) and drop; the OTA link drops too → client re-`BEGIN`s → another giant erase → loops.
   Profile-independent (repros with PM off in debug), so this — **not** light sleep (release-only,
   secondary) — is the real cause. **Fixes, in order of value:**
-  1. **`esp_ota_begin(s_part, OTA_WITH_SEQUENTIAL_WRITES, &h)`** instead of `total_size` (`ota.c:36`) —
-     skips the upfront erase; IDF erases per-sector on demand during the (already in-order) writes
-     (`esp_ota_ops.c:316-325`), turning one multi-second stall into many ~tens-of-ms ones. Keep
-     `ota_sm_begin(total_size, part->size)` for the size check. One line, zero config risk. Biggest win.
-  2. **`CONFIG_SPI_FLASH_AUTO_SUSPEND=y`** (supported on C3; XIAO's Winbond W25Q32 supports
-     erase-suspend) — lets each flash erase/program suspend to service the BLE controller ISR → radio
-     keeps its events → other connections stop dropping. Essential fix for the drop symptom; verify the
-     chip is in IDF's supported set and re-test.
+  1. **DONE (2026-07-03): `esp_ota_begin(s_part, OTA_WITH_SEQUENTIAL_WRITES, &h)`** instead of
+     `total_size` — skips the upfront erase; IDF erases per-sector on demand during the (already
+     in-order) writes (`esp_ota_ops.c:316-325`), turning one multi-second stall into many ~tens-of-ms
+     ones (well under the 4 s supervision timeout). `ota_sm_begin(total_size, part->size)` still does
+     the size check. Unit-tested (`test_begin_erases_incrementally`). **Confirm on hardware:** OTA
+     completes without reconnects and a second held connection survives the flash.
+  2. **`CONFIG_SPI_FLASH_AUTO_SUSPEND=y` — NOT a config flip on this board (checked 2026-07-03).**
+     IDF's Winbond suspend allowlist contains ONLY `0xEF4017` (W25Q64) — the XIAO's W25Q32 is
+     `0xEF4016`, so the capability flag never sets and the feature silently no-ops (while costing
+     IRAM). The silicon supports suspend (75h/7Ah); Espressif just hasn't qualified it
+     (`spi_flash_chip_winbond.c:179-186`). If fix 1 alone doesn't fully settle it: (a) read the boot
+     log's detected flash chip id first (clone boards may carry a different, possibly qualified chip);
+     (b) if it's really 0xEF4016, a custom chip driver via `SPI_FLASH_OVERRIDE_CHIP_DRIVER_LIST`
+     (our component, not a toolchain patch) can whitelist it — at own risk, Espressif didn't qualify it.
   3. **Move flash writes off the host task** into a dedicated OTA writer task (ATT callback enqueues +
      returns fast; task drains to `esp_ota_write`) — keeps the host responsive to other links' ATT
      during the stream. Do after 1+2 if drops persist.

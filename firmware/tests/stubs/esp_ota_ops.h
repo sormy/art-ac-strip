@@ -9,6 +9,7 @@
 #include "esp_partition.h"
 
 #define OTA_SIZE_UNKNOWN            0xffffffffU
+#define OTA_WITH_SEQUENTIAL_WRITES  0xfffffffeU
 #define ESP_ERR_OTA_VALIDATE_FAILED 0x1503
 
 typedef uint32_t esp_ota_handle_t;
@@ -19,6 +20,7 @@ extern esp_err_t g_stub_ota_begin_err, g_stub_ota_write_err, g_stub_ota_end_err,
 extern int g_stub_ota_begin_calls, g_stub_ota_write_calls, g_stub_ota_end_calls,
            g_stub_ota_set_boot_calls, g_stub_ota_abort_calls, g_stub_ota_mark_valid_calls;
 extern size_t g_stub_ota_written;
+extern size_t g_stub_ota_begin_size;
 
 const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *start);
 esp_err_t esp_ota_begin(const esp_partition_t *p, size_t size, esp_ota_handle_t *out);

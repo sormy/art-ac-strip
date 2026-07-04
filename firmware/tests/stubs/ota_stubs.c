@@ -22,6 +22,7 @@ int g_stub_ota_set_boot_calls = 0;
 int g_stub_ota_abort_calls    = 0;
 int g_stub_ota_mark_valid_calls = 0;
 size_t g_stub_ota_written     = 0;
+size_t g_stub_ota_begin_size  = 0;
 
 const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *start) {
     (void)start;
@@ -29,8 +30,9 @@ const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *
 }
 
 esp_err_t esp_ota_begin(const esp_partition_t *p, size_t size, esp_ota_handle_t *out) {
-    (void)p; (void)size;
+    (void)p;
     g_stub_ota_begin_calls++;
+    g_stub_ota_begin_size = size;
     *out = 1;
     return g_stub_ota_begin_err;
 }
