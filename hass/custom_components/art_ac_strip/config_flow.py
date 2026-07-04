@@ -22,7 +22,6 @@ from .const import (
     CONF_PORT_COUNT,
     DOMAIN,
     NAME_PREFIX,
-    PORTS_COUNT,
 )
 from .device import StripDevice, advert_requires_bonding
 from .pairing_agent import is_bonded, remove_bond
@@ -150,7 +149,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.debug("%s: advert says bonded", address)
             if await is_bonded(address):
                 _LOGGER.info("%s: already bonded, skipping pairing", address)
-                return self._create_entry("")                 # host already holds the bond → no pairing
+                return await self._create_entry("")                 # host already holds the bond → no pairing
             return await self.async_step_confirm()            # bond now (HA registers a JW agent)
 
         device = self._device()
@@ -166,7 +165,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         _LOGGER.info("%s: detected mode %s", address, mode)
         if mode == "hmac":
             return await self.async_step_key()                # ask about / enroll a key
-        return self._create_entry("")                         # open → just add
+        return await self._create_entry("")                         # open → just add
 
     async def async_step_confirm(
         self, user_input: dict[str, Any] | None = None
@@ -186,7 +185,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
                     errors["base"] = "bond_failed"
                 else:
                     _LOGGER.info("%s: bonded", self._info.address)
-                    return self._create_entry("")
+                    return await self._create_entry("")
         return self.async_show_form(
             step_id="confirm", data_schema=vol.Schema({}), errors=errors,
             description_placeholders={"name": self._info.name},
@@ -268,7 +267,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["key"] = "invalid_key"
             else:
                 if key and not reconfiguring:
-                    return self._finish_key(key)              # setup paste → store (enrolled elsewhere)
+                    return await self._finish_key(key)              # setup paste → store (enrolled elsewhere)
                 secret = bytes.fromhex(key) if key else secrets.token_bytes(AUTH_SECRET_LEN)
                 device = self._device_for(address, name)
                 if device is None:
@@ -281,7 +280,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
                         errors["base"] = "table_full" if _is_table_full(e) else "enroll_failed"
                     else:
                         _LOGGER.info("%s: key enrolled", address)
-                        return self._finish_key(secret.hex())
+                        return await self._finish_key(secret.hex())
         key_hint = (
             "The current key is filled in — submit to keep it, or blank to enroll a new one."
             if stored
@@ -307,25 +306,40 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         assert self._info is not None
         return self._info.address, self._info.name
 
-    def _finish_key(self, key: str) -> ConfigFlowResult:
+    async def _finish_key(self, key: str) -> ConfigFlowResult:
         """Store the key: update + reload when reconfiguring, else create the entry."""
         if self.source == SOURCE_RECONFIGURE:
             entry = self._get_reconfigure_entry()
             return self.async_update_reload_and_abort(
                 entry, data={**entry.data, CONF_KEY: key}, reason="reconfigure_successful"
             )
-        return self._create_entry(key)
+        return await self._create_entry(key)
 
-    def _create_entry(self, key: str) -> ConfigFlowResult:
+    async def _create_entry(self, key: str) -> ConfigFlowResult:
         assert self._info is not None
+        count = await self._read_port_count()   # any bonding is done by now, so the info read is authorised
+        if count is None:
+            return self.async_abort(reason="cannot_read_info")   # never guess the outlet count
         return self.async_create_entry(
             title=self._info.name,
             data={
                 CONF_ADDRESS: self._info.address,
-                CONF_PORT_COUNT: PORTS_COUNT,
+                CONF_PORT_COUNT: count,
                 CONF_KEY: key,
             },
         )
+
+    async def _read_port_count(self) -> int | None:
+        """Discover the outlet count once, after any bonding. None (caller aborts) if unreadable."""
+        assert self._info is not None
+        device = self._device()
+        if device is None:
+            return None
+        try:
+            return await device.async_read_info()
+        except Exception as err:  # noqa: BLE001 — out of range / busy adapter / can't read
+            _LOGGER.warning("%s: outlet-count read failed: %r", self._info.address, err)
+            return None
 
     def _device(self) -> StripDevice | None:
         assert self._info is not None

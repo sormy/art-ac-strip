@@ -30,6 +30,7 @@ from .const import (
     BOND_TIMEOUT,
     CHR_COUNTER,
     CHR_ENROLL,
+    CHR_INFO,
     CHR_POLICY,
     CHR_PORTS,
     CONNECT_TIMEOUT,
@@ -42,9 +43,7 @@ from .const import (
     OP_PORT_ON,
     OP_PORT_TOGGLE,
     OP_TIMEOUT,
-    PORTS_COUNT,
     READ_TIMEOUT,
-    STATUS_LEN,
 )
 from .pairing_agent import just_works_agent
 
@@ -83,7 +82,8 @@ class StripDevice:
         self.mask: int | None = None
         self.policy: PowerOnPolicy | None = None
         self.advert_has_status: bool | None = None   # None: no advert yet; True/False: adverts carry status (False = ADV_STATUS_BYTE=n)
-        self.port_count = PORTS_COUNT   # from config (CONF_PORT_COUNT); sizes the wire decoders
+        self.port_count: int | None = None   # unknown until read from `info` at setup; then sizes the wire decoders
+        self._advert_status_warned = False   # warn once if the advert can't carry status for every outlet
         self._callbacks: list[Callable[[], None]] = []
         self._operation_lock = asyncio.Lock()   # serialises whole operations
         self._connect_lock = asyncio.Lock()     # serialises connection setup
@@ -97,7 +97,7 @@ class StripDevice:
 
     @property
     def _mask_all(self) -> int:
-        return (1 << self.port_count) - 1
+        return (1 << self.port_count) - 1 if self.port_count else 0   # 0 while the count is unknown
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -138,7 +138,7 @@ class StripDevice:
         Bound by the payload too: a config port_count past what the (shorter) payload carries leaves the
         extra ports out — those selects read unknown rather than IndexError on a config/firmware mismatch.
         """
-        n = min(self.port_count, max(0, (len(data) - 1) * 4))
+        n = min(self.port_count or 0, max(0, (len(data) - 1) * 4))
         self.policy = PowerOnPolicy(
             system=data[0],
             per_port=[(data[1 + i // 4] >> ((i % 4) * 2)) & 0x3 for i in range(n)],
@@ -151,15 +151,26 @@ class StripDevice:
     def update_advertisement(
         self, ble_device: BLEDevice, manufacturer_data: dict[int, bytes]
     ) -> None:
-        """Refresh the BLE handle and state from an advert: byte 0 = security mode, bytes 1-2 = status."""
+        """Refresh the BLE handle and state from an advert: byte 0 = security mode, bytes 1.. = ceil(N/8) status."""
         self._ble_device = ble_device
         data = manufacturer_data.get(ADV_COMPANY_ID)
         _LOGGER.debug("%s: advert rx — mfg=%s", self.address, data.hex() if data else "none")
-        if data is None:
-            return
-        if len(data) >= 1 + STATUS_LEN:
+        if data is None or self.port_count is None:
+            return   # no mfg data, or the count isn't discovered yet (runtime always has it by setup)
+        status_bytes = len(data) - 1
+        needed = (self.port_count + 7) // 8   # ceil(N/8) bytes cover every outlet
+        if status_bytes >= needed:
             self.advert_has_status = True
-            self._set_mask(int.from_bytes(data[1:1 + STATUS_LEN], "little") & self._mask_all)
+            self._set_mask(int.from_bytes(data[1:], "little") & self._mask_all)
+        elif status_bytes:
+            # Advert too narrow for this outlet count (>16 outlets can't fit the budget) — read over the link.
+            if not self._advert_status_warned:
+                _LOGGER.warning(
+                    "%s: advert carries %d status byte(s) but %d outlets need %d — using the connection instead",
+                    self.address, status_bytes, self.port_count, needed,
+                )
+                self._advert_status_warned = True
+            self.advert_has_status = False
         elif self.advert_has_status is None:
             self.advert_has_status = False   # status-less advert before any with status ⇒ ADV_STATUS_BYTE=n
 
@@ -299,6 +310,26 @@ class StripDevice:
             finally:
                 await self._async_disconnect()   # probe only — never hold the link into runtime
 
+    async def async_read_info(self) -> int:
+        """Read the outlet count from the `info` char (one-shot: connect, read, disconnect).
+
+        Called once during the config flow so entities and wire codecs size to the actual strip,
+        1..255. Bonded strips gate the read, so this runs after the bond (or when already bonded).
+        """
+        _LOGGER.debug("%s: reading outlet count", self.address)
+        async with self._operation_lock:
+            try:
+                async with asyncio.timeout(CONNECT_TIMEOUT):
+                    client = await self._ensure_connected()
+                    raw = bytes(await client.read_gatt_char(CHR_INFO))
+                if len(raw) < 2:
+                    raise BleakError(f"info char returned {len(raw)} bytes")   # no count to trust
+                self.port_count = raw[1]
+                _LOGGER.info("%s: %d outlets", self.address, self.port_count)
+                return raw[1]
+            finally:
+                await self._async_disconnect()   # probe only — never hold the link into runtime
+
     async def async_bond(self) -> None:
         """Bond with a `bonded` strip, HA-natively.
 
@@ -385,6 +416,7 @@ class StripDevice:
 
     async def _write_policy(self, system: int, per_port: list[int]) -> None:
         """Write power-on policies, bit-packed; apply the known result locally (the notify reconciles)."""
+        assert self.port_count is not None   # set at setup, before any runtime operation
         _LOGGER.debug("%s: writing policy system=%d per_port=%s", self.address, system, per_port)
         packed = bytearray(1 + (self.port_count + 3) // 4)
         packed[0] = system

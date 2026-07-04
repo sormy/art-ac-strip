@@ -46,7 +46,8 @@
       "no_devices_found": "No art-ac-strip found nearby. Power it on, bring it in range, and try again.",
       "reauth_successful": "Re-authentication was successful.",
       "reconfigure_successful": "Re-paired successfully.",
-      "nothing_to_reconfigure": "Nothing to reconfigure — this strip has no key or bond to re-establish."
+      "nothing_to_reconfigure": "Nothing to reconfigure — this strip has no key or bond to re-establish.",
+      "cannot_read_info": "Connected, but couldn't read the outlet count. Bring the strip closer and try again."
     }
   }
 }

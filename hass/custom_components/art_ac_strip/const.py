@@ -15,9 +15,6 @@ CONF_PORT_COUNT: Final = "port_count"
 # open+hmac-cmd secret as hex; empty/unset for bonding/open strips (no handshake).
 CONF_KEY: Final = "key"
 
-PORTS_COUNT: Final = 6
-PORTS_MASK_ALL: Final = (1 << PORTS_COUNT) - 1
-STATUS_LEN: Final = 2   # fixed 16-bit LE status mask (advert + ports char), N-independent
 
 # Custom service: base d05e0000-..., the slot byte at offset 12 selects the characteristic.
 CHR_PORTS: Final = "d05e0002-d055-4d05-e000-d055e6d055e6"

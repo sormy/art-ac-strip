@@ -22,7 +22,7 @@ async def async_setup_entry(
 ) -> None:
     """Set up the outlet switches."""
     device = entry.runtime_data
-    async_add_entities(OutletSwitch(device, port) for port in range(device.port_count))
+    async_add_entities(OutletSwitch(device, port) for port in range(device.port_count or 0))
 
 
 class OutletSwitch(SwitchEntity):

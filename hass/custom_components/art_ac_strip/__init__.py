@@ -17,7 +17,6 @@ from .const import (
     CONF_PORT_COUNT,
     POLICY_POLL_INTERVAL,
     POLICY_RETRY_INTERVAL,
-    PORTS_COUNT,
     STATUS_ADVERT_GRACE,
 )
 from .device import StripDevice
@@ -35,7 +34,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> boo
     address: str = entry.data[CONF_ADDRESS]
     _LOGGER.info(
         "%s: setting up '%s' (port_count=%d, key=%s)", address, entry.title,
-        entry.data.get(CONF_PORT_COUNT, PORTS_COUNT), "yes" if entry.data.get(CONF_KEY) else "no",
+        entry.data[CONF_PORT_COUNT], "yes" if entry.data.get(CONF_KEY) else "no",
     )
     ble_device = bluetooth.async_ble_device_from_address(hass, address, connectable=True)
     if not ble_device:
@@ -43,7 +42,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> boo
 
     key_hex: str = entry.data.get(CONF_KEY) or ""
     device = StripDevice(ble_device, entry.title, bytes.fromhex(key_hex) if key_hex else None)
-    device.port_count = entry.data.get(CONF_PORT_COUNT, PORTS_COUNT)
+    device.port_count = entry.data[CONF_PORT_COUNT]   # discovered once at config-flow, persisted in the entry
     entry.runtime_data = device
 
     @callback

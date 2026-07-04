@@ -16,11 +16,17 @@ from custom_components.art_ac_strip.const import (
     CONF_KEY,
     CONF_PORT_COUNT,
     DOMAIN,
-    PORTS_COUNT,
 )
 from tests.helpers import ADDRESS, NAME, service_info
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
+
+
+@pytest.fixture(autouse=True)
+def _mock_read_info():
+    """Every add discovers the outlet count after bonding — mock the device read to a 6-outlet strip."""
+    with patch.object(config_flow.StripDevice, "async_read_info", AsyncMock(return_value=6)):
+        yield
 
 
 def _ble(present: bool = True):
@@ -79,7 +85,23 @@ async def test_discovery_open_adds_on_confirm(hass: HomeAssistant, enable_blueto
     result = await _discover(hass, mode="open")               # confirm → no key, no bond → add
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == NAME
-    assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: PORTS_COUNT, CONF_KEY: ""}
+    assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: ""}
+
+
+async def test_add_aborts_when_outlet_count_unreadable(hass: HomeAssistant, enable_bluetooth) -> None:
+    # The count is never guessed: an unreadable info char aborts the add rather than fabricate a default.
+    with patch.object(config_flow.StripDevice, "async_read_info", AsyncMock(side_effect=Exception("no info"))):
+        result = await _discover(hass, mode="open")
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "cannot_read_info"
+
+
+async def test_read_port_count_none_without_device(hass: HomeAssistant, enable_bluetooth) -> None:
+    flow = config_flow.ArtAcStripConfigFlow()
+    flow.hass = hass
+    flow._info = service_info()
+    with _ble(present=False):                     # can't reach the strip → no count, caller aborts
+        assert await flow._read_port_count() is None
 
 
 async def test_discovery_bonding_shows_bond_dialog(hass: HomeAssistant, enable_bluetooth) -> None:
@@ -96,7 +118,7 @@ async def test_discovery_bonding_already_bonded_skips_pairing(
     # Host already holds the bond → plain confirm → add, no bond dialog.
     result = await _discover(hass, mode="bonding", bonded=True)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: PORTS_COUNT, CONF_KEY: ""}
+    assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: ""}
 
 
 async def test_confirm_bonds_then_adds(hass: HomeAssistant, enable_bluetooth) -> None:
@@ -104,7 +126,7 @@ async def test_confirm_bonds_then_adds(hass: HomeAssistant, enable_bluetooth) ->
     with _ble(), patch.object(config_flow.StripDevice, "async_bond", AsyncMock()) as bond:
         result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: PORTS_COUNT, CONF_KEY: ""}
+    assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: ""}
     bond.assert_awaited_once()
 
 
@@ -166,9 +188,10 @@ async def test_discovery_aborts_if_configured(hass: HomeAssistant, enable_blueto
 async def test_hmac_paste_key_creates_entry(hass: HomeAssistant, enable_bluetooth) -> None:
     result = await _discover(hass, mode="hmac")
     key = "ab" * 32
-    result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_KEY: key})
+    with _ble():                                  # creating the entry reads the outlet count over a connection
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_KEY: key})
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: PORTS_COUNT, CONF_KEY: key}
+    assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: key}
 
 
 async def test_hmac_invalid_key_shows_error(hass: HomeAssistant, enable_bluetooth) -> None:
@@ -263,7 +286,7 @@ async def test_reauth_rejects_invalid_key(hass: HomeAssistant) -> None:
 def _entry(hass, *, key: str) -> MockConfigEntry:
     entry = MockConfigEntry(
         domain=DOMAIN, unique_id=ADDRESS, title=NAME,
-        data={CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: PORTS_COUNT, CONF_KEY: key},
+        data={CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: key},
     )
     entry.add_to_hass(hass)
     return entry

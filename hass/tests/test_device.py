@@ -59,6 +59,8 @@ class FakeClient:
     async def read_gatt_char(self, uuid: str) -> bytes:
         if uuid == const.CHR_COUNTER and self._counter is not None:
             return self._counter.to_bytes(const.COUNTER_LEN, "little")
+        if uuid == const.CHR_INFO:
+            return bytes([1, 6])   # [version][port_count]
         if uuid == const.CHR_POLICY:
             return self._policy
         return bytes([self._status])
@@ -77,7 +79,9 @@ class FakeClient:
 
 @pytest.fixture
 def dev() -> StripDevice:
-    return StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")
+    d = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")
+    d.port_count = 6   # a discovered 6-outlet strip (setup applies this from the entry)
+    return d
 
 
 def adv(mask: int | None, bonding: int = 0) -> dict[int, bytes]:
@@ -105,7 +109,15 @@ def test_advertisement_sets_mask_and_fires_callback(dev: StripDevice) -> None:
 
 def test_advertisement_masks_high_bits(dev: StripDevice) -> None:
     dev.update_advertisement(FakeBLEDevice(), adv(0xFF))
-    assert dev.mask == const.PORTS_MASK_ALL
+    assert dev.mask == 0x3F   # clamped to the 6 outlets
+
+
+def test_advert_too_narrow_falls_back_to_notify(dev: StripDevice, caplog) -> None:
+    dev.port_count = 20   # needs ceil(20/8)=3 status bytes; a 2-byte advert can't cover it
+    dev.update_advertisement(FakeBLEDevice(), adv(0b101))
+    assert dev.advert_has_status is False   # ignore the partial advert, read over the connection
+    assert dev.mask is None
+    assert "using the connection instead" in caplog.text
 
 
 def test_advertisement_without_company_id_keeps_mask(dev: StripDevice) -> None:
@@ -183,7 +195,7 @@ async def test_toggle_payload(dev, fake_connect) -> None:
 
 
 async def test_all_on_payload(dev, fake_connect) -> None:
-    fake_connect(const.PORTS_MASK_ALL)
+    fake_connect(0x3F)
     await dev.all_on()
     assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_ON, 0, 0])
 
@@ -194,9 +206,32 @@ async def test_all_off_payload(dev, fake_connect) -> None:
     assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_OFF, 0, 0])
 
 
-def test_default_port_count(dev: StripDevice) -> None:
-    assert dev.port_count == const.PORTS_COUNT
+def test_port_count_unknown_until_set() -> None:
+    dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")
+    assert dev.port_count is None   # never fabricated — read from the info char at setup
     assert dev.policy is None
+
+
+async def test_read_info_returns_outlet_count(monkeypatch) -> None:
+    client = FakeClient(0)
+    patch_connect(monkeypatch, client)
+    dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")
+    assert await dev.async_read_info() == 6
+    assert dev.port_count == 6
+
+
+async def test_read_info_raises_on_short_payload(monkeypatch) -> None:
+    client = FakeClient(0)
+
+    async def _short(_uuid: str) -> bytes:
+        return b"\x01"   # version only, no count → never trust it
+
+    monkeypatch.setattr(client, "read_gatt_char", _short)
+    patch_connect(monkeypatch, client)
+    dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")
+    with pytest.raises(BleakError):
+        await dev.async_read_info()
+    assert dev.port_count is None
 
 
 def patch_connect(monkeypatch, client: FakeClient) -> None:

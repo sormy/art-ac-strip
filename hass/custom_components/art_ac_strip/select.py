@@ -27,7 +27,7 @@ async def async_setup_entry(
     """Set up the power-on policy selects."""
     device = entry.runtime_data
     entities: list[SelectEntity] = [SystemPolicySelect(device)]
-    entities += [PortPolicySelect(device, port) for port in range(device.port_count)]
+    entities += [PortPolicySelect(device, port) for port in range(device.port_count or 0)]
     async_add_entities(entities)
 
 
