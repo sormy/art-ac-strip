@@ -364,8 +364,12 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   two-connection OTA test needs a real image + a second adapter/proxy; (3) run the whole thing on
   hardware and iterate (authored blind — never executed against a strip). Independent of the CLI — its
   own `wire.py` re-implements the BLE.md contract (black-box second implementation).
-- [ ] **Replace `open+hmac` with connection-level (session) auth — lean the read/write protocol.**
-  Goal: authenticate **once per connection** via a challenge-response handshake, then trust the
+- [ ] **(Low priority) `open+hmac-conn` — connection-level (session) auth to lean the read/write protocol.**
+  Naming (agreed 2026-07-04): today's per-command mode becomes **`open+hmac-cmd`** and this session-auth
+  mode is **`open+hmac-conn`** — same `open+hmac-` family (plaintext link + enrolled-secret table), split
+  by what's authenticated (each command vs the connection). Rename of the shipping mode
+  (`sdkconfig.openhmac`, the `"hmac"` mode string in e2e/CLI/HASS detection, docs) rides in with THIS CR,
+  not before. Goal: authenticate **once per connection** via a challenge-response handshake, then trust the
   connection for its lifetime, so `ports`/`policy`/`ota_*` writes go back to **bare bytes** (no
   per-message `counter(8)‖tag(16)` wrap) and OTA chunks lose the +24 B/chunk overhead — "all the
   fuckery in one place." Reuse the `enroll` window + secret table as-is (shared secret, roams across
