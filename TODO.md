@@ -77,9 +77,10 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   shut it, terminate an out-of-window pair; `enc_change` is now log-only. **Confirm on hardware:** a
   reconnect with the window CLOSED connects + controls; firmware log shows `enc_change ok` and NO
   `pairing … status=0` on reconnect.
-- [ ] **HASS read-fallback if the initial notify push is dropped.** Defense-in-depth: if
-  `_event.wait()` times out once, read the (now-subscribed, encrypted) char once before disconnecting —
-  so a dropped push can't churn the link even if some BlueZ version still races.
+- [x] **HASS read-fallback if the initial notify push is dropped — MOOT (superseded 2026-07-04).** The
+  notify-load contract change already made HASS **read** the initial value and use notify for changes
+  only, so there's no initial-notify-push to wait on or drop — this defense-in-depth is now the default
+  path.
 - [x] **RPA reconnect — the retracted "fix" was later built properly; CONFIRMED on iOS.** The original
   claim (a stray `ble_hs_pvcy_set_resolve_enabled(1)` in `on_sync`) was rightly retracted — it resolved
   nothing, and the dev Mac connects **public** (`type 0`), so Mac testing never exercised RPA at all. RPA
@@ -245,7 +246,7 @@ The items below are the gaps found, most-severe first.
   benign, but it's the one place missing the cross-task discipline `ports.c` applies to the mask (its
   `s_mux`). A small lock or an atomic snapshot would align it. `s_last_state`/`s_system_policy` are
   fine (single-writer or scalar).
-- [ ] **(Code org) `ble.c` is a 953-line monolith (~10 responsibilities, 5× the next module).** GATT
+- [ ] **(Code org) `ble.c` is a 1131-line monolith (~10 responsibilities, ~5× the next module).** GATT
   access callbacks, connection registry, subscription/notify fan-out, advertising, GAP events,
   pairing-window/bonding, security gating, HMAC unwrap, LED forwarding, host lifecycle — all in one
   file. Per `firmware/CLAUDE.md` (merge-by-default) most of it is cohesive "BLE peripheral" glue and
@@ -311,8 +312,10 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 
 ## Backlog (after the wrap-up)
 
-- [ ] **OTA unreliable — needs reconnects, drops OTHER connections mid-update. ROOT CAUSE FOUND
-  (source read, 2026-07-01).** All flash I/O runs **synchronously on the NimBLE host task**, and
+- [?] **OTA unreliable — primary fix (fix 1) SHIPPED, awaiting hardware confirm.** Root cause found
+  (source read, 2026-07-01); fix 1 below (`OTA_WITH_SEQUENTIAL_WRITES`) landed 2026-07-03 and is
+  unit-tested — fixes 2–4 are conditional (only if drops persist on the bench). All flash I/O runs
+  **synchronously on the NimBLE host task**, and
   `ota_begin()` passes the client's `total_size` to `esp_ota_begin()`, which does a **single blocking
   erase of the whole image region up front** (`esp_ota_ops.c:191-199` →
   `esp_partition_erase_range(0, ALIGN_UP(size, 4K))`). A ~1–1.5 MB image = hundreds of 4 KB sector
@@ -447,9 +450,9 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   link carries no subscriptions and other-client changes are missed exactly while connected (policy up
   to 300 s stale). Implementation: subscribe after `_ensure_connected` on the RAW client
   (`read_gatt_char` + `start_notify` direct, or a post-connect task) — calling `async_load_*` from
-  inside `_execute`'s connect path deadlocks on `_operation_lock`. **Do after the CCCD/bond-pool fix:**
-  every bonded reconnect+subscribe writes CCCD to NVS (~12 writes/hr at 30 s link cycles), which feeds
-  the NVS-churn item and the `MAX_CCCDS=8` overflow that silently kills bond persists.
+  inside `_execute`'s connect path deadlocks on `_operation_lock`. **Prereq now met (2026-07-04):** the
+  CCCD/bond-pool fix shipped (same-value dedup + `MAX_CCCDS=24` + `store_status_cb` eviction), so this is
+  unblocked — the every-reconnect CCCD write no longer churns NVS or risks the silent bond-persist loss.
 - [ ] **HASS: auto-heal a stale BlueZ bond — observed live as a reconnect STORM (2026-07-03).** When the
   strip loses its side of the bond (factory reset; or pre-fix silent non-persist + reboot) while BlueZ
   keeps LTK + Trusted, BlueZ auto-connects on every advert, encryption fails, link drops
