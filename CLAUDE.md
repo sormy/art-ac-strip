@@ -25,8 +25,9 @@ ruleset, everywhere.
   OOP — a struct/class owning its state and the functions over it (like `ports_sm`) — when they share
   state. Merge rather than over-split — favor deep, general-purpose modules over many shallow ones
   (Ousterhout).
-- Write modules to lift cleanly into a sibling project — keep them generic and dependency-light so a
-  layer like bonding-auth copies over as-is, as long as staying generic doesn't bloat them. Exception:
+- Design modules independent, generic, and reusable — decoupled from the app so they drop into another
+  host as-is, not just a sibling project: bonding-auth should lift into any NimBLE stack, the HMAC signer
+  into any project that needs it. Push genericity until it would bloat the module, no further. Exception:
   small standalone scripts, where atomic and dependency-free wins.
 - Reject input, don't clamp. Return errors, don't panic. No silent failures — propagate and terminate
   at the top; roll state back rather than report a lie.
