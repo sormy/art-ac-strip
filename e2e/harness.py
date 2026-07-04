@@ -24,6 +24,9 @@ CHR_DEBUG = proto.CHR_DEBUG
 PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (10000)
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)
 
+SECRET = bytes(range(1, 33))          # the suite's known 32-byte hmac key
+SECRET_B = bytes(range(100, 132))     # a second distinct key
+
 
 @dataclass(frozen=True)
 class State:
@@ -143,6 +146,7 @@ class Strip:
     def __init__(self, client: BleakClient) -> None:
         self._c = client
         self.debug = DebugChannel(client)
+        self.counter = 0   # next replay counter to sign with (open+hmac)
 
     async def start_logs(self) -> LogSink:
         sink = LogSink(self._c)
@@ -181,6 +185,25 @@ class Strip:
             cb(proto.decode_status(bytes(data)))
 
         await self._c.start_notify(proto.CHR_PORTS, on)
+
+    # ---- open+hmac -----------------------------------------------------------
+
+    async def read_counter(self) -> int:
+        return proto.decode_counter(bytes(await self._c.read_gatt_char(proto.CHR_COUNTER)))
+
+    async def sync_counter(self) -> None:
+        """Resync to just past the strip's honoured counter — after enroll or a reboot."""
+        self.counter = await self.read_counter() + 1
+
+    async def enroll(self, secret: bytes) -> None:
+        await self._c.write_gatt_char(proto.CHR_ENROLL, secret, response=True)
+
+    async def signed_ports(self, secret: bytes, command: bytes, counter: int | None = None) -> None:
+        """Signed control write. Uses (and advances) self.counter unless one is pinned (replay tests)."""
+        c = self.counter if counter is None else counter
+        await self._c.write_gatt_char(proto.CHR_PORTS, proto.sign_command(secret, c, command), response=True)
+        if counter is None:
+            self.counter = c + 1
 
 
 @asynccontextmanager

@@ -13,7 +13,7 @@ from bleak.exc import BleakError
 
 import hostbt
 import wire as proto
-from harness import Strip, find
+from harness import Strip, connect, find
 
 pytestmark = pytest.mark.regression
 
@@ -64,6 +64,22 @@ async def test_reconnect_restores_does_not_repair(bonded_strip, strip_addr):
         await logs.wait_since(mark, r"enc_change conn=\d+ bonded=1 ok \(restored\)", timeout=15)
     logs.assert_never_since(mark, r"\(new bond\)")      # it restored — it did NOT re-pair
     logs.assert_never_since(mark, r"store write failed")  # and nothing silently failed to persist
+
+
+# store_entry_unchanged — NimBLE re-persists identical CCCD/CSFC entries on every bonded reconnect
+# (delete + rewrite, no same-value check), so each reconnect used to burn a flash write. The dedup must
+# skip them: a genuine descriptor write logs "descriptor persisted"; a restore of an unchanged one must
+# not. Establish subscriptions on the bond, mark, reconnect — no persist line may appear.
+@pytest.mark.bonded
+@pytest.mark.destructive
+async def test_reconnect_does_not_rewrite_unchanged_cccd(bonded_strip, strip_addr):
+    logs = await bonded_strip.start_logs()   # this subscribe writes the logs CCCD once (pre-mark)
+    await asyncio.sleep(1.0)                  # drain the pairing backlog
+    mark = logs.mark()
+    async with connect(strip_addr) as s2:     # bonded reconnect: restores CCCDs with identical values
+        await s2.read_info()                  # force encryption → the store re-syncs the restored entries
+        await asyncio.sleep(1.5)
+    logs.assert_never_since(mark, r"descriptor persisted")   # all unchanged → deduped, zero flash writes
 
 
 # 1d808bf — a full store pool made the key persist fail silently: paired live, stranger after reboot.

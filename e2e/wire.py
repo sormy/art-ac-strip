@@ -7,6 +7,8 @@ step with BLE.md.
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 from dataclasses import dataclass
 from enum import IntEnum
 
@@ -29,6 +31,12 @@ ADV_COMPANY_ID = 0xFFFF
 INFO_LEN   = 2
 STATUS_LEN = 2
 POLICY_LEN = 1 + (PORTS_COUNT + 3) // 4
+
+# open+hmac signed writes: command ‖ counter(8 B LE) ‖ HMAC-SHA256(secret, command‖counter)[:16].
+AUTH_SECRET_LEN = 32
+AUTH_TAG_LEN = 16
+COUNTER_LEN = 8
+AUTH_MAX_SECRETS = 6   # CONFIG default; the 7th enrollment evicts the oldest
 
 
 class PortPowerOnPolicy(IntEnum):
@@ -108,3 +116,14 @@ def decode_adv_status(manufacturer_data: dict[int, bytes]) -> int | None:
     if not data or len(data) < 1 + STATUS_LEN:
         return None
     return int.from_bytes(data[1:1 + STATUS_LEN], "little") & PORTS_MASK_ALL
+
+
+def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:
+    body = command + counter.to_bytes(COUNTER_LEN, "little")
+    return body + hmac.new(secret, body, hashlib.sha256).digest()[:AUTH_TAG_LEN]
+
+
+def decode_counter(buf: bytes) -> int:
+    if len(buf) != COUNTER_LEN:
+        raise WireError(f"counter: {len(buf)} B")
+    return int.from_bytes(buf, "little")

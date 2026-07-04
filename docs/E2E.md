@@ -33,11 +33,11 @@ radio. Two layers:
 
 ### State reporting
 
-- [ ] **Advertised status** — relay state reads from the advert with no connection (scan only)
+- [ ] **Advertised status** — relay state reads from the advert with no connection (scan only) **[auto]**
 - [ ] **Notify** — subscribe, then flip from CLI / HA / button → a notification arrives **[auto]**
 - [ ] **External change** — flip from client A → client B and the advert reflect it
-- [ ] **Private status (`CONFIG_APP_ADV_STATUS_BYTE=n`)** — no status in the advert; CLI `status`
-      reads it, `subscribe` streams it, and HA still tracks switches (pull within ~10 s)
+- [ ] **Private status (`CONFIG_APP_ADV_STATUS_BYTE=n`)** — no status in the advert whatever the
+      outlets do; delivery falls to the notify channel **[auto]** (that CLI/HA still track it: manual)
 
 ### Power-on policy
 
@@ -75,27 +75,28 @@ flash). Run these by hand for a release; push with `art-ac-strip update <ADDR> <
 
 No auth; intentionally wide open. Bench / trusted environments only.
 
-- [ ] **No-auth control** — any client connects and flips outlets, no key / pairing / prompt
-- [ ] **Reads open** — status / defaults / device info readable by anyone
+- [ ] **No-auth control** — any client connects and flips outlets, no key / pairing / prompt **[auto]**
+- [ ] **Reads open** — status / defaults / device info readable by anyone **[auto]**
+- [ ] **Nothing stored** — the strip reports zero bonds; open builds bond nothing **[auto]**
 - [ ] **No pairing** — connecting never raises a pairing or confirm dialog
 - [ ] **Through a proxy** — works via an ESPHome Bluetooth proxy
-- [ ] **Roams / reconnects** — works across adapters and after reboot, no re-pair (nothing stored)
+- [ ] **Roams / reconnects** — works across adapters and after reboot, no re-pair (nothing stored) **[auto]**
 
 ### `open+hmac` (opt-in)
 
 Open reads; control writes carry `command ‖ counter ‖ HMAC-SHA256(key, command‖counter)`; keys
 enrolled in the window; monotonic counter for replay protection.
 
-- [ ] **Reads open** — status / defaults / counter readable with no key
-- [ ] **No / wrong key → no control** — unsigned or wrong-key write → rejected, no outlet change
-- [ ] **Correct key → control** — signed command from the enrolled key flips outlets
-- [ ] **Enroll in window** — hold the button, enroll a key → stored; control works after
-- [ ] **No enroll outside window** — enroll with the window shut → rejected
-- [ ] **Key persists** — strip reboot → key retained; control works without re-enroll
-- [ ] **Second key** — enroll another key in a new window → both keys control
-- [ ] **Table full** — enroll past the key-table limit → rejected, or oldest evicted (per build)
-- [ ] **Replay rejected** — resend an accepted signed command (same counter) → rejected
-- [ ] **Counter resync** — after a strip reboot, client reads the counter, resyncs, control works
+- [ ] **Reads open** — status / defaults / counter readable with no key **[auto]**
+- [ ] **No / wrong key → no control** — unsigned or wrong-key write → rejected, no outlet change **[auto]**
+- [ ] **Correct key → control** — signed command from the enrolled key flips outlets **[auto]**
+- [ ] **Enroll in window** — hold the button, enroll a key → stored; control works after **[auto]**
+- [ ] **No enroll outside window** — enroll with the window shut → rejected **[auto]**
+- [ ] **Key persists** — strip reboot → key retained; control works without re-enroll **[auto]**
+- [ ] **Second key** — enroll another key in a new window → both keys control **[auto]**
+- [ ] **Table full** — enroll past the key-table limit → rejected, or oldest evicted (per build) **[auto]**
+- [ ] **Replay rejected** — resend an accepted signed command (same counter) → rejected **[auto]**
+- [ ] **Counter resync** — after a strip reboot, client reads the counter, resyncs, control works **[auto]**
 - [ ] **Roams** — control works via an ESPHome proxy and whichever adapter HA picks
 - [ ] **(HA) Reconfigure re-enrolls the key** — factory-reset the strip (wipes the key table) →
       control fails → **⋮ → Reconfigure**, open window, submit → re-enrolls the stored key with **no
@@ -119,6 +120,8 @@ Encrypted link; control gated by the button window. OTA is gated like any contro
       window stays open (only a NEW bond closes it) **[auto]**
 - [ ] **Notify alive after reconnect** — bonded client reconnects, flip from elsewhere → notify still
       arrives (no re-subscribe) **[auto]**
+- [ ] **No NVS churn on reconnect** — a bonded reconnect restores CCCDs without re-writing the
+      unchanged ones to flash (regression `store_entry_unchanged`) **[auto]**
 - [ ] **Remove device clears bond** — remove the device in HA → host bond gone (re-add is clean, no
       `make unbond`)
 - [ ] **Window timeout** — open window, wait 60 s without pairing → LED off, no bond

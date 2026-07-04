@@ -1025,6 +1025,8 @@ static int store_write(int obj_type, const union ble_store_value *val) {
         ESP_LOGW(TAG, "store write failed obj_type=%d rc=%d", obj_type, rc);
         return rc;
     }
+    if (obj_type == BLE_STORE_OBJ_TYPE_CCCD || obj_type == BLE_STORE_OBJ_TYPE_CSFC)
+        ESP_LOGI(TAG, "descriptor persisted obj_type=%d", obj_type);   // a genuine flash write, not a dedup skip
     if (obj_type == BLE_STORE_OBJ_TYPE_OUR_SEC || obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC) {
         s_bond_persisted = true;
 #if APP_BLE_ENROLLMENT_WINDOW

@@ -14,7 +14,7 @@ import pytest
 import pytest_asyncio
 
 import hostbt
-from harness import connect, detect_mode, factory_reset
+from harness import SECRET, connect, detect_mode, factory_reset
 
 MODES = ("open", "hmac", "bonded")
 _MODE_CACHE: dict[str, str] = {}
@@ -113,6 +113,21 @@ async def bonded_strip(request: pytest.FixtureRequest, strip_addr: str):
         await hostbt.pair_in_window(s)
         yield s
     await hostbt.forget(strip_addr)
+
+
+@pytest_asyncio.fixture
+async def enrolled_strip(request: pytest.FixtureRequest, strip_addr: str):
+    """An open+hmac strip with SECRET enrolled and the counter synced. Destructive (persists a secret).
+
+    Re-enrolling the same key is a firmware no-op, so re-runs don't grow the table.
+    """
+    if not request.config.getoption("--destructive"):
+        pytest.skip("enrolls a key — pass --destructive")
+    async with connect(strip_addr) as s:
+        await s.debug.open_window()
+        await s.enroll(SECRET)
+        await s.sync_counter()
+        yield s
 
 
 @pytest_asyncio.fixture
