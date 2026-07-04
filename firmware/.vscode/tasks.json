@@ -1,6 +1,6 @@
 {
     "version": "2.0.0",
-    "options": { "cwd": "${workspaceFolder}/firmware" },
+    "options": { "cwd": "${workspaceFolder}" },
     "tasks": [
         {
             "label": "build (debug)",

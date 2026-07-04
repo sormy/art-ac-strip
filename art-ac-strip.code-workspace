@@ -1,0 +1,32 @@
+{
+    "folders": [
+        { "name": "firmware", "path": "firmware" },
+        { "name": "cli", "path": "cli" },
+        { "name": "hass", "path": "hass" },
+        { "name": "e2e", "path": "e2e" }
+    ],
+    "settings": {
+        "files.exclude": {
+            "**/.toolchain": true,
+            "**/.build": true,
+            "**/.venv": true,
+            "**/__pycache__": true,
+            "**/.pytest_cache": true,
+            "**/.ruff_cache": true,
+            "**/*.egg-info": true,
+            "**/*.elf": true,
+            "**/*.bin": true,
+            "**/*.map": true,
+            "**/sdkconfig": true,
+            "**/sdkconfig.old": true
+        },
+        "files.associations": { "*.h": "c" }
+    },
+    "extensions": {
+        "recommendations": [
+            "ms-vscode.cpptools",
+            "ms-python.python",
+            "ms-python.vscode-pylance"
+        ]
+    }
+}

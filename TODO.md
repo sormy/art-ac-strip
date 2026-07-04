@@ -284,11 +284,25 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 - [ ] **Forward-compat review** before freezing. Past 16 ⇒ expander + byte arrays + MTU; bump `info`
   version then.
 
-## 2. Split the monorepo and author the three repos
+## 2. Split the monorepo — RECONSIDERED 2026-07-04: likely keep it
 
-- [ ] **Split into `art-ac-strip` / `-cli` / `-hass`** — `-hass` needs `custom_components/` + `hacs.json`
-  at root. One commit, so each repo is `git init` + subdir (no `subtree split`).
-- [ ] **Per-repo `.vscode/`** — split the mixed config; pick one firmware C/C++ language server.
+The split's primary driver was VSCode Python-vs-C autocomplete scoping — now solved **without splitting**
+by a committed multi-root workspace (`.vscode` item below). HACS is the only genuine split-forcer, and it's
+a *distribution* problem (the integration must sit at a repo root), fixable with a generated `-hass` mirror
+rather than fragmenting dev — symlinks don't work
+([HACS #3832](https://github.com/hacs/integration/issues/3832): the GitHub API serves a symlink as a text
+file of its target path). Splitting before the wire contract freezes also 3×'s every cross-cutting change
+(the `open+hmac`→`open+hmac-cmd` rename was one atomic commit; three repos = three coordinated PRs). Keep
+the monorepo; only `hass/` might ever move, for HACS, and even then as a mirror.
+
+- [ ] **(Deferred / likely skip) Split into `art-ac-strip` / `-cli` / `-hass`** — if ever, only `-hass` for
+  HACS (`custom_components/` + `hacs.json` at its root), pushed as a generated mirror (`git subtree` in CI),
+  not a hand-maintained dev split.
+- [x] **Per-repo `.vscode/` — DONE 2026-07-04 via a multi-root workspace (no split).**
+  `art-ac-strip.code-workspace` lists firmware/cli/hass/e2e as roots; firmware keeps its C/C++ tooling in
+  `firmware/.vscode/`, each Python project pins its own `.venv` in its `.vscode/settings.json`. The old
+  repo-root `.vscode/` (one CLI-only interpreter for the whole tree) is gone — that mixed config was the
+  autocomplete problem.
 - [ ] **Repoint GitHub links** to `sormy/art-ac-strip`/`-cli`/`-hass`; manifest links move to `-hass`.
 - [?] **Standalone OTA pusher in the firmware repo (2026-07-04).** `firmware/tools/ota.py` — a
   self-contained PEP 723 script (`uv run --script`, inline `bleak` dep, no pyproject/venv, zero CLI
