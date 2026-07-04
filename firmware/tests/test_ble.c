@@ -36,6 +36,12 @@ extern int  g_stub_adv_start_calls;
 extern uint8_t g_stub_last_adv_own_addr;
 extern int  g_stub_terminate_calls;
 extern int  g_stub_delete_peer_calls;
+extern int  g_stub_store_write_rc;
+extern int  g_stub_store_write_calls;
+extern int  g_stub_store_read_rc;
+extern union ble_store_value g_stub_store_read_val;
+extern int  g_stub_unpair_oldest_calls;
+extern int  g_stub_bonded_peers;
 extern uint16_t g_stub_last_terminate_handle;
 extern int  g_stub_update_params_calls;
 extern int  g_stub_adv_active;
@@ -156,6 +162,14 @@ static void reset_world(void) {
     g_fake_ota_last_write_len = 0;
     g_stub_esp_restart_calls = 0;
     ble_hs_cfg.store_write_cb = NULL;   // so ble_init re-inits the bond store each test
+    ble_hs_cfg.store_status_cb = NULL;
+    ble_hs_cfg.store_read_cb = NULL;
+    g_stub_store_write_rc = 0;
+    g_stub_store_write_calls = 0;
+    g_stub_store_read_rc = -1;
+    memset(&g_stub_store_read_val, 0, sizeof g_stub_store_read_val);
+    g_stub_unpair_oldest_calls = 0;
+    g_stub_bonded_peers = 0;
 
     TT_ASSERT_EQ(ble_init("art-ac-strip-test"), ESP_OK);
 }
@@ -730,6 +744,75 @@ static void test_cccd_persist_keeps_pairing_window_open(void) {
     TT_ASSERT(ble_pairing_open());                            // CCCD is not a bond → window stays open
 }
 
+static void test_failed_bond_persist_keeps_window_open(void) {
+    reset_world();
+    ble_enter_pairing_window();
+    g_stub_store_write_rc = BLE_HS_ENOMEM;                       // full pool: the persist fails
+    union ble_store_value val = {0};
+    TT_ASSERT(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val) != 0);
+    TT_ASSERT(ble_pairing_open());                               // nothing stored → window must not close
+}
+
+static void test_sec_store_overflow_evicts_oldest_bond(void) {
+    reset_world();
+    struct ble_store_status_event ev = { .event_code = BLE_STORE_EVENT_OVERFLOW,
+                                         .overflow = { .obj_type = BLE_STORE_OBJ_TYPE_PEER_SEC } };
+    TT_ASSERT_EQ(ble_hs_cfg.store_status_cb(&ev, NULL), 0);      // slot freed → NimBLE retries the write
+    TT_ASSERT_EQ(g_stub_unpair_oldest_calls, 1);
+}
+
+static void test_cccd_store_overflow_never_evicts_a_bond(void) {
+    reset_world();
+    struct ble_store_status_event ev = { .event_code = BLE_STORE_EVENT_OVERFLOW,
+                                         .overflow = { .obj_type = BLE_STORE_OBJ_TYPE_CCCD } };
+    TT_ASSERT(ble_hs_cfg.store_status_cb(&ev, NULL) != 0);       // descriptor dropped, bonds untouched
+    TT_ASSERT_EQ(g_stub_unpair_oldest_calls, 0);
+}
+
+static void test_identical_cccd_persist_skips_flash_write(void) {
+    reset_world();
+    union ble_store_value val = {0};
+    val.cccd.chr_val_handle = 21;
+    val.cccd.flags = 1;
+    g_stub_store_read_val = val;                     // store already holds exactly this entry
+    g_stub_store_read_rc = 0;
+    TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_CCCD, &val), 0);
+    TT_ASSERT_EQ(g_stub_store_write_calls, 0);       // reconnect rewrite of the same value: no flash
+}
+
+static void test_changed_cccd_persist_writes(void) {
+    reset_world();
+    union ble_store_value stored = {0};
+    stored.cccd.chr_val_handle = 21;                 // stored: notifications off
+    g_stub_store_read_val = stored;
+    g_stub_store_read_rc = 0;
+    union ble_store_value val = stored;
+    val.cccd.flags = 1;                              // new: notifications on
+    TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_CCCD, &val), 0);
+    TT_ASSERT_EQ(g_stub_store_write_calls, 1);
+}
+
+static void test_identical_csfc_persist_skips_flash_write(void) {
+    reset_world();
+    union ble_store_value val = {0};
+    val.csfc.csfc[0] = 0x03;
+    g_stub_store_read_val = val;
+    g_stub_store_read_rc = 0;
+    TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_CSFC, &val), 0);
+    TT_ASSERT_EQ(g_stub_store_write_calls, 0);
+}
+
+static void test_sec_persist_never_deduped(void) {
+    reset_world();
+    ble_enter_pairing_window();
+    union ble_store_value val = {0};
+    g_stub_store_read_val = val;                     // even a byte-identical sec entry
+    g_stub_store_read_rc = 0;
+    TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val), 0);
+    TT_ASSERT_EQ(g_stub_store_write_calls, 1);       // keys always write — window-close stays sound
+    TT_ASSERT(!ble_pairing_open());
+}
+
 static void test_bonded_reconnect_keeps_pairing_window(void) {
     reset_world();
     g_stub_conn_bonded = 1;                                      // an already-bonded peer reconnecting
@@ -1022,6 +1105,13 @@ TT_MAIN(
     TT_RUN(test_new_bond_closes_pairing_window);
     TT_RUN(test_restore_keeps_pairing_window_open);
     TT_RUN(test_cccd_persist_keeps_pairing_window_open);
+    TT_RUN(test_failed_bond_persist_keeps_window_open);
+    TT_RUN(test_sec_store_overflow_evicts_oldest_bond);
+    TT_RUN(test_cccd_store_overflow_never_evicts_a_bond);
+    TT_RUN(test_identical_cccd_persist_skips_flash_write);
+    TT_RUN(test_changed_cccd_persist_writes);
+    TT_RUN(test_identical_csfc_persist_skips_flash_write);
+    TT_RUN(test_sec_persist_never_deduped);
     TT_RUN(test_bonded_reconnect_keeps_pairing_window);
     TT_RUN(test_pairing_failure_keeps_pairing_window);
     TT_RUN(test_enc_change_failure_keeps_pairing_window);

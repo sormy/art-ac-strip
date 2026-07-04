@@ -19,17 +19,42 @@ struct ble_hs_cfg_stub ble_hs_cfg;
 #include "host/ble_store.h"
 #include "store/config/ble_store_config.h"
 int g_stub_store_write_calls = 0;
+int g_stub_store_write_rc = 0;      // force a persist failure (what a full pool returns)
 static int stub_store_write(int obj_type, const union ble_store_value *val) {
     (void)obj_type; (void)val;
     g_stub_store_write_calls++;
-    return 0;
+    return g_stub_store_write_rc;
 }
-void ble_store_config_init(void) { ble_hs_cfg.store_write_cb = stub_store_write; }
+int g_stub_store_read_rc = -1;                    // default: nothing stored yet
+union ble_store_value g_stub_store_read_val;
+static int stub_store_read(int obj_type, const union ble_store_key *key, union ble_store_value *val) {
+    (void)obj_type; (void)key;
+    if (g_stub_store_read_rc == 0) *val = g_stub_store_read_val;
+    return g_stub_store_read_rc;
+}
+
+void ble_store_config_init(void) {
+    ble_hs_cfg.store_write_cb = stub_store_write;
+    ble_hs_cfg.store_read_cb  = stub_store_read;
+}
 
 int g_stub_delete_peer_calls = 0;
 int ble_store_util_delete_peer(const ble_addr_t *peer_id_addr) {
     (void)peer_id_addr;
     g_stub_delete_peer_calls++;
+    return 0;
+}
+
+int g_stub_unpair_oldest_calls = 0;
+int ble_gap_unpair_oldest_peer(void) {
+    g_stub_unpair_oldest_calls++;
+    return 0;
+}
+
+int g_stub_bonded_peers = 0;
+int ble_store_util_bonded_peers(ble_addr_t *out_peer_id_addrs, int *out_num_peers, int max_peers) {
+    (void)out_peer_id_addrs; (void)max_peers;
+    *out_num_peers = g_stub_bonded_peers;
     return 0;
 }
 

@@ -92,4 +92,7 @@ int  ble_gap_terminate(uint16_t conn_handle, uint8_t reason);
 int  ble_gap_update_params(uint16_t conn_handle, const struct ble_gap_upd_params *p);
 int  ble_gap_conn_find(uint16_t conn_handle, struct ble_gap_conn_desc *out_desc);
 
+extern int g_stub_unpair_oldest_calls;
+int  ble_gap_unpair_oldest_peer(void);
+
 #endif

@@ -857,6 +857,10 @@ static void on_sync(void) {
     // resolution so a bonded peer reconnecting from a rotating RPA resolves to its bond instead of re-pairing.
     rc = ble_hs_pvcy_set_resolve_enabled(1);
     if (rc != 0) ESP_LOGW(TAG, "resolve_enable rc=%d", rc);
+    ble_addr_t bonded[CONFIG_BT_NIMBLE_MAX_BONDS];
+    int nbonds = 0;
+    if (ble_store_util_bonded_peers(bonded, &nbonds, CONFIG_BT_NIMBLE_MAX_BONDS) == 0)
+        ESP_LOGI(TAG, "bonds %d/%d", nbonds, CONFIG_BT_NIMBLE_MAX_BONDS);   // full pool = next pair evicts
 #endif
     rc = ble_svc_gap_device_name_set(s_device_name);
     if (rc != 0) ESP_LOGW(TAG, "device_name_set rc=%d", rc);
@@ -878,15 +882,69 @@ static void host_task(void *arg) {
 
 // Wrap the NVS store: a persisted sec entry means a NEW bond just formed (a restore persists nothing). That
 // is the precise signal to shut the pairing window — and to render "new bond" vs "restored" at ENC_CHANGE.
+// NimBLE re-persists identical CCCD/CSFC entries on every bonded reconnect (the backend syncs by
+// delete + rewrite, no same-value check) — flash writes proportional to reconnect count. Skip writes
+// whose payload matches the stored entry. Read via the raw cb: ble_store_write() holds ble_hs_lock
+// around this wrapper, so ble_store_read() here would deadlock.
+static bool addr_eq(const ble_addr_t *a, const ble_addr_t *b) {
+    return a->type == b->type && memcmp(a->val, b->val, sizeof a->val) == 0;
+}
+
+static bool store_entry_unchanged(int obj_type, const union ble_store_value *val) {
+    if (ble_hs_cfg.store_read_cb == NULL) return false;
+    union ble_store_key key = {0};
+    union ble_store_value cur = {0};
+    switch (obj_type) {
+    case BLE_STORE_OBJ_TYPE_CCCD:
+        key.cccd.peer_addr      = val->cccd.peer_addr;
+        key.cccd.chr_val_handle = val->cccd.chr_val_handle;
+        return ble_hs_cfg.store_read_cb(obj_type, &key, &cur) == 0 &&
+               addr_eq(&cur.cccd.peer_addr, &val->cccd.peer_addr) &&
+               cur.cccd.chr_val_handle == val->cccd.chr_val_handle &&
+               cur.cccd.flags == val->cccd.flags &&
+               cur.cccd.value_changed == val->cccd.value_changed;
+    case BLE_STORE_OBJ_TYPE_CSFC:
+        key.csfc.peer_addr = val->csfc.peer_addr;
+        return ble_hs_cfg.store_read_cb(obj_type, &key, &cur) == 0 &&
+               addr_eq(&cur.csfc.peer_addr, &val->csfc.peer_addr) &&
+               memcmp(cur.csfc.csfc, val->csfc.csfc, sizeof cur.csfc.csfc) == 0;
+    default:
+        return false;   // sec/IRK: fresh keys are never identical — always write
+    }
+}
+
 static int store_write(int obj_type, const union ble_store_value *val) {
+    if (store_entry_unchanged(obj_type, val)) return 0;   // same value already stored: spare the flash
     int rc = s_store_write(obj_type, val);
-    if (rc == 0 && (obj_type == BLE_STORE_OBJ_TYPE_OUR_SEC || obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC)) {
+    if (rc != 0) {   // a silent persist failure = a bond that evaporates on disconnect; make it loud
+        ESP_LOGW(TAG, "store write failed obj_type=%d rc=%d", obj_type, rc);
+        return rc;
+    }
+    if (obj_type == BLE_STORE_OBJ_TYPE_OUR_SEC || obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC) {
         s_bond_persisted = true;
 #if APP_BLE_ENROLLMENT_WINDOW
         close_pairing_window("paired");   // one new bond admitted, then the window shuts
 #endif
     }
     return rc;
+}
+
+// Store pools are finite (MAX_BONDS sec entries, MAX_CCCDS descriptors); unhandled, an overflow fails
+// the persist SILENTLY — the pair looks bonded live but vanishes on disconnect. Sec overflow evicts the
+// oldest bond (the hmac secret table's rolling-allow-list policy; only reachable in-window, where new
+// bonds form). A CCCD overflow drops just the descriptor — never trade a bond for a subscription.
+static int store_status(struct ble_store_status_event *event, void *arg) {
+    (void)arg;
+    if (event->event_code != BLE_STORE_EVENT_OVERFLOW) return 0;   // FULL = pre-check; overflow decides
+    switch (event->overflow.obj_type) {
+    case BLE_STORE_OBJ_TYPE_OUR_SEC:
+    case BLE_STORE_OBJ_TYPE_PEER_SEC:
+        ESP_LOGW(TAG, "bond store full — evicting oldest peer");
+        return ble_gap_unpair_oldest_peer();
+    default:
+        ESP_LOGW(TAG, "store overflow obj_type=%d — entry dropped", event->overflow.obj_type);
+        return BLE_HS_ENOMEM;
+    }
 }
 
 esp_err_t ble_init(const char *device_name) {
@@ -926,6 +984,7 @@ esp_err_t ble_init(const char *device_name) {
         s_store_write = ble_hs_cfg.store_write_cb;
         ble_hs_cfg.store_write_cb = store_write;
     }
+    ble_hs_cfg.store_status_cb = store_status;   // NULL default fails full-pool persists silently
 #endif
 
     int rc = ble_gatts_count_cfg(s_svcs);

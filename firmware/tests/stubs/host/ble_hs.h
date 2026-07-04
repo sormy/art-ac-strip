@@ -18,6 +18,8 @@
 #define BLE_ATT_ERR_REQ_NOT_SUPPORTED  0x06
 #define BLE_ATT_ERR_INSUFFICIENT_RES   0x11
 
+#define BLE_HS_ENOMEM 6
+
 #define BLE_ERR_CONN_REJ_RESOURCES  0x0D
 #define BLE_ERR_REM_USER_CONN_TERM  0x13
 #define BLE_ERR_CONN_TERM_LOCAL     0x16
@@ -30,6 +32,8 @@
 typedef struct { uint8_t type; uint8_t val[6]; } ble_addr_t;
 
 union ble_store_value;
+union ble_store_key;
+struct ble_store_status_event;
 
 struct ble_hs_cfg_stub {
     void (*sync_cb)(void);
@@ -41,6 +45,8 @@ struct ble_hs_cfg_stub {
     unsigned sm_our_key_dist;
     unsigned sm_their_key_dist;
     int (*store_write_cb)(int obj_type, const union ble_store_value *val);
+    int (*store_read_cb)(int obj_type, const union ble_store_key *key, union ble_store_value *val);
+    int (*store_status_cb)(struct ble_store_status_event *event, void *arg);
 };
 extern struct ble_hs_cfg_stub ble_hs_cfg;
 

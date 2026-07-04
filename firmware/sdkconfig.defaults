@@ -45,6 +45,10 @@ CONFIG_BT_NIMBLE_SM_LEGACY=y
 CONFIG_BT_NIMBLE_SM_SC=y
 CONFIG_BT_NIMBLE_MAX_BONDS=6
 
+# CCCDs persist per bonded peer: ports + policy + logs(debug) + GATT svc-changed = 4 × 6 bonds.
+# The default pool of 8 overflows, and an unhandled overflow drops the persist silently.
+CONFIG_BT_NIMBLE_MAX_CCCDS=24
+
 # bursty multi-client notify fan-out starves the default 12-buffer pool
 CONFIG_BT_NIMBLE_ACL_BUF_COUNT=24
 
