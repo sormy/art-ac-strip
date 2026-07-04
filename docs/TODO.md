@@ -280,9 +280,14 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 - [x] **`pins.h` sized to N** — `_Static_assert` rejects `PORTS_COUNT` past the wired pins.
 - [x] **Advert status always fits** (≤2 B at 16); `CONFIG_APP_ADV_STATUS_BYTE` stays a privacy toggle.
 - [x] **CLI + HASS decoders** unpack 2-bit policies + size status off `PORTS_COUNT`/`port_count` in one
-  layer. Deferred: HASS reading `info` to add/remove entities on a reflash.
-- [ ] **Forward-compat review** before freezing. Past 16 ⇒ expander + byte arrays + MTU; bump `info`
-  version then.
+  layer. HASS now reads `info` at setup and sizes entities to the count (persisted on the entry); a
+  reflash to a different count needs a reconfigure to resize.
+- [x] **Forward-compat — shipped past 16 via byte arrays + auto-discovery (2026-07-04).** `port_mask_t`
+  is a `ceil(N/8)`-byte array (protocol ceiling 255, `_Static_assert`-gated); status and the per-op
+  command frame are sized to it, clients auto-size off `port_count`, and adverts auto-drop status past
+  16 (budget). `info` stayed version 1 — clients read the count, so nothing to bump. Remaining is
+  firmware-only: a GPIO-expander driver to physically drive >16 (protocol and clients are already
+  universal).
 
 ## 2. Split the monorepo — CANCELLED 2026-07-04: keeping the monorepo
 
