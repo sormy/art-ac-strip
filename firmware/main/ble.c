@@ -68,8 +68,10 @@ static const char *TAG = "ble";
 static const ble_uuid128_t UUID_SVC      = BLE_UUID128_INIT(UUID_BYTES(0x01, 0x00));
 static const ble_uuid128_t UUID_PORTS    = BLE_UUID128_INIT(UUID_BYTES(0x02, 0x00));
 static const ble_uuid128_t UUID_POLICY   = BLE_UUID128_INIT(UUID_BYTES(0x03, 0x00));   // power-on policy
+#if CONFIG_APP_BLE_OTA
 static const ble_uuid128_t UUID_OTA_CTRL = BLE_UUID128_INIT(UUID_BYTES(0x04, 0x00));
 static const ble_uuid128_t UUID_OTA_DATA = BLE_UUID128_INIT(UUID_BYTES(0x05, 0x00));
+#endif
 static const ble_uuid128_t UUID_INFO     = BLE_UUID128_INIT(UUID_BYTES(0x08, 0x00));   // version + port_count
 #if CONFIG_APP_BLE_LOGS
 static const ble_uuid128_t UUID_LOGS    = BLE_UUID128_INIT(UUID_BYTES(0x09, 0x00));   // notify: log stream
@@ -89,9 +91,11 @@ static const ble_uuid16_t UUID_DIS           = BLE_UUID16_INIT(DIS_UUID16_SVC);
 static const ble_uuid16_t UUID_SERIAL_NUMBER = BLE_UUID16_INIT(DIS_UUID16_SERIAL_NUMBER);
 static const ble_uuid16_t UUID_FW_REVISION   = BLE_UUID16_INIT(DIS_UUID16_FW_REVISION);
 
+#if CONFIG_APP_BLE_OTA
 static uint32_t get_u32_le(const uint8_t *p) {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
 }
+#endif
 
 // ble_gatts_notify_custom skips CCCD — track subscriptions ourselves.
 typedef enum {
@@ -564,6 +568,7 @@ static int fw_revision_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_c
     return os_mbuf_append(ctxt->om, v, strlen(v)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
+#if CONFIG_APP_BLE_OTA
 static int ota_ctrl_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ah; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
@@ -604,6 +609,7 @@ static int ota_data_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
     if (r != OTA_RESULT_OK) ESP_LOGW(TAG, "ota data write result=%d", r);
     return r == OTA_RESULT_OK ? 0 : BLE_PROTO_ATT_REJECTED;
 }
+#endif  // CONFIG_APP_BLE_OTA
 
 #if CONFIG_APP_BLE_HMAC_AUTH
 // Read → the highest counter the strip has honoured (8 B LE). Clients read this to resync their
@@ -648,8 +654,10 @@ static const struct ble_gatt_chr_def s_custom_chrs[] = {
       .flags = CTRL_READ | CTRL_WRITE | BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_PORTS] },
     { .uuid = &UUID_POLICY.u, .access_cb = policy_access,
       .flags = CTRL_READ | CTRL_WRITE | BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_POLICY] },
+#if CONFIG_APP_BLE_OTA
     { .uuid = &UUID_OTA_CTRL.u, .access_cb = ota_ctrl_access, .flags = CTRL_WRITE },
     { .uuid = &UUID_OTA_DATA.u, .access_cb = ota_data_access, .flags = CTRL_WRITE },
+#endif
     { .uuid = &UUID_INFO.u,     .access_cb = info_access,     .flags = CTRL_READ },
 #if CONFIG_APP_BLE_LOGS
     { .uuid = &UUID_LOGS.u, .access_cb = logs_access,

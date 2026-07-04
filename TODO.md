@@ -397,8 +397,11 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 - [ ] **Security modes as make-modifiers (`open`/`hmac`/`bonding`) + README.** Replace
   `make flash EXTRA_SDKCFG=…` with phony goals like `make hmac ota` (each picks its `sdkconfig.*`),
   composing with the profile. Document in README.
-- [ ] **Gate OTA chars behind `CONFIG_APP_BLE_OTA`** (default y) — `ota_ctrl`/`ota_data` are always
-  compiled in unlike the other optional chars. Wrap the chars + skip `ota_init()` when off.
+- [x] **Gate OTA chars behind `CONFIG_APP_BLE_OTA` (default y) — DONE 2026-07-04.** Wrapped the UUIDs,
+  access callbacks, and GATT entries. NOT skipping `ota_init()` (the TODO's original suggestion) —
+  rollback is enabled (`sdkconfig.defaults:17`), so its `mark_app_valid_cancel_rollback()` + version
+  cache must run regardless of serving these chars, else an OTA'd image rolls back. OFF path
+  syntax-checked clean.
 - [ ] **CLI `ui` misses `power_on_policy` changes** — TUI subscribes to `ports` notify only; add a
   `CHR_POLICY` subscription + re-render.
 - [ ] **Rename CLI `make run` → `make status`** (it scans + prints state).

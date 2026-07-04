@@ -178,6 +178,15 @@ config APP_BLE_DEBUG
         code paths. Open and unencrypted in every mode so integration tests can drive an unbonded
         strip through bonding. On in the debug profile; NEVER enable in release.
 
+config APP_BLE_OTA
+    bool "Expose the firmware-update (OTA) characteristics"
+    default y
+    help
+        Serve the ota_ctrl / ota_data characteristics (slots d05e0004/0005) so firmware updates
+        over BLE. Off = the strip is reflashable over USB only, shrinking the write surface. The
+        rollback self-test and the reported firmware version are unaffected — they don't go through
+        these characteristics.
+
 config APP_BLE_LOGS_BUFFER_BYTES
     int "BLE log backlog buffer (bytes)"
     depends on APP_BLE_LOGS
