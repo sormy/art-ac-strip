@@ -706,14 +706,24 @@ static void signal_fault(void) {
 #define ADV_SECURITY_BONDING 0   // open / open+hmac-cmd — hmac is detected from the counter characteristic
 #endif
 
-// Manufacturer data: 0xFFFF (no-company test id) ‖ security-mode byte ‖ optional 2-byte status mask
-// (16-bit LE). The mode byte lets passive scanners route bonding vs open without ever touching the
-// strip; status is appended when enabled. Name + mfg fill the 31-byte primary advert exactly
-// (flags 3 + name 21 + mfg 7 = 31), for any port count.
+// Status rides the advert only while it fits the 31-byte budget: at >16 ports its ceil(N/8) mask needs
+// 3+ bytes and would overflow, so it's auto-dropped and clients read status over the connection instead.
+#if CONFIG_APP_ADV_STATUS_BYTE && CONFIG_APP_PORTS_COUNT <= BLE_PROTO_ADV_STATUS_MAX
+#define ADV_STATUS_IN_ADVERT 1
+#elif CONFIG_APP_ADV_STATUS_BYTE
+#define ADV_STATUS_IN_ADVERT 0
+#warning "advert status auto-disabled: CONFIG_APP_PORTS_COUNT exceeds the 16-port advert budget; status is served over the connection (CHR_PORTS) instead"
+#else
+#define ADV_STATUS_IN_ADVERT 0
+#endif
+
+// Manufacturer data: 0xFFFF (no-company test id) ‖ security-mode byte ‖ optional status mask (ceil(N/8)
+// LE, ≤16 ports). The mode byte lets passive scanners route bonding vs open without ever touching the
+// strip. Name + mfg fit the 31-byte primary advert (flags 3 + name 21 + mfg 6..7), for any port count.
 static int set_primary_adv_fields(void) {
     uint8_t mfg[3 + BLE_PROTO_STATUS_LEN] = { 0xFF, 0xFF, ADV_SECURITY_BONDING };
     uint8_t mfg_len = 3;
-#if CONFIG_APP_ADV_STATUS_BYTE
+#if ADV_STATUS_IN_ADVERT
     mfg_len += (uint8_t)ble_proto_encode_status(&mfg[3], s_status_mask);
 #endif
     struct ble_hs_adv_fields fields = {

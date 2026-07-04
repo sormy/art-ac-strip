@@ -5,8 +5,13 @@
 
 #include <sdkconfig.h>
 
-#define PORTS_COUNT     ((uint8_t)CONFIG_APP_PORTS_COUNT)        // 1..16, board-specific (Kconfig)
+#define PORTS_COUNT     ((uint8_t)CONFIG_APP_PORTS_COUNT)        // 1..PORTS_FW_MAX, board-specific (Kconfig)
+#define PORTS_FW_MAX    16u   // uint16_t mask capacity; widen the mask to raise this toward the 255 protocol max
 #define PORTS_MASK_ALL  ((uint16_t)((1u << PORTS_COUNT) - 1u))   // all-ports bitmask
+
+_Static_assert(PORTS_COUNT >= 1 && PORTS_COUNT <= PORTS_FW_MAX,
+               "CONFIG_APP_PORTS_COUNT exceeds the uint16_t port mask — widen the mask "
+               "(uint32/uint64/byte array) to raise the outlet ceiling toward the 255 protocol max");
 
 typedef enum {
     PORT_POLICY_OFF        = 0,

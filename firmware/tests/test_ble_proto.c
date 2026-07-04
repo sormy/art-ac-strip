@@ -80,9 +80,8 @@ static void test_encode_info(void) {
 
 static void test_encode_status_masks_high_bits(void) {
     uint8_t out[BLE_PROTO_STATUS_LEN];
-    TT_ASSERT_EQ(ble_proto_encode_status(out, 0xFFFF), BLE_PROTO_STATUS_LEN);   // fixed 2 bytes
-    TT_ASSERT_EQ(out[0], PORTS_MASK_ALL & 0xFF);
-    TT_ASSERT_EQ(out[1], (PORTS_MASK_ALL >> 8) & 0xFF);   // high byte (0 at N=6)
+    TT_ASSERT_EQ(ble_proto_encode_status(out, 0xFFFF), BLE_PROTO_STATUS_LEN);   // ceil(N/8): 1 byte at N=6
+    TT_ASSERT_EQ(out[0], PORTS_MASK_ALL & 0xFF);   // low byte carries outlets 0..7
 }
 
 static void test_encode_policy_roundtrips_and_packs(void) {

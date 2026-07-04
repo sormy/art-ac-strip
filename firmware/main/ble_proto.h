@@ -9,9 +9,12 @@
 #define BLE_PROTO_ATT_INVALID_LEN  0x0D
 #define BLE_PROTO_ATT_REJECTED     0xFC
 
+#define BLE_PROTO_PORTS_MAX     255u                                // protocol ceiling: port_count is a u8
+#define BLE_PROTO_ADV_STATUS_MAX 16u                                // advert carries status only up to here
+                                                                    // (2 status bytes still fit the 31 B budget)
 #define BLE_PROTO_VERSION       1u                                  // contract version (info byte 0)
 #define BLE_PROTO_INFO_LEN      2u                                  // [version][port_count]
-#define BLE_PROTO_STATUS_LEN    2u                                  // fixed 16-bit LE mask (N-independent)
+#define BLE_PROTO_STATUS_LEN    (((unsigned)PORTS_COUNT + 7u) / 8u) // ceil(N/8) LE mask, no padding
 #define BLE_PROTO_PORTS_CMD_LEN 3u                                  // op | port/mask_lo | value/mask_hi
 #define BLE_PROTO_POLICY_PACKED (((unsigned)PORTS_COUNT + 3u) / 4u) // ceil(N/4), 2 bits/port
 #define BLE_PROTO_POLICY_LEN    (1u + BLE_PROTO_POLICY_PACKED)      // [system_policy][packed per-port]

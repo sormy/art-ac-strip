@@ -3,11 +3,14 @@ menu "art-ac-strip"
 config APP_PORTS_COUNT
     int "Number of outlets"
     default 6
-    range 1 16
+    range 1 255
     help
-        Outlets this build drives (1–16). Sets the BLE contract's port_count and the
-        runtime relay count; pins.h must map at least this many relay GPIOs. The XIAO
-        ESP32-C3 board wires 6.
+        Outlets this build drives. Sets the BLE contract's port_count and the runtime relay
+        count; pins.h must map at least this many relay GPIOs. The XIAO ESP32-C3 board wires 6.
+        Status is vended as ceil(N/8) little-endian bytes (1 byte ≤8 outlets, 2 bytes 9–16); above
+        16 the advert can't carry it (31-byte budget) and it auto-drops to connection-only. 255 is
+        the protocol ceiling, but the port mask is 16-bit today, so builds above 16 fail to compile
+        (PORTS_FW_MAX) until the mask is widened.
 
 config APP_BOOT_DELAY_MS
     int "Boot delay (ms)"
@@ -61,9 +64,10 @@ config APP_ADV_STATUS_BYTE
     bool "Advertise the port status byte"
     default y
     help
-        Include the 16-bit port on/off bitmask (2 bytes) in BLE advertising
-        manufacturer data so a scanner sees outlet state without connecting. Name and
-        mfg data fill the primary advert's 31-byte budget exactly. Refreshed on every
+        Include the outlet on/off bitmask (ceil(N/8) little-endian bytes: 1 for ≤8 outlets,
+        2 for 9–16) in BLE advertising manufacturer data so a scanner sees outlet state without
+        connecting. Name and mfg data fit the primary advert's 31-byte budget. Auto-disabled above
+        16 outlets (no budget) — state is read over the connection instead. Refreshed on every
         state change. Turn off for less RF chatter / privacy.
 
 choice APP_BLE_SECURITY

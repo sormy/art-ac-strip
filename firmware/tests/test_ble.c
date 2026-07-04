@@ -641,10 +641,9 @@ static void test_event_dropped_after_disconnect(void) {
 static void test_event_refreshes_adv_status_byte(void) {
     reset_world();                       // on_sync already started advertising
     g_fake_ports_cb(0x07);
-    TT_ASSERT_EQ(g_stub_last_adv_mfg_len, 5);   // FF FF <mode> <status_lo> <status_hi>
+    TT_ASSERT_EQ(g_stub_last_adv_mfg_len, 4);   // FF FF <mode> <status> — ceil(N/8)=1 byte at N=6
     TT_ASSERT_EQ(g_stub_last_adv_mfg[2], 1);    // bonded test build
     TT_ASSERT_EQ(g_stub_last_adv_mfg[3], 0x07);
-    TT_ASSERT_EQ(g_stub_last_adv_mfg[4], 0x00);
 }
 
 static void test_notify_survives_mbuf_alloc_fail(void) {
@@ -670,7 +669,7 @@ static void test_notify_survives_send_error(void) {
 static void test_advertises_name_and_status_in_primary(void) {
     reset_world();
     TT_ASSERT(g_stub_adv_start_calls >= 1);
-    TT_ASSERT_EQ(g_stub_last_adv_mfg_len, 5);            // FF FF <mode> <status_lo> <status_hi>
+    TT_ASSERT_EQ(g_stub_last_adv_mfg_len, 4);            // FF FF <mode> <status> — 1 status byte at N=6
     TT_ASSERT_EQ(g_stub_last_adv_mfg[0], 0xFF);
     TT_ASSERT_EQ(g_stub_last_adv_mfg[2], 1);            // mode byte: bonded test build
     TT_ASSERT_EQ(g_stub_adv_rsp_set_fields_calls, 0);   // name rides the primary advert, no scan response
