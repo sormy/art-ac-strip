@@ -1,7 +1,11 @@
 # art-ac-strip — Home Assistant integration
 
-Exposes the six outlets of an [art-ac-strip](https://github.com/sormy/art-ac-strip) as Home Assistant **switch** entities
-over BLE.
+> **Part of the [art-ac-strip](https://github.com/sormy/art-ac-strip) project** — a 6-outlet BLE smart AC
+> power strip on open ESP32-C3 firmware. The [main repo](https://github.com/sormy/art-ac-strip) has the
+> firmware, the BLE protocol, the CLI, wiring, and the security model. This HACS repo is a **generated
+> mirror** of the project's `hass/` folder — open issues and PRs in the main repo.
+
+Exposes the six outlets of an art-ac-strip as Home Assistant **switch** entities over BLE.
 
 - Auto-discovered by name (`art-ac-strip-*`).
 - State comes from the advertised status byte — no connection is needed to read it. Control opens a
