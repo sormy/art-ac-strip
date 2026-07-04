@@ -16,7 +16,7 @@ setup: ## pre-warm the venv (optional; uv run does it on demand)
 smoke: ## 1-minute liveness — run first
 	$(PYTEST) -m smoke $(ADDR)
 
-main: ## core contract (control, state, policy)
+main: ## core contract: control + notify + advertised state
 	$(PYTEST) -m main $(ADDR)
 
 extended: ## lifecycle: window, policy-at-boot, reboot persistence
@@ -31,13 +31,13 @@ bonded: ## bonded-only (destructive; pairs and factory-resets)
 hmac: ## open+hmac-only
 	$(PYTEST) -m hmac $(ADDR)
 
-test: ## the non-destructive suite (control, state, policy, reboots)
+test: ## default run — all tests except the destructive ones (they skip; use `all`)
 	$(PYTEST) $(ADDR)
 
-destructive: ## ONLY the destructive tests (factory-reset, bond mutation)
+destructive: ## only the destructive tests (factory-reset, bond mutation)
 	$(PYTEST) -m destructive --destructive $(ADDR)
 
-all: ## every test applicable to the flashed firmware (non-destructive + destructive)
+all: ## every applicable test, destructive included
 	$(PYTEST) --destructive $(ADDR)
 
 clean: ## drop the venv and caches (keeps uv.lock)
