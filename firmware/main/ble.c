@@ -600,7 +600,7 @@ static int ota_data_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
     (void)ah; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
     REQUIRE_BONDED(ch);
-    uint8_t buf[512 + SIGNED_OVERHEAD];
+    static uint8_t buf[512 + SIGNED_OVERHEAD];   // static, not stack: keeps ~½ KB off the 4 KB host task (serialized ATT)
     uint16_t len = 0;
     if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) return BLE_PROTO_ATT_INVALID_LEN;
     size_t cmd_len;

@@ -200,14 +200,13 @@ The items below are the gaps found, most-severe first.
   `set_subscription` drops it. Because the client's CCCD is already set it never re-subscribes →
   live `ports`/`policy` change-notifies never reach that peer for the whole session (read-first
   masks only the *initial* value, not later changes). Fix with the subscribe-ordering race above.
-- [ ] **(Bug, `open+hmac` only) Stack-overflow risk on the NimBLE host task.** The host task runs
-  on the default 4 KB stack (`BT_NIMBLE_HOST_TASK_STACK_SIZE=4096`, not overridden). The `ota_data`
-  write path holds two fixed ~½ KB buffers *simultaneously* — `ota_data_access` `buf[512+overhead]`
-  and, via `UNWRAP`→`auth_check`, `msg[512+8]` — plus PSA/mbedtls HMAC-SHA256 working state, all
-  several frames deep inside NimBLE's ATT server. That's ~1 KB of app buffers + crypto on a 4 KB
-  stack. The default `bonded` build has only `buf[512]` (no auth), so it's lower but still notable.
-  Measure `uxTaskGetStackHighWaterMark` during an `open+hmac` OTA; move those buffers to static/heap
-  or bump the stack.
+- [x] **(Bug, `open+hmac` only) Stack-overflow risk on the NimBLE host task — FIXED 2026-07-04.** The
+  `ota_data` write path held two fixed ~½ KB buffers *simultaneously* on the 4 KB host stack —
+  `ota_data_access` `buf[512+overhead]` and, via `UNWRAP`→`auth_check`, `msg[512+8]` — plus mbedtls
+  HMAC state, frames deep in NimBLE's ATT server. Both moved to `static` (ATT callbacks are serialized
+  on the host task, so one shared scratch buffer each is safe), dropping ~1 KB of stack pressure; the
+  `buf` move also helps the `bonded` build. Host tests pass. **Confirm headroom:** `uxTaskGetStackHighWaterMark`
+  on a bench `open+hmac` OTA.
 - [x] **(BUILT 2026-07-04 to the BLE.md spec — see the backlog item.) `debug` char specced but
   unbuilt.** `docs/BLE.md` fully documents slot `0A`
   + `CONFIG_APP_BLE_DEBUG` (notify state line + write-to-drive), but neither the characteristic nor

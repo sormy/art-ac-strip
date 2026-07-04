@@ -120,7 +120,9 @@ static int hmac_sha256(const uint8_t key[AUTH_SECRET_LEN],
 
 auth_result_t auth_check(const uint8_t *cmd, size_t cmd_len,
                          uint64_t counter, const uint8_t tag[AUTH_TAG_LEN]) {
-    uint8_t msg[512 + 8];   // largest control write (an OTA data chunk) + the 8-byte counter
+    // Static, not on-stack: ~½ KB, and auth_check runs frames deep in NimBLE's ATT server on the 4 KB
+    // host task. ATT callbacks are serialized on that task, so one shared scratch buffer is safe.
+    static uint8_t msg[512 + 8];   // largest control write (an OTA data chunk) + the 8-byte counter
     if (cmd_len > sizeof msg - 8) return AUTH_BAD_SIG;
     memcpy(msg, cmd, cmd_len);
     for (size_t i = 0; i < 8; i++) msg[cmd_len + i] = (uint8_t)(counter >> (8 * i));   // LE
