@@ -2,6 +2,22 @@
 
 Order: **stabilize the wire contract → split into three repos → refine docs.** Rest is backlog.
 
+Status markers: `[ ]` open · `[x]` done & verified (or no hardware needed) · `[?]` **done + unit-tested,
+awaiting hardware/e2e confirmation** (each carries a **Confirm** note) · `[~]` partially done.
+
+A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Coverage of the current `[?]`s:
+
+- **Covered** by `e2e/test_regression.py` (+ `test_bonded.py`) — a clean run closes these:
+  `enc_change`-terminate & window-survives-reconnect (`test_window_survives_a_returning_bonded_client`,
+  `test_reconnect_restores_does_not_repair`), NVS-churn (`test_reconnect_does_not_rewrite_unchanged_cccd`),
+  track-on-first-sight / notify-silently-dead (`test_notify_alive_after_reconnect`), bonds-persist
+  (`test_new_bond_increments_from_zero`), log-framing (`test_log_stream_is_clean_lines`).
+- **Partial** — LED-priority: `test_armed_pairing_led_streams_before_release` sees the armed BREATHE, but
+  nothing asserts breathe/factory-blink *outranking* a live connection. Bonds-persist covers new-bond
+  0→1 but not the pool-overflow eviction (hard to force from one host).
+- **No e2e** — stale-armed-LED-at-press-start (no test); the **OTA** pusher (manual: real image + 2nd
+  adapter); **HASS** idle-disconnect (needs a HASS instance — the suite is bleak-direct).
+
 ## Bugs to check (live hardware)
 
 - [ ] **Connection LED never goes green on a HASS flip.** Firmware holds `LED_SOLID` from connect to
@@ -11,7 +27,7 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
 - [ ] **A notify-only client doesn't light the connection LED.** A subscribed/streaming client (no
   write) leaves the LED off — seems to track write activity, not an open link/subscription. Likely the
   same root as the green-LED item above (and the connect-status bug below — untracked conn → no LED).
-- [x] **Pairing/factory-reset LED now outranks the connection — single owner + real priority.** Root was
+- [?] **Pairing/factory-reset LED now outranks the connection — single owner + real priority.** Root was
   two uncoordinated writers: ble.c's `update_connection_led` and direct `led_set_pattern` pokes in app.c,
   so any connect re-derived to `LED_SOLID` and clobbered the breathe/armed feedback (no cross-cutting
   priority existed). Fixed by extracting the indicator into `led.c`: semantic setters
@@ -21,7 +37,7 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
   factory/OTA scenarios); `fake_led` mirrors it so `test_ble` stays end-to-end. **Confirm on hardware:**
   the breathing→connected jump on a mid-bond connect is gone, and a factory-hold blinks slow even while
   connected.
-- [x] **Stale armed-LED bled into the next hold's first ~2 s (looked like a factory-reset warning).**
+- [?] **Stale armed-LED bled into the next hold's first ~2 s (looked like a factory-reset warning).**
   `s_armed` was a latch cleared only on release-to-pair or reboot — nothing disarmed it at press-start, so
   a prior factory-arm (or a hold whose release wasn't delivered) left `LED_ARM_FACTORY` (slow blink)
   showing during the first ~2 s of the next pairing hold, until it crossed the threshold and flipped to
@@ -46,7 +62,7 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
   (`s_subscribed` set by the RESTORE event). **Confirm on hardware:** HASS load no longer times out;
   a flip from another client notifies in while the link is held. Firmware still pushes on subscribe
   (`notify_initial`/Fix B) — now dead vs the read contract; candidate for removal.
-- [x] **`enc_change` terminate replaced — bonded reconnect no longer needs the pairing window.** The
+- [?] **`enc_change` terminate replaced — bonded reconnect no longer needs the pairing window.** The
   old `!bonded`-at-`enc_change` drop killed a bonded reconnect whenever `sec_state.bonded` wasn't set yet
   at that event (the "needs pairing on 100 %" symptom). New-bond gating moved to `PARING_COMPLETE` (fires
   only on a *fresh* pair — a reconnect re-encrypts and never lands there): admit one inside the window and
@@ -66,7 +82,7 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
 - [ ] **Re-verify pairing-window closure under a concurrent connection.** With one host holding an
   active link, confirm closing the window (timeout / new bond / button) behaves correctly — no mis-close
   or leak.
-- [x] **Pairing window no longer closes on a bonded reconnect — only a NEW bond closes it.** Root: a
+- [?] **Pairing window no longer closes on a bonded reconnect — only a NEW bond closes it.** Root: a
   bonded peer re-pairing fires `REPEAT_PAIRING` (delete-peer + RETRY inside the window) → `PARING_COMPLETE
   status=0` → `close_pairing_window`, so an open window shut on any re-pair (LED jumped breathe→solid on a
   bonded `make ui`). Fix: `REPEAT_PAIRING` stamps `s_repair_conn`; `PARING_COMPLETE` closes the window only
@@ -82,7 +98,7 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
   needs**, so it likely fixes both. **Disambiguate:** reconnect from a non-Mac central (nRF Connect / BlueZ)
   — restores cleanly ⇒ macOS/CLI quirk, our keys are fine; also re-pairs ⇒ our side, add `KEY_DIST_ID`.
   Highest-value next step (unblocks RPA too). See the RPA-support backlog item.
-- [x] **NVS write churn on the bond partition — FIXED (2026-07-03) with same-value dedup.** `store_write`
+- [?] **NVS write churn on the bond partition — FIXED (2026-07-03) with same-value dedup.** `store_write`
   wrapper now reads the stored entry first (via the raw `store_read_cb` — `ble_store_write()` holds
   `ble_hs_lock` around the wrapper, so `ble_store_read()` would deadlock) and skips byte-identical
   CCCD/CSFC persists; sec/IRK always write (fresh keys are never identical, keeps the window-close
@@ -106,7 +122,7 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
   suppresses the paired delete, both live inside the wrapped cb). Keeps first-time/changed persists and
   GATT-mandated bonded-CCCD persistence (Core v3.G.3.3.3.3). Rejected alternative: not persisting
   CCCD/CSFC at all (3 lines, but spec-violating and breaks non-resubscribing clients across reboot).
-- [x] **FIXED (2026-07-03): track-on-first-sight.** `set_subscription` now tracks a not-yet-seen conn
+- [?] **FIXED (2026-07-03): track-on-first-sight.** `set_subscription` now tracks a not-yet-seen conn
   itself when `ble_gap_conn_find` confirms it's live (and `store_connection` is idempotent, so the
   late CONNECT re-uses the slot without clearing the subscription); a handle `conn_find` rejects is
   still dropped. Unit-tested (`test_subscribe_before_connect_still_notifies`). This also fixes the
@@ -117,7 +133,7 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
   track the conn on the CONNECT event before any later event can reference it, or tolerate a not-yet-tracked
   subscribe (queue it pending). Reproduces on every bonded Mac reconnect; capture the CONNECT/SUBSCRIBE/
   `enc_change` order in `on_gap_event`.
-- [x] **Bonds don't persist — new bond gone after disconnect (2026-07-03 incident, concurrent logs-watcher
+- [?] **Bonds don't persist — new bond gone after disconnect (2026-07-03 incident, concurrent logs-watcher
   + bonded client).** Source-verified mechanism (not yet confirmed on hardware): we never set
   `ble_hs_cfg.store_status_cb`, and NimBLE leaves it NULL — so on a store-pool overflow
   `ble_store_status()` returns `BLE_HS_ENOTSUP` (`ble_store.c:121`) and the **persist fails silently**:
@@ -139,7 +155,7 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
   open; sec overflow → `unpair_oldest`; CCCD overflow → no eviction. **Confirm on hardware:** `bonds N/6`
   at boot; a new in-window bond now survives disconnect; a 7th bond evicts the oldest instead of
   silently not persisting.
-- [x] **FIXED (2026-07-03), and it was four bugs.** (1) logs-dead-until-reconnect = the restored-CCCD
+- [?] **FIXED (2026-07-03), and it was four bugs.** (1) logs-dead-until-reconnect = the restored-CCCD
   SUBSCRIBE race above (`has_subscriber` stayed false → drain never activated) — fixed by
   track-on-first-sight. (2) a truncated long line emitted its NUL terminator and lost its newline
   (`log_hook` stored `sizeof line` bytes incl. the NUL) — now clamps to `CHUNK_MAX-1` and forces a
@@ -164,7 +180,7 @@ correct (bond-gated read/write/notify, one bond per window, restore never re-ope
 window-close driven by the `sec` persist which precedes `enc_change` in `ble_sm.c:1121→1126`).
 The items below are the gaps found, most-severe first.
 
-- [x] **(Bug, FIXED 2026-07-03 via track-on-first-sight — see the subscribe-race item above.)
+- [?] **(Bug, FIXED 2026-07-03 via track-on-first-sight — see the subscribe-race item above.)
   Notify silently dead on a bonded reconnect.** Same root as the `W subscribe for
   unknown handle` item above: the restored-CCCD SUBSCRIBE is processed before CONNECT tracks the
   conn in `s_conns` (and/or before the link re-encrypts, so `peer_is_bonded` is briefly false), so
@@ -253,7 +269,7 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   at root. One commit, so each repo is `git init` + subdir (no `subtree split`).
 - [ ] **Per-repo `.vscode/`** — split the mixed config; pick one firmware C/C++ language server.
 - [ ] **Repoint GitHub links** to `sormy/art-ac-strip`/`-cli`/`-hass`; manifest links move to `-hass`.
-- [x] **Standalone OTA pusher in the firmware repo (2026-07-04).** `firmware/tools/ota.py` — a
+- [?] **Standalone OTA pusher in the firmware repo (2026-07-04).** `firmware/tools/ota.py` — a
   self-contained PEP 723 script (`uv run --script`, inline `bleak` dep, no pyproject/venv, zero CLI
   import) driving BEGIN/DATA/END/REBOOT with the same 10× retry + open+hmac signing + reboot-confirm
   as the CLI. `make ota` now calls it (`ADDRESS=`, `KEY=`); the `../cli` dependency is gone. Kept
@@ -377,7 +393,7 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   safe here (bonding build is bonded once connected; open build is plaintext) — *except* the lost-bond
   case below. The held link drops after `DISCONNECT_DELAY` (30 s) idle and the subscription dies with it
   — status stays fresh via adverts, policy via the 300 s re-poll.
-- [x] **HASS held link never idle-disconnected — root cause found (live-traced 2026-07-02) and fixed;
+- [?] **HASS held link never idle-disconnected — root cause found (live-traced 2026-07-02) and fixed;
   confirm on HASS.** Symptom: the BLE link stayed connected for 20+ min (supposed to drop after 30 s
   idle). RCA, instrumented on the live host: HA **de-dups identical adverts** (`habluetooth/manager.py:847`
   — an advert whose mfg/service/name data is unchanged returns without dispatching callbacks), so the
