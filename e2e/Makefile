@@ -5,7 +5,7 @@
 PYTEST := uv run pytest
 ADDR   := $(if $(STRIP_ADDR),--strip-addr $(STRIP_ADDR),)
 
-.PHONY: help setup smoke main extended regression bonded hmac test destructive clean
+.PHONY: help setup smoke main extended regression bonded hmac test destructive all clean
 
 help: ## list targets
 	@grep -hE '^[a-z_-]+:.*## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN{FS=":.*## "}{printf "  \033[36m%-12s\033[0m %s\n",$$1,$$2}'
@@ -31,10 +31,13 @@ bonded: ## bonded-only (destructive; pairs and factory-resets)
 hmac: ## open+hmac-only
 	$(PYTEST) -m hmac $(ADDR)
 
-test: ## everything applicable to the flashed firmware (non-destructive)
+test: ## the non-destructive suite (control, state, policy, reboots)
 	$(PYTEST) $(ADDR)
 
-destructive: ## everything, incl. reboot / factory-reset tests
+destructive: ## ONLY the destructive tests (factory-reset, bond mutation)
+	$(PYTEST) -m destructive --destructive $(ADDR)
+
+all: ## every test applicable to the flashed firmware (non-destructive + destructive)
 	$(PYTEST) --destructive $(ADDR)
 
 clean: ## drop the venv and caches (keeps uv.lock)
