@@ -10,7 +10,7 @@ help:
 sync: ## Install dependencies (incl. dev group) into .venv
 	$(UV) sync --all-groups
 
-run: ## Show strip status (scan + connect)
+status: ## Show strip status (scan + connect)
 	$(UV) run art-ac-strip status
 
 ui: ## Interactive arrow-key control (live)
@@ -35,4 +35,4 @@ coverage: ## Tests + coverage gate (≥95% on pure modules)
 clean: ## Drop caches
 	rm -rf .pytest_cache .coverage htmlcov dist build *.egg-info
 
-.PHONY: help sync run ui scan version ota test coverage clean
+.PHONY: help sync status ui scan version ota test coverage clean

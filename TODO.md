@@ -404,7 +404,7 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   syntax-checked clean.
 - [ ] **CLI `ui` misses `power_on_policy` changes** — TUI subscribes to `ports` notify only; add a
   `CHR_POLICY` subscription + re-render.
-- [ ] **Rename CLI `make run` → `make status`** (it scans + prints state).
+- [x] **Rename CLI `make run` → `make status` — DONE 2026-07-04** (Makefile target + README).
 - [ ] **Rename per-port policy "Inherit" → "System"** (HASS label at least) — `PORT_POLICY_OPTIONS` in
   `const.py`; wire value unchanged. Align CLI too.
 - [x] **HASS load mode — settled on read-initial + notify-changes.** Load reads the value (reliable on

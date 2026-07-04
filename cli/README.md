@@ -17,7 +17,7 @@ make sync                               # uv sync --all-groups → .venv
 
 ```sh
 make scan                               # list strips + advertised status, no connection needed
-make run                                # connect to the (single) strip and show status
+make status                             # connect to the (single) strip and show status
 make ui                                 # interactive arrow-key control (live)
 
 uv run art-ac-strip status              # outlet states + defaults table
