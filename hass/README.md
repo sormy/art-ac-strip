@@ -1,6 +1,6 @@
 # art-ac-strip — Home Assistant integration
 
-Exposes the six outlets of an [art-ac-strip](../README.md) as Home Assistant **switch** entities
+Exposes the six outlets of an [art-ac-strip](https://github.com/sormy/art-ac-strip) as Home Assistant **switch** entities
 over BLE.
 
 - Auto-discovered by name (`art-ac-strip-*`).
@@ -13,7 +13,7 @@ over BLE.
 ## Requirements
 
 - Home Assistant 2026.1+ with the Bluetooth integration set up.
-- One of the strip's security modes (see [docs/SECURITY.md](../docs/SECURITY.md)):
+- One of the strip's security modes (see [docs/SECURITY.md](https://github.com/sormy/art-ac-strip/blob/main/docs/SECURITY.md)):
   - **`bonded`** — the firmware **default** and the strongest mode: a one-time bond, done right in
     the setup flow (the integration bonds natively — no `bluetoothctl`, no `make bond`). The bond
     stays on one controller and can't roam, so for a strip that moves between adapters/proxies, bond
@@ -139,8 +139,11 @@ manual-restart note if the host has no `ha` CLI). Re-run the same command to upd
 ## Install (HACS)
 
 HACS scans `custom_components/` only at a repository root, and this integration lives in the `hass/`
-subfolder, so it can't be added as a HACS integration directly. Use the manual steps above, or
-mirror this folder to its own repo and add that as a custom repository (category _Integration_).
+subfolder of the monorepo, so it can't be added directly. It's published to a generated mirror whose
+root is this folder — [`sormy/art-ac-strip-hass`](https://github.com/sormy/art-ac-strip-hass) — which
+you add to HACS as a **custom repository** (category _Integration_). Maintainers regenerate the mirror
+from the monorepo with `scripts/publish-mirror.sh` (pure git, one-way; the monorepo stays the source of
+truth). Or just use the manual steps above.
 
 ## Tests
 

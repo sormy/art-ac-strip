@@ -296,8 +296,12 @@ file of its target path). Splitting before the wire contract freezes also 3×'s 
 the monorepo; only `hass/` might ever move, for HACS, and even then as a mirror.
 
 - [ ] **(Deferred / likely skip) Split into `art-ac-strip` / `-cli` / `-hass`** — if ever, only `-hass` for
-  HACS (`custom_components/` + `hacs.json` at its root), pushed as a generated mirror (`git subtree` in CI),
-  not a hand-maintained dev split.
+  HACS, and as a generated mirror, not a dev split. Mechanism READY 2026-07-04: `hass/scripts/publish-mirror.sh`
+  subtree-splits `hass/` to [`sormy/art-ac-strip-hass`](https://github.com/sormy/art-ac-strip-hass) root
+  (pure git, no `gh`). Verified the HACS config lands at that root: `hacs.json` (`content_in_root:false`) +
+  `manifest.json` (docs/issues point at the monorepo — correct) are fine as-is; the two monorepo-relative
+  links in `hass/README` were absolutized so they don't 404 in the mirror. Release = a GitHub Release on
+  the mirror (web UI / API) at `manifest.json`'s version; with none, HACS installs from the default branch.
 - [x] **Per-repo `.vscode/` — DONE 2026-07-04 via a multi-root workspace (no split).**
   `art-ac-strip.code-workspace` lists firmware/cli/hass/e2e as roots; firmware keeps its C/C++ tooling in
   `firmware/.vscode/`, each Python project pins its own `.venv` in its `.vscode/settings.json`. The old
