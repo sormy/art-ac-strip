@@ -328,8 +328,9 @@ the rest was pure split-machinery and is dropped.
 - [x] **(Moot — monorepo) Split `README.md`** — already effectively done: each sub-project has its own
   README, with the root `README.md` as the front door. The one front page that mattered (the HACS mirror's
   `hass/README`) is handled — main-repo pointer + absolutized links.
-- [x] **(Moot — monorepo) Distribute logos** — one root `logo.png` serves the main README; the HACS mirror
-  takes its integration icon from `home-assistant/brands`, not its own repo.
+- [x] **(Moot — monorepo) Distribute logos** — one root `logo.png` serves the main README; the HA
+  integration ships its own brand in `hass/custom_components/art_ac_strip/brand/` (HA 2026.3+ `brand/`
+  folder, icon+logo from the same 512×512 logo), which travels into the HACS mirror automatically.
 
 ## Backlog (after the wrap-up)
 
