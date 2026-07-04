@@ -16,8 +16,6 @@ HA custom integration (`custom_components/art_ac_strip/`, `uv`), tested with
 
 - Unknown stays unknown — no fabricated defaults (`port_count` is `None` until read; abort a flow rather
   than guess a value).
-- Log to trace the logic: INFO = lifecycle / decisions taken, WARNING = recoverable or rejected, DEBUG
-  = detail.
 - Bonded strips gate every read — detect bonding passively from the advert (settings byte, bit 0) before
   connecting; an encrypted read on an unbonded link hangs BlueZ (#21). `# noqa: BLE001` is fine for
   best-effort BLE `except Exception` (heal the link, move on).
