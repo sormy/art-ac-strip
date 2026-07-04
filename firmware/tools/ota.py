@@ -10,13 +10,15 @@ the whole transfer on a dropped link. Each retry re-BEGINs, which re-erases the 
 strip only stages/boots inside END after validating the whole image — so a failed attempt never
 touches the running firmware and retrying is always safe.
 
-Its one job is to write the update; it does NOT probe the strip's security mode or police the
-contract (that's the CLI's job). Provide a key — `--key HEX` or a gitignored `firmware/.ota-key` — and
-every OTA write is signed with the rolling counter (open+hmac); omit it and writes go bare (open, or
-an already-bonded encrypted link — pair once first with your OS/HA/CLI). When a key is given and the
-strip is in pairing mode, the key is offered to enrollment first, so a fresh or factory-reset
-open+hmac strip can be brought up over the air. Wire format mirrors docs/BLE.md; kept self-contained
-so the firmware repo ships its own updater after the monorepo split.
+Its one job is to write the update, not to police the contract (that's the CLI's job). It signs its
+writes only when the strip speaks open+hmac (exposes a counter characteristic) AND you supply the key
+— `--key HEX` or a gitignored `firmware/.ota-key`; otherwise writes go bare (open, or an
+already-bonded encrypted link — pair once first with your OS/HA/CLI). The counter probe only picks the
+write format; it never refuses on the mode it sees — point it wrong and the strip's own rejection
+surfaces through the normal retry. When a key is given and the strip is in pairing mode, the key is
+offered to enrollment first, so a fresh or factory-reset open+hmac strip can be brought up over the
+air. Wire format mirrors docs/BLE.md; kept self-contained so the firmware repo ships its own updater
+after the monorepo split.
 
     uv run --script tools/ota.py <image.bin> [--address AA:BB:..] [--key HEX]
 """
@@ -85,9 +87,9 @@ async def _enroll(client: BleakClient, secret: bytes) -> None:
 class _Signer:
     """Confirmed writes, signed against the rolling counter when a key is set — else written bare.
 
-    Signing hinges only on whether a key was given, not on any probe of the strip. On a counter
-    rejection (strip rebooted, or another client advanced it) resync from the strip and retry once —
-    the envelope is replay-protected, so a retry is safe.
+    The caller decides whether to sign (it passes a key only for an hmac strip). On a counter rejection
+    (strip rebooted, or another client advanced it) resync from the strip and retry once — the envelope
+    is replay-protected, so a retry is safe.
     """
 
     def __init__(self, client: BleakClient, secret: bytes | None, counter: int) -> None:
@@ -141,12 +143,16 @@ async def _push_once(address: str, image: bytes, secret: bytes | None,
     client = BleakClient(address, disconnected_callback=lambda _c: loop.call_soon_threadsafe(dropped.set))
     await client.connect()
     try:
+        # Probe the counter char to pick the write format (bare vs signed), NOT to refuse: a stray key
+        # must never wrap writes to an open/bonded strip that doesn't expect the envelope.
+        hmac_strip = client.services.get_characteristic(CHR_COUNTER) is not None
+        sign_secret = secret if hmac_strip else None
         counter = 0
-        if secret is not None:
-            await _enroll(client, secret)   # a strip in pairing mode records the key; a no-op otherwise
-            with contextlib.suppress(Exception):   # seed the counter if the char is there; _Signer resyncs if not
+        if sign_secret is not None:
+            await _enroll(client, sign_secret)   # a strip in pairing mode records the key; a no-op otherwise
+            with contextlib.suppress(Exception):   # seed the counter if present; _Signer resyncs otherwise
                 counter = int.from_bytes(bytes(await client.read_gatt_char(CHR_COUNTER)), "little") + 1
-        signer = _Signer(client, secret, counter)
+        signer = _Signer(client, sign_secret, counter)
         await _stream(signer, client, image, progress)
         # Reboot via a *confirmed* write: a write-without-response gets dropped in the post-transfer
         # congestion, leaving the strip on the old image. The strip resets before it can ACK, so both

@@ -257,9 +257,11 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   self-contained PEP 723 script (`uv run --script`, inline `bleak` dep, no pyproject/venv, zero CLI
   import) driving BEGIN/DATA/END/REBOOT with the same 10× retry + open+hmac signing + reboot-confirm
   as the CLI. `make ota` now calls it (`ADDRESS=`, `KEY=`); the `../cli` dependency is gone. Kept
-  deliberately mode-agnostic (its job is to write, not police the contract): it signs iff given a key
-  (`KEY=` or a gitignored `firmware/.ota-key`), never probes the strip's mode, and best-effort enrolls
-  the key first so a strip in pairing mode (fresh/factory-reset hmac) comes up over the air. API
+  non-assertive (its job is to write, not police the contract): it signs only when the strip speaks
+  hmac (exposes the counter char) AND a key is supplied (`KEY=` or a gitignored `firmware/.ota-key`) —
+  the counter probe picks the write format (bare vs signed), never a refusal, so a stray key can't
+  wrap writes to an open/bonded strip. Best-effort enrolls the key first so a strip in pairing mode
+  (fresh/factory-reset hmac) comes up over the air. API
   verified against bleak 3.0.2. **Confirm on hardware:** a bench `make ota` completes end to end, and
   an in-pairing-mode hmac strip enrolls + flashes.
 - [ ] **Tag releases** — `-hass` v1.0.0 (HACS), `-cli` (PyPI), `art-ac-strip` (OTA images).
