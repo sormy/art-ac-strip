@@ -5,13 +5,15 @@
 
 There is no API to *trigger* pairing — the OS starts it when an encrypted characteristic is accessed.
 So `pair_in_window` opens the strip's window (debug char) and then reads a bond-gated char; the OS
-does the rest. Kept unattended per platform:
-  macOS   `blueutil --unpair` to forget. The access pops a system pair dialog with no accept API, so a
-          background System Events script clicks it — needs Accessibility for the runner (see below).
-  Linux   `bluetoothctl remove` to forget; a NoInputNoOutput agent auto-accepts, no prompt.
+does the rest. Per platform:
+  macOS   `blueutil --unpair` to forget. The access pops a system pair dialog — click Pair/Connect
+          yourself when it appears (the test prompts on the terminal). If the terminal has Accessibility
+          a background System Events script auto-clicks it, but recent macOS blocks synthetic clicks on
+          security dialogs, so manual is the reliable path.
+  Linux   `bluetoothctl remove` to forget; a NoInputNoOutput agent auto-accepts, fully unattended.
 
-macOS one-time grant: System Settings → Privacy & Security → Accessibility → enable the process that
-runs the tests (Terminal / iTerm / the CI agent). Without it the auto-clicker raises a clear error.
+macOS auto-click (optional): grant the terminal Accessibility (System Settings → Privacy & Security →
+Accessibility). Without it you just click by hand — no failure, the test waits for the bond either way.
 """
 
 from __future__ import annotations
@@ -48,15 +50,26 @@ return ""
 """
 
 
+def _tty_notice(msg: str) -> None:
+    """Write to the controlling terminal — pytest captures stdout, so a live prompt must bypass it."""
+    try:
+        with open("/dev/tty", "w") as tty:
+            tty.write(msg)
+            tty.flush()
+    except OSError:
+        print(msg, flush=True)   # no controlling tty (headless CI) — captured stdout is the best we have
+
+
 async def _mac_accept_pairing() -> None:
-    """Poll for the macOS pair dialog and click it, until cancelled (once the bond lands)."""
+    """Best-effort: auto-click the pair dialog if the terminal has Accessibility; otherwise prompt the
+    user to click it. Never fails — the bond lands the same way, confirmed by the read poll in the caller."""
+    prompted = False
     while True:
         _, out = await _run("osascript", "-e", _MAC_CLICK, timeout=6.0)
-        if "no-accessibility" in out or "not allowed" in out.lower() or "-1719" in out:
-            raise HostBtError(
-                "macOS auto-pair needs Accessibility: System Settings → Privacy & Security → "
-                "Accessibility → enable the terminal/CI process running the tests"
-            )
+        if ("no-accessibility" in out or "not allowed" in out.lower() or "-1719" in out) and not prompted:
+            _tty_notice("\n>>> Click 'Pair' on the macOS dialog to continue the bond.\n"
+                        "    (Grant the terminal Accessibility to auto-click it next time.)\n")
+            prompted = True
         await asyncio.sleep(0.4)
 
 
@@ -84,7 +97,7 @@ async def forget(address: str) -> None:
         raise HostBtError(f"forget() unsupported on {sys.platform}")
 
 
-async def pair_in_window(strip, timeout: float = 30.0) -> None:
+async def pair_in_window(strip, timeout: float = 60.0) -> None:
     """Open the strip's window, then bond by accessing a bond-gated char and confirm.
 
     No explicit trigger exists: the OS starts pairing when the encrypted `info` read below runs — and
@@ -103,12 +116,11 @@ async def pair_in_window(strip, timeout: float = 30.0) -> None:
         except Exception:               # noqa: BLE001 — the read below is the real check
             pass
     elif sys.platform == "darwin":
-        accepter = asyncio.create_task(_mac_accept_pairing())   # click the dialog when it pops
+        _tty_notice("\n>>> Pairing — a macOS dialog will pop up; click Pair/Connect to bond.\n")
+        accepter = asyncio.create_task(_mac_accept_pairing())   # auto-clicks too, if Accessibility is on
 
     async def _await_bond() -> None:
         while True:
-            if accepter is not None and accepter.done() and accepter.exception() is not None:
-                raise accepter.exception()   # e.g. Accessibility denied — fail now, not at timeout
             try:
                 await strip.read_info()   # bond-gated read → triggers the OS pairing, needs the bond
                 return
@@ -118,7 +130,7 @@ async def pair_in_window(strip, timeout: float = 30.0) -> None:
     try:
         await asyncio.wait_for(_await_bond(), timeout)
     except asyncio.TimeoutError as e:
-        raise HostBtError(f"did not bond within {timeout:.0f}s — window open? agent/Accessibility set up?") from e
+        raise HostBtError(f"did not bond within {timeout:.0f}s — was the Pair dialog clicked? window open?") from e
     finally:
         if accepter is not None:
             accepter.cancel()
