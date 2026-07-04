@@ -22,13 +22,17 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
 
 ## Bugs to check (live hardware)
 
-- [ ] **Connection LED never goes green on a HASS flip.** Firmware holds `LED_SOLID` from connect to
-  disconnect, so a write's 30 s held link should show green — it doesn't, so the link is likely
-  opened/closed per-write. Check `connected`/`disconnected reason=R` logs; suspect the proxy ignoring
-  the idle hold.
-- [ ] **A notify-only client doesn't light the connection LED.** A subscribed/streaming client (no
-  write) leaves the LED off — seems to track write activity, not an open link/subscription. Likely the
-  same root as the green-LED item above (and the connect-status bug below — untracked conn → no LED).
+- [x] **Connection LED green tracks the open link — FIXED (connect-status tracking) + CONFIRMED on HASS
+  2026-07-04.** Root was the untracked-conn bug: the old `connect.status == 0` gate dropped links BlueZ
+  reports with a non-zero Read-Remote-Features status (0x1A on a live link), so `connection_count()`
+  stayed 0 and the LED never went SOLID. Fixed by trusting `ble_gap_conn_find` (`ble.c:776` →
+  `store_connection` → `refresh_led`); `led_set_connected(connection_count() > 0)` is purely link-driven,
+  refreshed on connect + disconnect. **Confirmed:** green shows while a HASS link is held and disappears
+  the moment it closes.
+- [x] **Notify-only client lights the connection LED — FIXED (same root).** The LED path is
+  `led_set_connected(connection_count() > 0)` with no write activity in it, refreshed on CONNECT (once the
+  conn is tracked via `conn_find`) and DISCONNECT — so any open link lights it, writes or not. Resolved by
+  the same connect-status tracking as the green-LED item above; link-driven by construction.
 - [?] **Pairing/factory-reset LED now outranks the connection — single owner + real priority.** Root was
   two uncoordinated writers: ble.c's `update_connection_led` and direct `led_set_pattern` pokes in app.c,
   so any connect re-derived to `LED_SOLID` and clobbered the breathe/armed feedback (no cross-cutting
