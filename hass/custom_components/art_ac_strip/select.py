@@ -1,7 +1,7 @@
 """Power-on policy selects for art-ac-strip.
 
-One select per outlet (Off/On/Last state/Inherit) plus the system policy that
-outlets set to "Inherit" follow. Changes affect the next power-up only.
+One select per outlet (Off/On/Last state/System) plus the system policy that
+outlets set to "System" follow. Changes affect the next power-up only.
 """
 
 from __future__ import annotations
@@ -76,7 +76,7 @@ class PortPolicySelect(_PolicySelect):
 
 
 class SystemPolicySelect(_PolicySelect):
-    """Strip-level power-on policy that "Inherit" outlets follow."""
+    """Strip-level power-on policy that "System" outlets follow."""
 
     def __init__(self, device: StripDevice) -> None:
         super().__init__(device, SYSTEM_POLICY_OPTIONS)

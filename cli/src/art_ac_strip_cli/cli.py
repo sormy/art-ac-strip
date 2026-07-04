@@ -15,8 +15,8 @@ _READONLY = frozenset({"status", "version", "hold", "logs"})
 
 # The system policy is what an INHERIT port resolves to, so it can't itself be INHERIT.
 SYSTEM_POLICY = {"off": PortPowerOnPolicy.OFF, "on": PortPowerOnPolicy.ON, "last": PortPowerOnPolicy.LAST}
-# A port may also follow the system policy via "inherit".
-PORT_POLICY = {**SYSTEM_POLICY, "inherit": PortPowerOnPolicy.INHERIT}
+# A port may also follow the system policy via "system" (wire value INHERIT).
+PORT_POLICY = {**SYSTEM_POLICY, "system": PortPowerOnPolicy.INHERIT}
 
 
 def describe_error(e: BaseException) -> str:
@@ -63,8 +63,8 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sp = sub.add_parser("port-policy", help="set an outlet's power-on policy")
     sp.add_argument("port", type=int, help=f"outlet index 0..{proto.PORTS_COUNT - 1}")
     sp.add_argument("policy", choices=list(PORT_POLICY),
-                    help="power-on behaviour ('inherit' follows the system policy)")
-    sp = sub.add_parser("system-policy", help="set the system policy that 'inherit' outlets follow")
+                    help="power-on behaviour ('system' follows the system policy)")
+    sp = sub.add_parser("system-policy", help="set the system policy that 'system' outlets follow")
     sp.add_argument("policy", choices=list(SYSTEM_POLICY), help="system power-on behaviour")
     sub.add_parser("enroll", help="enroll an open+hmac secret (hold the button first); saves it locally")
     sub.add_parser("version", help="print the running firmware version")

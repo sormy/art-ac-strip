@@ -45,7 +45,7 @@ _KEYS = {
 
 _POLICY_LABEL = {
     PortPowerOnPolicy.OFF: "off", PortPowerOnPolicy.ON: "on",
-    PortPowerOnPolicy.LAST: "last", PortPowerOnPolicy.INHERIT: "inherit",
+    PortPowerOnPolicy.LAST: "last", PortPowerOnPolicy.INHERIT: "system",
 }
 
 # A port cycles through all four policies; the system policy can't itself be INHERIT.
@@ -72,7 +72,7 @@ def next_system_policy(current: PortPowerOnPolicy) -> PortPowerOnPolicy:
 
 def _port_policy_label(policy: PortPowerOnPolicy, system: PortPowerOnPolicy) -> str:
     if policy is PortPowerOnPolicy.INHERIT:
-        return f"inherit → {_POLICY_LABEL[system]}"   # follows the system policy
+        return f"system → {_POLICY_LABEL[system]}"   # follows the system policy
     return _POLICY_LABEL[policy]
 
 

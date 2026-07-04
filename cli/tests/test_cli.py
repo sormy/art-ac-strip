@@ -176,7 +176,7 @@ def test_no_subcommand_defaults_to_status(strip) -> None:
     (["all-off"],       ("all_off",)),
     (["mask", "0x07"],  ("set_mask", 7)),
     (["port-policy", "3", "last"], ("set_policy", 3, PortPowerOnPolicy.LAST)),
-    (["port-policy", "2", "inherit"], ("set_policy", 2, PortPowerOnPolicy.INHERIT)),
+    (["port-policy", "2", "system"], ("set_policy", 2, PortPowerOnPolicy.INHERIT)),
     (["system-policy", "on"], ("set_system_policy", PortPowerOnPolicy.ON)),
 ])
 def test_commands_dispatch(strip, argv, expected) -> None:

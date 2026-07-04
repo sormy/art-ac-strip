@@ -64,7 +64,7 @@ def test_render_selected_policy_label() -> None:
 def test_render_inherit_port_shows_resolved_policy() -> None:
     out = tui.render("", 0x00, proto.PowerOnPolicy(
         [PortPowerOnPolicy.INHERIT] + [PortPowerOnPolicy.OFF] * 5, PortPowerOnPolicy.ON), 0)
-    assert "port 0 power-on: inherit → on" in out    # INHERIT resolves through the system policy
+    assert "port 0 power-on: system → on" in out    # INHERIT resolves through the system policy
 
 
 def test_render_shows_system_policy() -> None:

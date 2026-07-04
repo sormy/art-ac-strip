@@ -246,8 +246,8 @@ async def test_set_port_policy_uses_cached_policy(dev, monkeypatch) -> None:
     client = FakeClient(0, policy=bytes([1, 0, 0]))   # system ON, all ports OFF
     patch_connect(monkeypatch, client)
     await dev.async_load_policy()  # cache populated; set must not re-read
-    await dev.set_port_policy(2, const.PORT_POLICY_OPTIONS["Inherit"])
-    assert client.written[-1] == (const.CHR_POLICY, bytes([1, 0x30, 0x00]))   # port 2 → Inherit
+    await dev.set_port_policy(2, const.PORT_POLICY_OPTIONS["System"])
+    assert client.written[-1] == (const.CHR_POLICY, bytes([1, 0x30, 0x00]))   # port 2 → System (wire 3)
     assert dev.policy is not None
     assert dev.policy.per_port[2] == 3
 

@@ -55,7 +55,7 @@ OP_PORT_TOGGLE: Final = 0x04
 OP_ALL_ON: Final = 0x05
 OP_ALL_OFF: Final = 0x06
 
-# Power-on policy values. A per-port policy takes all four; the system policy (which "Inherit"
-# resolves to) takes only the first three.
-PORT_POLICY_OPTIONS: Final = {"Off": 0, "On": 1, "Last state": 2, "Inherit": 3}
+# Power-on policy values. A per-port policy takes all four; the system policy (which a "System"
+# port resolves to) takes only the first three. "System" is wire value 3 (the INHERIT byte).
+PORT_POLICY_OPTIONS: Final = {"Off": 0, "On": 1, "Last state": 2, "System": 3}
 SYSTEM_POLICY_OPTIONS: Final = {"Off": 0, "On": 1, "Last state": 2}
