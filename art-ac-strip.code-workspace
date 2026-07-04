@@ -1,6 +1,7 @@
 {
     "folders": [
         { "name": "art-ac-strip (root)", "path": "." },
+        { "name": "docs", "path": "docs" },
         { "name": "firmware", "path": "firmware" },
         { "name": "cli", "path": "cli" },
         { "name": "hass", "path": "hass" },
@@ -8,6 +9,7 @@
     ],
     "settings": {
         "files.exclude": {
+            "docs": true,
             "firmware": true,
             "cli": true,
             "hass": true,
