@@ -3,6 +3,7 @@
 The strip's bouncer wants a secret; this is where the CLI keeps its copy so you
 don't retype 64 hex chars every time you flip a light.
 """
+
 from __future__ import annotations
 
 import json
@@ -24,7 +25,7 @@ def _load_all() -> dict[str, str]:
     try:
         return json.loads(_PATH.read_text())
     except FileNotFoundError:
-        return {}                                    # first run — no keystore yet
+        return {}  # first run — no keystore yet
     except ValueError:
         print(f"error: ignoring unreadable keystore {_PATH}", file=sys.stderr)
         return {}
@@ -41,4 +42,4 @@ def save(address: str, secret: bytes) -> None:
     data[address.upper()] = secret.hex()
     _PATH.parent.mkdir(parents=True, exist_ok=True)
     _PATH.write_text(json.dumps(data, indent=2))
-    _PATH.chmod(0o600)   # it's a key; don't leave it world-readable
+    _PATH.chmod(0o600)  # it's a key; don't leave it world-readable

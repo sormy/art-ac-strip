@@ -24,7 +24,26 @@ dev = [
     "pytest>=9",
     "pytest-asyncio>=0.23",
     "coverage[toml]>=7",
+    "ruff>=0.9",
+    "pyright>=1.1.390",
 ]
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E501", "E701"]   # ruff format owns line length; E701 = intentional one-line dispatch
+
+[tool.pyright]
+typeCheckingMode = "strict"
+include = ["src"]   # strict on our code; tests lean on ruff + the test run, not full annotations
+# Relax only the reports that fire because a third-party lib ships no types.
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+reportUnknownArgumentType = false
+reportUnknownVariableType = false
+reportUnknownLambdaType = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -16,21 +16,15 @@ class _StopLoop(Exception):
     """Sentinel raised from a patched sleep to break an otherwise-infinite poll loop."""
 
 
-async def test_setup_creates_switches_and_selects(
-    hass: HomeAssistant, mock_ble
-) -> None:
+async def test_setup_creates_switches_and_selects(hass: HomeAssistant, mock_ble) -> None:
     await setup_integration(hass, mock_ble, port_count=4, mask=0b0101)
     # 4 outlet switches + (4 outlet selects + 1 system select)
     assert len(hass.states.async_entity_ids("switch")) == 4
     assert len(hass.states.async_entity_ids("select")) == 5
 
 
-async def test_setup_not_ready_without_ble_device(
-    hass: HomeAssistant, enable_bluetooth
-) -> None:
-    entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=ADDRESS, data={"address": ADDRESS, "port_count": 6}
-    )
+async def test_setup_not_ready_without_ble_device(hass: HomeAssistant, enable_bluetooth) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, unique_id=ADDRESS, data={"address": ADDRESS, "port_count": 6})
     entry.add_to_hass(hass)
     with patch(
         "homeassistant.components.bluetooth.async_ble_device_from_address",
@@ -74,13 +68,13 @@ async def test_poll_policy_heals_and_retries_on_failure() -> None:
     async def fake_sleep(delay: float) -> None:
         sleeps.append(delay)
         if len(sleeps) == 2:
-            raise _StopLoop   # two ticks: the 2nd failure exercises the warn-once guard
+            raise _StopLoop  # two ticks: the 2nd failure exercises the warn-once guard
 
     with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
         with pytest.raises(_StopLoop):
             await _poll_policy(device)  # type: ignore[arg-type]
-    assert device.heals == 2                          # each failed tick healed the wedged link
-    assert sleeps == [POLICY_RETRY_INTERVAL] * 2      # not loaded → retry sooner, every tick
+    assert device.heals == 2  # each failed tick healed the wedged link
+    assert sleeps == [POLICY_RETRY_INTERVAL] * 2  # not loaded → retry sooner, every tick
 
 
 async def test_poll_policy_populates_then_relaxes() -> None:
@@ -111,7 +105,7 @@ async def test_poll_policy_populates_then_relaxes() -> None:
         with pytest.raises(_StopLoop):
             await _poll_policy(device)  # type: ignore[arg-type]
     assert device.policy is not None
-    assert sleeps == [POLICY_POLL_INTERVAL]           # loaded → relaxed cadence
+    assert sleeps == [POLICY_POLL_INTERVAL]  # loaded → relaxed cadence
 
 
 async def test_poll_status_subscribes_when_adverts_lack_status() -> None:
@@ -121,7 +115,7 @@ async def test_poll_status_subscribes_when_adverts_lack_status() -> None:
 
     class FakeDevice:
         address = ADDRESS
-        advert_has_status = False   # adverts carry no status → must subscribe over a connection
+        advert_has_status = False  # adverts carry no status → must subscribe over a connection
 
         def __init__(self) -> None:
             self.mask: int | None = None
@@ -131,7 +125,7 @@ async def test_poll_status_subscribes_when_adverts_lack_status() -> None:
         async def async_load_status(self) -> None:
             self.pulls += 1
             if self.pulls == 1:
-                raise BleakError("link wedged")   # first tick fails → must heal + retry
+                raise BleakError("link wedged")  # first tick fails → must heal + retry
             self.mask = 0b0101
 
         async def async_reset_connection(self) -> None:
@@ -144,14 +138,14 @@ async def test_poll_status_subscribes_when_adverts_lack_status() -> None:
         nonlocal ticks
         ticks += 1
         if ticks == 3:
-            raise _StopLoop   # sleep tops the loop: 3 ticks ⇒ 2 pull cycles, then break
+            raise _StopLoop  # sleep tops the loop: 3 ticks ⇒ 2 pull cycles, then break
 
     with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
         with pytest.raises(_StopLoop):
             await _poll_status(device)  # type: ignore[arg-type]
-    assert device.pulls == 2          # retried after the first failure
-    assert device.heals == 1          # healed the wedged link
-    assert device.mask == 0b0101      # second pull landed
+    assert device.pulls == 2  # retried after the first failure
+    assert device.heals == 1  # healed the wedged link
+    assert device.mask == 0b0101  # second pull landed
 
 
 async def test_poll_status_skips_when_adverts_carry_status() -> None:
@@ -160,7 +154,7 @@ async def test_poll_status_skips_when_adverts_carry_status() -> None:
 
     class FakeDevice:
         address = ADDRESS
-        advert_has_status = True   # adverts deliver every change → no link needed
+        advert_has_status = True  # adverts deliver every change → no link needed
 
         def __init__(self) -> None:
             self.pulls = 0
@@ -180,7 +174,7 @@ async def test_poll_status_skips_when_adverts_carry_status() -> None:
     with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
         with pytest.raises(_StopLoop):
             await _poll_status(device)  # type: ignore[arg-type]
-    assert device.pulls == 0   # adverts carry status → never subscribed
+    assert device.pulls == 0  # adverts carry status → never subscribed
 
 
 async def test_poll_status_waits_when_no_advert_yet() -> None:
@@ -189,7 +183,7 @@ async def test_poll_status_waits_when_no_advert_yet() -> None:
 
     class FakeDevice:
         address = ADDRESS
-        advert_has_status = None   # cold start, no advert observed
+        advert_has_status = None  # cold start, no advert observed
 
         def __init__(self) -> None:
             self.pulls = 0
@@ -209,7 +203,7 @@ async def test_poll_status_waits_when_no_advert_yet() -> None:
     with patch("custom_components.art_ac_strip.asyncio.sleep", fake_sleep):
         with pytest.raises(_StopLoop):
             await _poll_status(device)  # type: ignore[arg-type]
-    assert device.pulls == 0   # unknown → wait, don't subscribe
+    assert device.pulls == 0  # unknown → wait, don't subscribe
 
 
 async def test_remove_entry_clears_bond(hass: HomeAssistant, mock_ble) -> None:

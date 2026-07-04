@@ -1,4 +1,4 @@
-.DEFAULT_GOAL := help
+.DEFAULT_GOAL := all
 UV ?= uv
 
 # Remote Home Assistant host for `make deploy`.
@@ -12,8 +12,19 @@ MAC ?=
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "} {printf "  %-12s %s\n", $$1, $$2}'
 
+all: sync lint coverage  ## Build, lint, type-check, and test (default)
+
 sync: ## Install dependencies (incl. dev group) into .venv
 	$(UV) sync --all-groups
+
+lint: ## Lint + format check + type check (ruff, pyright)
+	$(UV) run ruff check
+	$(UV) run ruff format --check
+	$(UV) run pyright
+
+format: ## Auto-format and auto-fix (ruff)
+	$(UV) run ruff format
+	$(UV) run ruff check --fix
 
 test: ## Run unit tests
 	$(UV) run pytest -q
@@ -37,4 +48,4 @@ deploy: ## Copy the integration to a remote HA host (HOST=, CONFIG=) and restart
 clean: ## Drop caches
 	rm -rf .pytest_cache .coverage htmlcov
 
-.PHONY: help sync test coverage clean deploy bond unbond
+.PHONY: help all sync lint format test coverage clean deploy bond unbond

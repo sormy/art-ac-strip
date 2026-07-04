@@ -18,7 +18,7 @@ DEV_PATH = "/org/bluez/hci0/dev_40_4C_CA_F4_E5_A2"
 
 
 def _v(value: object) -> SimpleNamespace:
-    return SimpleNamespace(value=value)   # stand-in for a dbus_fast Variant
+    return SimpleNamespace(value=value)  # stand-in for a dbus_fast Variant
 
 
 def _fake_bus(managed: dict):
@@ -51,7 +51,7 @@ def _force_linux(monkeypatch):
 async def test_is_bonded_true_when_device_bonded(monkeypatch) -> None:
     factory, *_ = _fake_bus(_device({"Address": _v(ADDR), "Bonded": _v(True)}))
     monkeypatch.setattr(pairing_agent, "MessageBus", factory)
-    assert await is_bonded(ADDR.lower()) is True   # match is case-insensitive
+    assert await is_bonded(ADDR.lower()) is True  # match is case-insensitive
 
 
 async def test_is_bonded_false_when_paired_false(monkeypatch) -> None:
@@ -68,9 +68,7 @@ async def test_is_bonded_false_when_device_absent(monkeypatch) -> None:
 
 async def test_is_bonded_off_linux_skips_dbus(monkeypatch) -> None:
     monkeypatch.setattr(pairing_agent.sys, "platform", "darwin")
-    monkeypatch.setattr(
-        pairing_agent, "MessageBus", MagicMock(side_effect=AssertionError("touched D-Bus"))
-    )
+    monkeypatch.setattr(pairing_agent, "MessageBus", MagicMock(side_effect=AssertionError("touched D-Bus")))
     assert await is_bonded(ADDR) is False
 
 
@@ -78,16 +76,14 @@ async def test_remove_bond_disconnects_then_removes(monkeypatch) -> None:
     factory, _bus, iface = _fake_bus(_device({"Address": _v(ADDR)}))
     monkeypatch.setattr(pairing_agent, "MessageBus", factory)
     await remove_bond(ADDR.lower())
-    iface.call_disconnect.assert_awaited_once()                  # drop the live link first
-    iface.call_remove_device.assert_awaited_once_with(DEV_PATH)   # then forget the bond
+    iface.call_disconnect.assert_awaited_once()  # drop the live link first
+    iface.call_remove_device.assert_awaited_once_with(DEV_PATH)  # then forget the bond
 
 
 async def test_remove_bond_off_linux_noop(monkeypatch) -> None:
     monkeypatch.setattr(pairing_agent.sys, "platform", "win32")
-    monkeypatch.setattr(
-        pairing_agent, "MessageBus", MagicMock(side_effect=AssertionError("touched D-Bus"))
-    )
-    await remove_bond(ADDR)   # must not raise, must not touch D-Bus
+    monkeypatch.setattr(pairing_agent, "MessageBus", MagicMock(side_effect=AssertionError("touched D-Bus")))
+    await remove_bond(ADDR)  # must not raise, must not touch D-Bus
 
 
 async def test_just_works_agent_registers_and_unregisters(monkeypatch) -> None:
@@ -113,4 +109,4 @@ def test_just_works_agent_accepts_everything() -> None:
         lambda: agent.DisplayPasskey("/dev", 0, 0),
         agent.Cancel,
     ):
-        call()   # must not raise
+        call()  # must not raise

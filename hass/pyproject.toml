@@ -23,10 +23,31 @@ dev = [
     "serialx>=1.8.2",
     "aioesphomeapi>=45.3.1",
     "dbus-fast>=5.0.22",
+    "ruff>=0.9",
+    "pyright>=1.1.390",
 ]
 
 [tool.uv]
 prerelease = "allow"
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B"]
+ignore = ["E501", "E701"]   # ruff format owns line length; E701 = intentional one-line dispatch
+
+[tool.pyright]
+typeCheckingMode = "strict"
+include = ["custom_components"]   # strict on our code; tests lean on ruff + the test run
+exclude = ["**/pairing_agent.py"]   # pure dbus-fast dynamic glue (D-Bus type-code annotations) — not statically checkable
+# Relax only the reports that fire because a third-party lib ships no types / diverges from its own hints.
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+reportUnknownArgumentType = false
+reportUnknownVariableType = false
+reportUnknownLambdaType = false
+reportIncompatibleVariableOverride = false   # HA entities override cached_property with @property (idiomatic)
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

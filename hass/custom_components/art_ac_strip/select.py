@@ -35,7 +35,7 @@ class _PolicySelect(SelectEntity):
     """Shared base: maps policy bytes to/from option labels."""
 
     _attr_has_entity_name = True
-    _attr_icon = "mdi:power"        # power-on policy
+    _attr_icon = "mdi:power"  # power-on policy
 
     def __init__(self, device: StripDevice, options: dict[str, int]) -> None:
         self._device = device

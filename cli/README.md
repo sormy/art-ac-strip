@@ -126,7 +126,10 @@ Which step you need depends on the firmware's security mode (see [`../docs/SECUR
 ## Tests
 
 ```sh
-make test           # pytest
+make                # default: build + lint + type-check + test
+make lint           # ruff (lint + format check) + pyright (strict on src)
+make format         # ruff auto-format + auto-fix
+make test           # pytest only
 make coverage       # pytest + ≥95% branch coverage gate on the pure modules
 ```
 

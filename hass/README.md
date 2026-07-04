@@ -156,7 +156,10 @@ The whole integration is tested — device layer, config flow, and the switch/se
 `pytest-homeassistant-custom-component` (a real `hass` instance with mocked BLE).
 
 ```sh
+make            # default: build + lint + type-check + test
 make sync       # uv venv + dev deps (incl. the HA test harness)
+make lint       # ruff (lint + format check) + pyright (strict on custom_components)
+make format     # ruff auto-format + auto-fix
 make coverage   # tests + ≥95% gate across all modules
 ```
 

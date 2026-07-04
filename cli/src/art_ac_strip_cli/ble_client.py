@@ -3,11 +3,12 @@
 Thin IO layer: all wire-format logic lives in `protocol`. Tested with bleak's
 client/scanner faked (see tests/test_ble_client.py).
 """
+
 from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -19,14 +20,18 @@ from . import protocol as proto
 # A refused access surfaces here: an unbonded link on a bonded strip (reads and writes are both
 # bonded), or a missing/wrong secret on open+hmac-cmd. CoreBluetooth reports the firmware's
 # INSUFFICIENT_AUTHEN as one of these.
-_PAIRING_ERROR_CODES = frozenset({
-    BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION,
-    BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHORIZATION,
-    BleakGATTProtocolErrorCode.INSUFFICIENT_ENCRYPTION,
-})
+_PAIRING_ERROR_CODES = frozenset(
+    {
+        BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION,
+        BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHORIZATION,
+        BleakGATTProtocolErrorCode.INSUFFICIENT_ENCRYPTION,
+    }
+)
 
-_CONTROL_REFUSED = ("control refused — this client isn't paired with the strip. "
-                    "Put it in pairing mode (hold the button) and pair again.")
+_CONTROL_REFUSED = (
+    "control refused — this client isn't paired with the strip. "
+    "Put it in pairing mode (hold the button) and pair again."
+)
 
 
 class NotAuthorized(RuntimeError):
@@ -43,7 +48,7 @@ def _is_pairing_error(e: BaseException) -> bool:
 class Found:
     name: str
     address: str
-    status_mask: int | None   # from the advert; None when not advertised
+    status_mask: int | None  # from the advert; None when not advertised
 
 
 async def scan(timeout: float = 5.0) -> list[Found]:
@@ -62,14 +67,18 @@ class StripClient:
     """Per-connection façade around a connected BleakClient."""
 
     def __init__(
-        self, client: BleakClient, disconnected: asyncio.Event,
-        secret: bytes | None = None, counter: int = 0, port_count: int = 0,
+        self,
+        client: BleakClient,
+        disconnected: asyncio.Event,
+        secret: bytes | None = None,
+        counter: int = 0,
+        port_count: int = 0,
     ) -> None:
         self._c = client
-        self.disconnected = disconnected   # set when the peripheral drops the link
-        self._secret = secret              # set → sign control writes (open+hmac-cmd); None → write bare
-        self._counter = counter            # next counter to sign with (read from the strip at connect)
-        self.port_count = port_count       # outlets, from the `info` char at connect — sizes the wire codecs
+        self.disconnected = disconnected  # set when the peripheral drops the link
+        self._secret = secret  # set → sign control writes (open+hmac-cmd); None → write bare
+        self._counter = counter  # next counter to sign with (read from the strip at connect)
+        self.port_count = port_count  # outlets, from the `info` char at connect — sizes the wire codecs
 
     @property
     def address(self) -> str:
@@ -83,9 +92,7 @@ class StripClient:
         raw = await self._c.read_gatt_char(proto.CHR_FW_REVISION)
         return bytes(raw).decode("utf-8", errors="replace")
 
-    async def update_firmware(
-        self, path: str, progress: Callable[[int, int], None] | None = None
-    ) -> bool:
+    async def update_firmware(self, path: str, progress: Callable[[int, int], None] | None = None) -> bool:
         """Stream a firmware .bin over BLE: BEGIN → chunks → END (validate+stage) → REBOOT.
 
         Raises on any transfer or validation failure. The device only sets its boot partition
@@ -101,7 +108,7 @@ class StripClient:
         chunk = max(20, (self._c.mtu_size or 23) - 3 - overhead)
         sent = 0
         for off in range(0, total, chunk):
-            piece = image[off:off + chunk]
+            piece = image[off : off + chunk]
             await self._write_cmd(proto.CHR_OTA_DATA, piece)
             sent += len(piece)
             if progress:
@@ -123,7 +130,7 @@ class StripClient:
         """Confirmed write; a refused control op (ATT Insufficient Authentication) becomes NotAuthorized."""
         try:
             await self._c.write_gatt_char(char, data, response=True)
-        except Exception as e:                       # noqa: BLE001 — translate auth, re-raise the rest
+        except Exception as e:  # noqa: BLE001 — translate auth, re-raise the rest
             if _is_pairing_error(e):
                 raise NotAuthorized(_CONTROL_REFUSED) from e
             raise
@@ -150,7 +157,7 @@ class StripClient:
         read too; open+hmac-cmd refuses the signed write — both raise NotAuthorized."""
         try:
             mask = await self.read_status()
-        except Exception as e:                       # noqa: BLE001 — bonded reads are refused too
+        except Exception as e:  # noqa: BLE001 — bonded reads are refused too
             if _is_pairing_error(e):
                 raise NotAuthorized(_CONTROL_REFUSED) from e
             raise
@@ -195,7 +202,7 @@ class StripClient:
 
     async def set_policy(self, port: int, value: proto.PortPowerOnPolicy) -> None:
         """Read-modify-write one port's power-on policy (the characteristic is the whole array)."""
-        proto._check_port(port, self.port_count)
+        proto.check_port(port, self.port_count)
         policy = await self.read_policy()
         policy.per_port[port] = value
         await self.write_policy(policy)
@@ -212,23 +219,29 @@ class StripClient:
 
     async def subscribe_status(self, callback: Callable[[int], None]) -> None:
         """Invoke callback(mask) on every ports-state change notification."""
-        def on_notify(_sender, data: bytearray) -> None:
-            callback(proto.decode_status(bytes(data)))   # length-driven; any width decodes
+
+        def on_notify(_sender: object, data: bytearray) -> None:
+            callback(proto.decode_status(bytes(data)))  # length-driven; any width decodes
+
         await self._c.start_notify(proto.CHR_PORTS, on_notify)
 
     async def subscribe_policy(self, callback: Callable[[proto.PowerOnPolicy], None]) -> None:
         """Invoke callback(policy) on every power-on-policy change notification."""
-        def on_notify(_sender, data: bytearray) -> None:
+
+        def on_notify(_sender: object, data: bytearray) -> None:
             try:
                 callback(proto.decode_policy(bytes(data), self.port_count))
             except proto.ProtocolError:
                 pass
+
         await self._c.start_notify(proto.CHR_POLICY, on_notify)
 
     async def subscribe_logs(self, callback: Callable[[str], None]) -> None:
         """Invoke callback(line) on every log-line notification (debug builds only)."""
-        def on_notify(_sender, data: bytearray) -> None:
+
+        def on_notify(_sender: object, data: bytearray) -> None:
             callback(bytes(data).decode("utf-8", errors="replace"))
+
         await self._c.start_notify(proto.CHR_LOGS, on_notify)
 
 
@@ -239,10 +252,14 @@ class AuthRequired(RuntimeError):
 @contextlib.asynccontextmanager
 async def connect(
     address: str, secret: bytes | None = None, *, require_auth: bool = False
-) -> AsyncIterator[StripClient]:
+) -> AsyncGenerator[StripClient]:
     loop = asyncio.get_running_loop()
     disconnected = asyncio.Event()
-    client = BleakClient(address, disconnected_callback=lambda _c: loop.call_soon_threadsafe(disconnected.set))
+
+    def _on_drop(_client: BleakClient) -> None:
+        loop.call_soon_threadsafe(disconnected.set)
+
+    client = BleakClient(address, disconnected_callback=_on_drop)
     await client.connect()
     try:
         # open+hmac-cmd strips expose the counter characteristic; sign control writes against it.
@@ -251,8 +268,9 @@ async def connect(
         if client.services.get_characteristic(proto.CHR_COUNTER) is not None:
             if secret is None:
                 if require_auth:
-                    raise AuthRequired("this strip needs a secret to control it — run "
-                                       "`art-ac-strip enroll` (hold the button first)")
+                    raise AuthRequired(
+                        "this strip needs a secret to control it — run `art-ac-strip enroll` (hold the button first)"
+                    )
             else:
                 sign_secret = secret
                 counter = proto.decode_counter(bytes(await client.read_gatt_char(proto.CHR_COUNTER))) + 1

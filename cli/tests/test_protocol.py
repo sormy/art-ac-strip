@@ -6,13 +6,13 @@ import pytest
 from art_ac_strip_cli import protocol as p
 from art_ac_strip_cli.protocol import PortPowerOnPolicy
 
-N = 6   # outlet count the wire codecs are exercised at (the stock strip)
+N = 6  # outlet count the wire codecs are exercised at (the stock strip)
 
 
 def test_encode_set_port_on_off() -> None:
     # ceil(N/8)=1 byte at N=6 → op + 1 index byte
-    assert p.encode_set_port(3, True, N) == bytes([0x02, 3])    # PORT_ON
-    assert p.encode_set_port(3, False, N) == bytes([0x03, 3])   # PORT_OFF
+    assert p.encode_set_port(3, True, N) == bytes([0x02, 3])  # PORT_ON
+    assert p.encode_set_port(3, False, N) == bytes([0x03, 3])  # PORT_OFF
 
 
 @pytest.mark.parametrize("port", [-1, 6, 99])
@@ -22,14 +22,14 @@ def test_encode_set_port_rejects_bad_port(port: int) -> None:
 
 
 def test_encode_toggle() -> None:
-    assert p.encode_toggle(5, N) == bytes([0x04, 5])   # PORT_TOGGLE
+    assert p.encode_toggle(5, N) == bytes([0x04, 5])  # PORT_TOGGLE
     with pytest.raises(ValueError):
         p.encode_toggle(6, N)
 
 
 def test_encode_set_mask() -> None:
-    assert p.encode_set_mask(0x05, N) == bytes([0x01, 0x05])   # 1 mask byte at N=6
-    assert p.encode_set_mask(0x3F, N) == bytes([0x01, 0x3F])   # all 6 outlets
+    assert p.encode_set_mask(0x05, N) == bytes([0x01, 0x05])  # 1 mask byte at N=6
+    assert p.encode_set_mask(0x3F, N) == bytes([0x01, 0x3F])  # all 6 outlets
 
 
 @pytest.mark.parametrize("mask", [0x40, 0x80, 0xFF])
@@ -42,7 +42,7 @@ def test_encode_set_mask_reaches_all_outlets() -> None:
     # The mask is ceil(N/8) bytes, so it reaches every outlet on a wide strip — no 16-bit cap.
     assert p.encode_set_mask((1 << 20) - 1, 20) == bytes([0x01]) + ((1 << 20) - 1).to_bytes(3, "little")
     with pytest.raises(ValueError):
-        p.encode_set_mask(1 << 20, 20)   # bit 20 is above outlet 19
+        p.encode_set_mask(1 << 20, 20)  # bit 20 is above outlet 19
 
 
 def test_encode_all_on_off() -> None:
@@ -51,9 +51,9 @@ def test_encode_all_on_off() -> None:
 
 
 def test_decode_status_is_length_driven() -> None:
-    assert p.decode_status(bytes([0x05])) == 0x05            # 1-byte status (≤8 outlets)
-    assert p.decode_status(bytes([0x00, 0x01])) == 0x100     # 2-byte status (9–16 outlets), LE
-    assert p.decode_status(bytes([0xFF, 0xFF, 0xFF, 0xFF])) == 0xFFFFFFFF   # wide strip
+    assert p.decode_status(bytes([0x05])) == 0x05  # 1-byte status (≤8 outlets)
+    assert p.decode_status(bytes([0x00, 0x01])) == 0x100  # 2-byte status (9–16 outlets), LE
+    assert p.decode_status(bytes([0xFF, 0xFF, 0xFF, 0xFF])) == 0xFFFFFFFF  # wide strip
     assert p.decode_status(b"") == 0
 
 
@@ -68,8 +68,8 @@ def test_status_and_policy_len() -> None:
 
 def test_decode_info() -> None:
     assert p.decode_info(bytes([1, 6])) == (1, 6)
-    assert p.decode_info(bytes([1, 255])) == (1, 255)   # protocol max
-    assert p.decode_info(bytes([1, 6, 99])) == (1, 6)   # lenient on trailing bytes
+    assert p.decode_info(bytes([1, 255])) == (1, 255)  # protocol max
+    assert p.decode_info(bytes([1, 6, 99])) == (1, 6)  # lenient on trailing bytes
 
 
 def test_decode_info_bad_length() -> None:
@@ -79,9 +79,16 @@ def test_decode_info_bad_length() -> None:
 
 def test_policy_roundtrip() -> None:
     policy = p.PowerOnPolicy(
-        per_port=[PortPowerOnPolicy.ON, PortPowerOnPolicy.OFF, PortPowerOnPolicy.LAST,
-                  PortPowerOnPolicy.INHERIT, PortPowerOnPolicy.ON, PortPowerOnPolicy.LAST],
-        system=PortPowerOnPolicy.LAST)
+        per_port=[
+            PortPowerOnPolicy.ON,
+            PortPowerOnPolicy.OFF,
+            PortPowerOnPolicy.LAST,
+            PortPowerOnPolicy.INHERIT,
+            PortPowerOnPolicy.ON,
+            PortPowerOnPolicy.LAST,
+        ],
+        system=PortPowerOnPolicy.LAST,
+    )
     buf = p.encode_policy(policy)
     # system policy, then ports 0-3 (01,00,10,11)=0xE1, ports 4-5 (01,10)=0x09
     assert buf == bytes([2, 0xE1, 0x09])
@@ -91,7 +98,7 @@ def test_policy_roundtrip() -> None:
 def test_encode_policy_sizes_off_the_count() -> None:
     # A wider policy just makes a wider payload — no hardcoded outlet count.
     buf = p.encode_policy(p.PowerOnPolicy([PortPowerOnPolicy.ON] * 20, PortPowerOnPolicy.OFF))
-    assert len(buf) == p.policy_len(20)   # 1 + ceil(20/4) = 6
+    assert len(buf) == p.policy_len(20)  # 1 + ceil(20/4) = 6
 
 
 def test_encode_policy_rejects_inherit_as_system() -> None:
@@ -113,24 +120,24 @@ def test_decode_policy_ignores_padding_bits() -> None:
 
 def test_decode_policy_rejects_inherit_as_system() -> None:
     with pytest.raises(p.ProtocolError):
-        p.decode_policy(bytes([3, 0, 0]), N)   # byte 0 = Inherit not a system policy
+        p.decode_policy(bytes([3, 0, 0]), N)  # byte 0 = Inherit not a system policy
 
 
 def test_decode_policy_rejects_out_of_range_byte() -> None:
     with pytest.raises(p.ProtocolError):
-        p.decode_policy(bytes([4, 0, 0]), N)   # 4 is not a valid policy value
+        p.decode_policy(bytes([4, 0, 0]), N)  # 4 is not a valid policy value
 
 
 def test_decode_adv_status_present() -> None:
-    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0x2A])}) == 0x2A          # 1-byte status
-    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0x00, 0x01])}) == 0x100   # 2-byte status, LE
+    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0x2A])}) == 0x2A  # 1-byte status
+    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0x00, 0x01])}) == 0x100  # 2-byte status, LE
 
 
 def test_decode_adv_status_absent() -> None:
     assert p.decode_adv_status({}) is None
     assert p.decode_adv_status({0x004C: bytes([1, 2, 3])}) is None
     assert p.decode_adv_status({p.ADV_COMPANY_ID: b""}) is None
-    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([1])}) is None   # mode byte only, no status
+    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([1])}) is None  # mode byte only, no status
 
 
 def test_decode_adv_bonding() -> None:
@@ -160,7 +167,7 @@ def test_sign_command_envelope_layout() -> None:
     cmd = bytes([0x02, 0x03, 0x01])
     out = p.sign_command(secret, 5, cmd)
     body = cmd + (5).to_bytes(8, "little")
-    expected_tag = hmac.new(secret, body, hashlib.sha256).digest()[:p.AUTH_TAG_LEN]
+    expected_tag = hmac.new(secret, body, hashlib.sha256).digest()[: p.AUTH_TAG_LEN]
     assert out == body + expected_tag
     assert len(out) == len(cmd) + p.COUNTER_LEN + p.AUTH_TAG_LEN
 

@@ -1,4 +1,5 @@
 """Simple argparse CLI: scan, show status, switch outlets, set power-on policies."""
+
 from __future__ import annotations
 
 import argparse
@@ -23,7 +24,7 @@ def describe_error(e: BaseException) -> str:
     """Readable one-liner even for exceptions with an empty message (bleak/CoreBluetooth, timeouts)."""
     msg = str(e).strip()
     cause = e.__cause__ or e.__context__
-    if not msg:                                     # blank message → name it, and surface any cause
+    if not msg:  # blank message → name it, and surface any cause
         if cause is not None:
             return f"{type(e).__name__}: {describe_error(cause)}"
         return type(e).__name__
@@ -39,31 +40,25 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="art-ac-strip",
-                                description="Control an art-ac-strip BLE smart power strip.")
+    p = argparse.ArgumentParser(prog="art-ac-strip", description="Control an art-ac-strip BLE smart power strip.")
     p.add_argument("-a", "--address", help="BLE address (skip scan)")
-    p.add_argument("-t", "--scan-timeout", type=float, default=5.0,
-                   help="scan window in seconds (default: 5)")
-    p.add_argument("-k", "--key",
-                   help="open+hmac-cmd secret as hex (else $ART_AC_STRIP_KEY, else the saved one)")
+    p.add_argument("-t", "--scan-timeout", type=float, default=5.0, help="scan window in seconds (default: 5)")
+    p.add_argument("-k", "--key", help="open+hmac-cmd secret as hex (else $ART_AC_STRIP_KEY, else the saved one)")
     sub = p.add_subparsers(dest="cmd")
 
-    sub.add_parser("scan",   help="list strips + advertised status (no connect)")
+    sub.add_parser("scan", help="list strips + advertised status (no connect)")
     sub.add_parser("status", help="show outlet states + power-on policies (default command)")
-    sub.add_parser("ui",     help="interactive arrow-key control (live)")
-    for name, helptext in (("on", "turn an outlet on"),
-                           ("off", "turn an outlet off"),
-                           ("toggle", "flip an outlet")):
+    sub.add_parser("ui", help="interactive arrow-key control (live)")
+    for name, helptext in (("on", "turn an outlet on"), ("off", "turn an outlet off"), ("toggle", "flip an outlet")):
         sp = sub.add_parser(name, help=helptext)
         sp.add_argument("port", type=int, help="outlet index (0-based)")
-    sub.add_parser("all-on",  help="turn every outlet on")
+    sub.add_parser("all-on", help="turn every outlet on")
     sub.add_parser("all-off", help="turn every outlet off")
     sp = sub.add_parser("mask", help="set all outlets from a bitmask (e.g. 0x05)")
     sp.add_argument("mask", help="outlet bitmask, decimal or 0x-hex (bulk mask caps at 16 outlets)")
     sp = sub.add_parser("port-policy", help="set an outlet's power-on policy")
     sp.add_argument("port", type=int, help="outlet index (0-based)")
-    sp.add_argument("policy", choices=list(PORT_POLICY),
-                    help="power-on behaviour ('system' follows the system policy)")
+    sp.add_argument("policy", choices=list(PORT_POLICY), help="power-on behaviour ('system' follows the system policy)")
     sp = sub.add_parser("system-policy", help="set the system policy that 'system' outlets follow")
     sp.add_argument("policy", choices=list(SYSTEM_POLICY), help="system power-on behaviour")
     sub.add_parser("enroll", help="enroll an open+hmac-cmd secret (hold the button first); saves it locally")
@@ -92,7 +87,7 @@ def render_scan(found: list[ble_client.Found]) -> str:
     for f in found:
         # The advert carries no outlet count, so a no-connect scan reports the mask, not per-outlet bullets.
         if f.status_mask is None:
-            badge = "status not advertised"   # >16 outlets or ADV_STATUS_BYTE=n — connect to read it
+            badge = "status not advertised"  # >16 outlets or ADV_STATUS_BYTE=n — connect to read it
         else:
             badge = f"{bin(f.status_mask).count('1')} on (0x{f.status_mask:02x})"
         rows.append(f"{f.name}  @{f.address}   {badge}")
@@ -116,11 +111,11 @@ async def _dispatch(args: argparse.Namespace) -> int:
     if address is None:
         return 2
     if cmd == "enroll":
-        return await _enroll(address, args)                  # writes a secret while the window's open
+        return await _enroll(address, args)  # writes a secret while the window's open
     try:
-        secret = _resolve_secret(args, address)              # None on bonding/open strips
+        secret = _resolve_secret(args, address)  # None on bonding/open strips
         if cmd == "ota":
-            return await _ota(address, args.file, secret)    # owns its own connect + retry loop
+            return await _ota(address, args.file, secret)  # owns its own connect + retry loop
         # control commands require auth on an open+hmac-cmd strip; reads don't.
         async with ble_client.connect(address, secret, require_auth=cmd not in _READONLY) as strip:
             if cmd == "version":
@@ -133,12 +128,12 @@ async def _dispatch(args: argparse.Namespace) -> int:
             elif cmd == "logs":
                 await _logs(strip)
             elif cmd == "ui":
-                await strip.ensure_controllable()        # refuse to enter the TUI if we can't control
+                await strip.ensure_controllable()  # refuse to enter the TUI if we can't control
                 await tui.run(strip)
             else:
                 await _apply(cmd, args, strip)
                 await _show_status(strip)
-    except Exception as e:                                   # noqa: BLE001 — bleak/value errors
+    except Exception as e:  # noqa: BLE001 — bleak/value errors
         print(f"error: {describe_error(e)}", file=sys.stderr)
         return 1
     return 0
@@ -171,13 +166,15 @@ async def _enroll(address: str, args: argparse.Namespace) -> int:
         secret = _key_bytes(args.key) if args.key else keystore.generate()
         async with ble_client.connect(address) as strip:
             await strip.enroll(secret)
-    except Exception as e:                                   # noqa: BLE001 — bleak/value errors
+    except Exception as e:  # noqa: BLE001 — bleak/value errors
         if _is_table_full(e):
-            print("error: the strip's key table is full — factory-reset it (hold the button 10 s) "
-                  "to clear the keys, or pass --key to reuse an existing one", file=sys.stderr)
+            print(
+                "error: the strip's key table is full — factory-reset it (hold the button 10 s) "
+                "to clear the keys, or pass --key to reuse an existing one",
+                file=sys.stderr,
+            )
         else:
-            print(f"error: {describe_error(e)} (is the pairing window open? hold the button)",
-                  file=sys.stderr)
+            print(f"error: {describe_error(e)} (is the pairing window open? hold the button)", file=sys.stderr)
         return 1
     keystore.save(address, secret)
     print(f"enrolled — secret saved for {address}", file=sys.stderr)
@@ -192,8 +189,8 @@ async def _hold(strip: ble_client.StripClient) -> None:
     print(f"holding link to {strip.address} — Ctrl-C to release", file=sys.stderr)
     while not strip.disconnected.is_set():
         try:
-            await strip.read_version()          # keep-alive; prevents an idle link from being dropped
-        except Exception:                       # noqa: BLE001 — link gone
+            await strip.read_version()  # keep-alive; prevents an idle link from being dropped
+        except Exception:  # noqa: BLE001 — link gone
             break
         await asyncio.sleep(_HOLD_PING_SEC)
     print("link dropped", file=sys.stderr)
@@ -205,8 +202,8 @@ async def _logs(strip: ble_client.StripClient) -> None:
     await strip.subscribe_logs(lambda line: print(line, end="", flush=True))
     while not strip.disconnected.is_set():
         try:
-            await strip.read_version()          # keep-alive; an idle link gets dropped otherwise
-        except Exception:                       # noqa: BLE001 — link gone
+            await strip.read_version()  # keep-alive; an idle link gets dropped otherwise
+        except Exception:  # noqa: BLE001 — link gone
             break
         await asyncio.sleep(_HOLD_PING_SEC)
     print("link dropped", file=sys.stderr)
@@ -242,16 +239,14 @@ async def _ota(address: str, path: str, secret: bytes | None = None) -> int:
         try:
             async with ble_client.connect(address, secret, require_auth=True) as strip:
                 rebooted = await strip.update_firmware(path, progress)
-            done = "device rebooting into the new image" if rebooted \
-                else "power-cycle the strip to boot the new image"
+            done = "device rebooting into the new image" if rebooted else "power-cycle the strip to boot the new image"
             print(f"\n  staged & validated — {done}", file=sys.stderr)
             return 0
         except (ble_client.AuthRequired, ble_client.NotAuthorized):
-            raise                                            # deterministic — retrying won't help
-        except Exception as e:                               # noqa: BLE001 — bleak/link errors
+            raise  # deterministic — retrying won't help
+        except Exception as e:  # noqa: BLE001 — bleak/link errors
             if attempt == _OTA_ATTEMPTS:
-                print(f"\nerror: OTA failed after {attempt} attempts: {describe_error(e)}",
-                      file=sys.stderr)
+                print(f"\nerror: OTA failed after {attempt} attempts: {describe_error(e)}", file=sys.stderr)
                 return 1
             status(f"reconnecting… ({attempt + 1}/{_OTA_ATTEMPTS})")
             await asyncio.sleep(_OTA_RETRY_SLEEP_SEC)
@@ -282,7 +277,7 @@ async def _apply(cmd: str, args: argparse.Namespace, strip: ble_client.StripClie
 async def _show_status(strip: ble_client.StripClient) -> None:
     try:
         serial = await strip.read_serial()
-    except Exception:                                        # noqa: BLE001 — DIS optional
+    except Exception:  # noqa: BLE001 — DIS optional
         serial = ""
     print(render_status(serial, await strip.read_status(), await strip.read_policy(), strip.port_count))
 

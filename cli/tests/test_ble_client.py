@@ -2,6 +2,7 @@
 
 The fake records GATT traffic and serves canned reads, so every StripClient method, `scan`, and
 `connect` is exercised on host — the wire format itself is `protocol`'s job (tested there)."""
+
 import asyncio
 
 import pytest
@@ -18,16 +19,16 @@ class FakeClient:
         self.address = address
         self.disconnected_callback = disconnected_callback
         self.mtu_size = 23
-        self.reads: dict[str, bytes] = {proto.CHR_INFO: bytes([1, 6])}   # connect() reads the outlet count
+        self.reads: dict[str, bytes] = {proto.CHR_INFO: bytes([1, 6])}  # connect() reads the outlet count
         self.writes: list[tuple[str, bytes, bool]] = []
         self.notify: dict[str, object] = {}
         self.connect_calls = 0
         self.disconnect_calls = 0
         self.disconnect_raises = False
         self.fail_reboot_write = False
-        self.has_counter_char = False   # open+hmac-cmd strips expose CHR_COUNTER
-        self.refuse_writes = False      # strip rejects control: ATT Insufficient Authentication
-        self.refuse_reads = False       # bonded strip rejects unbonded reads too
+        self.has_counter_char = False  # open+hmac-cmd strips expose CHR_COUNTER
+        self.refuse_writes = False  # strip rejects control: ATT Insufficient Authentication
+        self.refuse_reads = False  # bonded strip rejects unbonded reads too
 
     class _Services:
         def __init__(self, present: bool) -> None:
@@ -76,6 +77,7 @@ def strip(fake: FakeClient) -> ble_client.StripClient:
 
 # ---- reads -----------------------------------------------------------------
 
+
 async def test_address_passthrough(strip, fake) -> None:
     assert strip.address == fake.address
 
@@ -101,15 +103,24 @@ async def test_read_info_decodes_version_and_count(strip, fake) -> None:
 
 
 async def test_read_policy_decodes(strip, fake) -> None:
-    pol = PowerOnPolicy([PortPowerOnPolicy.ON, PortPowerOnPolicy.OFF, PortPowerOnPolicy.LAST,
-                         PortPowerOnPolicy.INHERIT, PortPowerOnPolicy.OFF, PortPowerOnPolicy.OFF],
-                        PortPowerOnPolicy.ON)
+    pol = PowerOnPolicy(
+        [
+            PortPowerOnPolicy.ON,
+            PortPowerOnPolicy.OFF,
+            PortPowerOnPolicy.LAST,
+            PortPowerOnPolicy.INHERIT,
+            PortPowerOnPolicy.OFF,
+            PortPowerOnPolicy.OFF,
+        ],
+        PortPowerOnPolicy.ON,
+    )
     fake.reads[proto.CHR_POLICY] = proto.encode_policy(pol)
     got = await strip.read_policy()
     assert got.per_port == pol.per_port and got.system == pol.system
 
 
 # ---- writes ----------------------------------------------------------------
+
 
 async def test_set_port_writes_encoded_request(strip, fake) -> None:
     await strip.set_port(2, True)
@@ -144,13 +155,14 @@ async def test_write_policy(strip, fake) -> None:
 
 async def test_set_policy_read_modify_writes_one_port(strip, fake) -> None:
     fake.reads[proto.CHR_POLICY] = proto.encode_policy(
-        PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF))
+        PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF)
+    )
     await strip.set_policy(3, PortPowerOnPolicy.LAST)
     uuid, payload, response = fake.writes[-1]
     assert uuid == proto.CHR_POLICY and response is True
     written = proto.decode_policy(payload, 6)
     assert written.per_port[3] == PortPowerOnPolicy.LAST
-    assert written.per_port[0] == PortPowerOnPolicy.OFF        # others untouched
+    assert written.per_port[0] == PortPowerOnPolicy.OFF  # others untouched
 
 
 async def test_set_policy_rejects_bad_port_before_io(strip, fake) -> None:
@@ -161,22 +173,24 @@ async def test_set_policy_rejects_bad_port_before_io(strip, fake) -> None:
 
 async def test_set_system_policy_read_modify_writes_system(strip, fake) -> None:
     fake.reads[proto.CHR_POLICY] = proto.encode_policy(
-        PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF))
+        PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF)
+    )
     await strip.set_system_policy(PortPowerOnPolicy.LAST)
     assert proto.decode_policy(fake.writes[-1][1], 6).system == PortPowerOnPolicy.LAST
 
 
 # ---- control authorization -------------------------------------------------
 
+
 async def test_refused_write_raises_not_authorized(strip, fake) -> None:
-    fake.refuse_writes = True                            # unbonded link → ATT Insufficient Authentication
+    fake.refuse_writes = True  # unbonded link → ATT Insufficient Authentication
     with pytest.raises(ble_client.NotAuthorized):
         await strip.set_port(0, True)
 
 
 async def test_ensure_controllable_rewrites_current_mask_without_change(strip, fake) -> None:
     fake.reads[proto.CHR_PORTS] = bytes([0x05, 0x00])
-    await strip.ensure_controllable()                   # rewrites the same mask the strip already holds
+    await strip.ensure_controllable()  # rewrites the same mask the strip already holds
     assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_set_mask(0x05, 6), True)
 
 
@@ -188,12 +202,13 @@ async def test_ensure_controllable_raises_when_refused(strip, fake) -> None:
 
 
 async def test_ensure_controllable_raises_when_read_refused(strip, fake) -> None:
-    fake.refuse_reads = True                            # bonded strips gate reads too
+    fake.refuse_reads = True  # bonded strips gate reads too
     with pytest.raises(ble_client.NotAuthorized):
         await strip.ensure_controllable()
 
 
 # ---- notify ----------------------------------------------------------------
+
 
 async def test_subscribe_status_decodes_and_forwards(strip, fake) -> None:
     got: list[int] = []
@@ -205,25 +220,26 @@ async def test_subscribe_status_decodes_and_forwards(strip, fake) -> None:
 async def test_subscribe_policy_decodes_and_forwards(strip, fake) -> None:
     got: list[proto.PowerOnPolicy] = []
     await strip.subscribe_policy(got.append)
-    fake.notify[proto.CHR_POLICY](None, bytearray([0x01, 0xE4, 0x0F]))   # valid policy blob, system=ON
+    fake.notify[proto.CHR_POLICY](None, bytearray([0x01, 0xE4, 0x0F]))  # valid policy blob, system=ON
     assert len(got) == 1 and got[0].system == proto.PortPowerOnPolicy.ON
 
 
 async def test_subscribe_policy_swallows_bad_payload(strip, fake) -> None:
     got: list[proto.PowerOnPolicy] = []
     await strip.subscribe_policy(got.append)
-    fake.notify[proto.CHR_POLICY](None, bytearray())     # wrong length → ProtocolError swallowed
+    fake.notify[proto.CHR_POLICY](None, bytearray())  # wrong length → ProtocolError swallowed
     assert got == []
 
 
 # ---- update_firmware -------------------------------------------------------
 
+
 async def test_update_firmware_sequence_and_chunks(strip, fake, tmp_path) -> None:
     image = bytes(range(50))
     path = tmp_path / "fw.bin"
     path.write_bytes(image)
-    fake.mtu_size = 23                                    # chunk = max(20, 23-3) = 20
-    strip.disconnected.set()                             # reboot confirmed at once
+    fake.mtu_size = 23  # chunk = max(20, 23-3) = 20
+    strip.disconnected.set()  # reboot confirmed at once
     seen: list[tuple[int, int]] = []
 
     rebooted = await strip.update_firmware(str(path), lambda s, t: seen.append((s, t)))
@@ -241,7 +257,7 @@ async def test_update_firmware_sequence_and_chunks(strip, fake, tmp_path) -> Non
 async def test_update_firmware_reboot_write_raises_but_link_drops(strip, fake, tmp_path) -> None:
     path = tmp_path / "fw.bin"
     path.write_bytes(b"\x00" * 10)
-    fake.fail_reboot_write = True                        # device resets before it can ACK
+    fake.fail_reboot_write = True  # device resets before it can ACK
     strip.disconnected.set()
     assert await strip.update_firmware(str(path)) is True
 
@@ -249,7 +265,7 @@ async def test_update_firmware_reboot_write_raises_but_link_drops(strip, fake, t
 async def test_update_firmware_reports_not_rebooted(strip, fake, tmp_path, monkeypatch) -> None:
     path = tmp_path / "fw.bin"
     path.write_bytes(b"\x00" * 10)
-    fake.mtu_size = 0                                    # exercises the `mtu_size or 23` fallback
+    fake.mtu_size = 0  # exercises the `mtu_size or 23` fallback
 
     async def instant_timeout(awaitable, timeout):
         awaitable.close()
@@ -260,6 +276,7 @@ async def test_update_firmware_reports_not_rebooted(strip, fake, tmp_path, monke
 
 
 # ---- scan ------------------------------------------------------------------
+
 
 class _Dev:
     def __init__(self, name, address):
@@ -278,16 +295,23 @@ def _patch_scanner(monkeypatch, results: dict) -> None:
         @staticmethod
         async def discover(timeout, return_adv):
             return results
+
     monkeypatch.setattr(ble_client, "BleakScanner", FakeScanner)
 
 
 async def test_scan_filters_sorts_and_decodes(monkeypatch) -> None:
-    _patch_scanner(monkeypatch, {
-        "CC": (_Dev("art-ac-strip-bb", "CC"), _Adv("art-ac-strip-bb", {proto.ADV_COMPANY_ID: bytes([0, 0x03, 0x00])})),
-        "AA": (_Dev(None, "AA"), _Adv("art-ac-strip-aa", {})),
-        "ZZ": (_Dev("other-device", "ZZ"), _Adv("other-device", {})),       # filtered: wrong prefix
-        "BB": (_Dev(None, "BB"), _Adv(None, {})),                            # filtered: no name
-    })
+    _patch_scanner(
+        monkeypatch,
+        {
+            "CC": (
+                _Dev("art-ac-strip-bb", "CC"),
+                _Adv("art-ac-strip-bb", {proto.ADV_COMPANY_ID: bytes([0, 0x03, 0x00])}),
+            ),
+            "AA": (_Dev(None, "AA"), _Adv("art-ac-strip-aa", {})),
+            "ZZ": (_Dev("other-device", "ZZ"), _Adv("other-device", {})),  # filtered: wrong prefix
+            "BB": (_Dev(None, "BB"), _Adv(None, {})),  # filtered: no name
+        },
+    )
     found = await ble_client.scan(1.0)
     assert [f.address for f in found] == ["AA", "CC"]
     assert found[0].name == "art-ac-strip-aa" and found[0].status_mask is None
@@ -302,6 +326,7 @@ async def test_scan_falls_back_to_device_name(monkeypatch) -> None:
 
 # ---- connect ---------------------------------------------------------------
 
+
 def _patch_client(monkeypatch, created: dict, **client_attrs) -> None:
     class FakeBleak(FakeClient):
         def __init__(self, address, disconnected_callback=None):
@@ -309,6 +334,7 @@ def _patch_client(monkeypatch, created: dict, **client_attrs) -> None:
             for k, v in client_attrs.items():
                 setattr(self, k, v)
             created["client"] = self
+
     monkeypatch.setattr(ble_client, "BleakClient", FakeBleak)
 
 
@@ -318,7 +344,7 @@ async def test_connect_yields_client_and_disconnects(monkeypatch) -> None:
     async with ble_client.connect("AA:BB") as strip:
         assert isinstance(strip, ble_client.StripClient)
         assert strip.address == "AA:BB"
-        assert strip.port_count == 6                 # read from the info char at connect
+        assert strip.port_count == 6  # read from the info char at connect
         assert created["client"].connect_calls == 1
     assert created["client"].disconnect_calls == 1
 
@@ -328,15 +354,15 @@ async def test_connect_disconnect_callback_sets_event(monkeypatch) -> None:
     _patch_client(monkeypatch, created)
     async with ble_client.connect("AA") as strip:
         assert not strip.disconnected.is_set()
-        created["client"].disconnected_callback(created["client"])   # simulate the peripheral dropping
-        await asyncio.sleep(0)                                        # let call_soon_threadsafe run
+        created["client"].disconnected_callback(created["client"])  # simulate the peripheral dropping
+        await asyncio.sleep(0)  # let call_soon_threadsafe run
         assert strip.disconnected.is_set()
 
 
 async def test_connect_suppresses_disconnect_error(monkeypatch) -> None:
     created: dict = {}
     _patch_client(monkeypatch, created, disconnect_raises=True)
-    async with ble_client.connect("AA"):        # exiting must not raise despite the disconnect error
+    async with ble_client.connect("AA"):  # exiting must not raise despite the disconnect error
         pass
     assert created["client"].disconnect_calls == 1
 
@@ -349,7 +375,7 @@ async def test_connect_signs_writes_against_strip_counter(monkeypatch) -> None:
         def __init__(self, address, disconnected_callback=None):
             super().__init__(address, disconnected_callback)
             self.has_counter_char = True
-            self.reads[proto.CHR_COUNTER] = (41).to_bytes(8, "little")   # strip's current counter
+            self.reads[proto.CHR_COUNTER] = (41).to_bytes(8, "little")  # strip's current counter
             created["client"] = self
 
     monkeypatch.setattr(ble_client, "BleakClient", FakeBleak)
@@ -363,16 +389,16 @@ async def test_connect_signs_writes_against_strip_counter(monkeypatch) -> None:
 async def test_connect_writes_bare_when_no_counter_char(monkeypatch) -> None:
     created: dict = {}
     _patch_client(monkeypatch, created, has_counter_char=False)
-    async with ble_client.connect("AA", bytes(32)) as strip:   # bonding/open strip: nothing to sign
+    async with ble_client.connect("AA", bytes(32)) as strip:  # bonding/open strip: nothing to sign
         await strip.all_off()
     writes = [w for w in created["client"].writes if w[0] == proto.CHR_PORTS]
-    assert writes and writes[0][1] == proto.encode_all_off()   # bare command, no envelope
+    assert writes and writes[0][1] == proto.encode_all_off()  # bare command, no envelope
 
 
 async def test_connect_require_auth_without_secret_raises(monkeypatch) -> None:
     created: dict = {}
     _patch_client(monkeypatch, created, has_counter_char=True)
-    with pytest.raises(ble_client.AuthRequired):        # open+hmac-cmd strip, no key, control op → fail fast
+    with pytest.raises(ble_client.AuthRequired):  # open+hmac-cmd strip, no key, control op → fail fast
         async with ble_client.connect("AA", None, require_auth=True):
             pass
 
@@ -380,6 +406,6 @@ async def test_connect_require_auth_without_secret_raises(monkeypatch) -> None:
 async def test_connect_no_secret_read_only_is_allowed(monkeypatch) -> None:
     created: dict = {}
     _patch_client(monkeypatch, created, has_counter_char=True)
-    async with ble_client.connect("AA", None, require_auth=False):   # a read signs nothing
+    async with ble_client.connect("AA", None, require_auth=False):  # a read signs nothing
         pass
     assert not any(w[0] == proto.CHR_PORTS for w in created["client"].writes)

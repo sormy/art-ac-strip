@@ -21,27 +21,27 @@ CHR_PORTS: Final = "d05e0002-d055-4d05-e000-d055e6d055e6"
 # `power_on_policy`: [system_policy] [per-port packed 2 bits/port, ceil(N/4) B]. Port count is the
 # config's CONF_PORT_COUNT (the bit-packed length no longer reveals it); `info` reports it on the wire.
 CHR_POLICY: Final = "d05e0003-d055-4d05-e000-d055e6d055e6"
-CHR_COUNTER: Final = "d05e0006-d055-4d05-e000-d055e6d055e6"   # open+hmac-cmd: read replay counter
-CHR_ENROLL: Final = "d05e0007-d055-4d05-e000-d055e6d055e6"    # open+hmac-cmd: write secret (window only)
-CHR_INFO: Final = "d05e0008-d055-4d05-e000-d055e6d055e6"      # read: [version][port_count]
+CHR_COUNTER: Final = "d05e0006-d055-4d05-e000-d055e6d055e6"  # open+hmac-cmd: read replay counter
+CHR_ENROLL: Final = "d05e0007-d055-4d05-e000-d055e6d055e6"  # open+hmac-cmd: write secret (window only)
+CHR_INFO: Final = "d05e0008-d055-4d05-e000-d055e6d055e6"  # read: [version][port_count]
 CHR_DIS_SERIAL: Final = "00002a25-0000-1000-8000-00805f9b34fb"
 CHR_FW_REVISION: Final = "00002a26-0000-1000-8000-00805f9b34fb"
 
 AUTH_SECRET_LEN: Final = 32
-AUTH_TAG_LEN: Final = 16    # truncated HMAC-SHA256
-COUNTER_LEN: Final = 8      # u64 little-endian
+AUTH_TAG_LEN: Final = 16  # truncated HMAC-SHA256
+COUNTER_LEN: Final = 8  # u64 little-endian
 
 # "no registered company" test id carrying the status byte in the advertisement.
 ADV_COMPANY_ID: Final = 0xFFFF
 
 # ---- BLE connection tuning (seconds, except the counts) ----
-CONNECT_TIMEOUT: Final = 12        # connecting is the slow, flaky step (discovery + encryption)
-OP_TIMEOUT: Final = 3              # a live-link write is quick; a longer stall means a wedged link — fail fast, retry
-READ_TIMEOUT: Final = 3            # initial read; encryption is already up on the held/just-connected link
-BOND_TIMEOUT: Final = 30           # connect + Just-Works pair; bound it so the config flow can't hang
-DISCONNECT_DELAY: Final = 30       # drop the held connection after this many idle seconds
-MAX_ATTEMPTS: Final = 3            # operation-level retries: drop a dead link and re-establish
-STATUS_ADVERT_GRACE: Final = 10    # let passive adverts set state before pulling it over a connection
+CONNECT_TIMEOUT: Final = 12  # connecting is the slow, flaky step (discovery + encryption)
+OP_TIMEOUT: Final = 3  # a live-link write is quick; a longer stall means a wedged link — fail fast, retry
+READ_TIMEOUT: Final = 3  # initial read; encryption is already up on the held/just-connected link
+BOND_TIMEOUT: Final = 30  # connect + Just-Works pair; bound it so the config flow can't hang
+DISCONNECT_DELAY: Final = 30  # drop the held connection after this many idle seconds
+MAX_ATTEMPTS: Final = 3  # operation-level retries: drop a dead link and re-establish
+STATUS_ADVERT_GRACE: Final = 10  # let passive adverts set state before pulling it over a connection
 POLICY_POLL_INTERVAL: Final = 300  # re-establish the power-on policy subscription this often once loaded
 POLICY_RETRY_INTERVAL: Final = 60  # not yet loaded: retry sooner, healing the link, without hammering
 

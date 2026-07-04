@@ -41,7 +41,7 @@ class _JustWorksAgent(ServiceInterface):
 
     @method()
     def RequestAuthorization(self, device: "o"):  # noqa: N802,F821 — dbus signature annotations
-        _LOGGER.debug("pairing agent: authorising %s", device)   # return = accept
+        _LOGGER.debug("pairing agent: authorising %s", device)  # return = accept
 
     @method()
     def AuthorizeService(self, device: "o", uuid: "s"):  # noqa: N802,F821
@@ -149,7 +149,7 @@ async def remove_bond(address: str) -> None:
             dev = ifaces.get(_DEVICE_IFACE)
             if dev is None or "Address" not in dev or dev["Address"].value.upper() != target:
                 continue
-            adapter = path.rsplit("/", 1)[0]   # /org/bluez/hciN/dev_… → /org/bluez/hciN
+            adapter = path.rsplit("/", 1)[0]  # /org/bluez/hciN/dev_… → /org/bluez/hciN
             with contextlib.suppress(Exception):
                 # Drop the live link first, while still bonded: aborts any pending GATT op so a stale
                 # read/write can't fire on the now-unbonded link and wedge a characteristic (bluez#21).

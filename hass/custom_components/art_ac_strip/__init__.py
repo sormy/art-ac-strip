@@ -33,8 +33,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> boo
     """Set up art-ac-strip from a config entry."""
     address: str = entry.data[CONF_ADDRESS]
     _LOGGER.info(
-        "%s: setting up '%s' (port_count=%d, key=%s)", address, entry.title,
-        entry.data[CONF_PORT_COUNT], "yes" if entry.data.get(CONF_KEY) else "no",
+        "%s: setting up '%s' (port_count=%d, key=%s)",
+        address,
+        entry.title,
+        entry.data[CONF_PORT_COUNT],
+        "yes" if entry.data.get(CONF_KEY) else "no",
     )
     ble_device = bluetooth.async_ble_device_from_address(hass, address, connectable=True)
     if not ble_device:
@@ -42,7 +45,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> boo
 
     key_hex: str = entry.data.get(CONF_KEY) or ""
     device = StripDevice(ble_device, entry.title, bytes.fromhex(key_hex) if key_hex else None)
-    device.port_count = entry.data[CONF_PORT_COUNT]   # discovered once at config-flow, persisted in the entry
+    device.port_count = entry.data[CONF_PORT_COUNT]  # discovered once at config-flow, persisted in the entry
     entry.runtime_data = device
 
     @callback
@@ -67,12 +70,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> boo
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     # Selects need a connection that may not exist yet; switches fall back to a pull if the build
     # doesn't advertise the status byte. Both run in the background so neither blocks setup.
-    entry.async_create_background_task(
-        hass, _poll_policy(device), "art_ac_strip_policy"
-    )
-    entry.async_create_background_task(
-        hass, _poll_status(device), "art_ac_strip_status"
-    )
+    entry.async_create_background_task(hass, _poll_policy(device), "art_ac_strip_policy")
+    entry.async_create_background_task(hass, _poll_status(device), "art_ac_strip_status")
     _LOGGER.info("%s: setup complete", address)
     return True
 
@@ -87,7 +86,7 @@ async def _poll_policy(device: StripDevice) -> None:
     fast until the first read lands (selects light up), then relax.
     """
     was_loaded = False
-    failing = False   # warn once per outage streak, not every tick
+    failing = False  # warn once per outage streak, not every tick
     while True:
         try:
             await device.async_load_policy()
@@ -99,7 +98,7 @@ async def _poll_policy(device: StripDevice) -> None:
             await device.async_reset_connection()
         loaded = device.policy is not None
         if loaded and not was_loaded:
-            _LOGGER.info("%s: power-on policy loaded", device.address)   # selects populate
+            _LOGGER.info("%s: power-on policy loaded", device.address)  # selects populate
         was_loaded = loaded
         await asyncio.sleep(POLICY_POLL_INTERVAL if loaded else POLICY_RETRY_INTERVAL)
 
@@ -115,11 +114,11 @@ async def _poll_status(device: StripDevice) -> None:
     connection already pulls + subscribes status too (the free train); this is the idle-time fallback that
     re-opens the subscription for `=n` builds when nothing else has.
     """
-    failing = False   # warn once per outage streak, not every tick
+    failing = False  # warn once per outage streak, not every tick
     while True:
         await asyncio.sleep(STATUS_ADVERT_GRACE)
         if device.advert_has_status is not False:
-            continue   # True: adverts carry status. None: no advert yet — wait for one, don't pin a link.
+            continue  # True: adverts carry status. None: no advert yet — wait for one, don't pin a link.
         _LOGGER.debug("%s: adverts carry no status → subscribing over connection", device.address)
         try:
             await device.async_load_status()
@@ -136,11 +135,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: StripConfigEntry) -> bo
     _LOGGER.info("%s: unloading", entry.data[CONF_ADDRESS])
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        await entry.runtime_data.async_shutdown()   # drop the held BLE connection
+        await entry.runtime_data.async_shutdown()  # drop the held BLE connection
     return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: StripConfigEntry) -> None:
     """On device removal, clear the host's BlueZ bond so removal leaves nothing stale behind."""
     _LOGGER.info("%s: removed — clearing host bond", entry.data[CONF_ADDRESS])
-    await remove_bond(entry.data[CONF_ADDRESS])   # best-effort; a no-op off BlueZ
+    await remove_bond(entry.data[CONF_ADDRESS])  # best-effort; a no-op off BlueZ

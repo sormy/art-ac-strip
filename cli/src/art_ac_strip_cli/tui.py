@@ -3,6 +3,7 @@
 `render` and `decode_key` are pure and tested. `run` drives a raw terminal +
 bleak and is IO — excluded from the coverage gate. Unix terminals only.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -25,32 +26,41 @@ class Action(Enum):
     TOGGLE = auto()
     ALL_ON = auto()
     ALL_OFF = auto()
-    CYCLE_POLICY = auto()     # cycle the selected port's power-on policy
-    CYCLE_SYSTEM = auto()     # cycle the system policy
+    CYCLE_POLICY = auto()  # cycle the selected port's power-on policy
+    CYCLE_SYSTEM = auto()  # cycle the system policy
     QUIT = auto()
 
 
 _KEYS = {
-    b"\x1b[D": Action.LEFT,   b"h": Action.LEFT,
-    b"\x1b[C": Action.RIGHT,  b"l": Action.RIGHT,
-    b"\x1b[A": Action.ON,     b"k": Action.ON,
-    b"\x1b[B": Action.OFF,    b"j": Action.OFF,
-    b" ": Action.TOGGLE,      b"\r": Action.TOGGLE,  b"\n": Action.TOGGLE,
+    b"\x1b[D": Action.LEFT,
+    b"h": Action.LEFT,
+    b"\x1b[C": Action.RIGHT,
+    b"l": Action.RIGHT,
+    b"\x1b[A": Action.ON,
+    b"k": Action.ON,
+    b"\x1b[B": Action.OFF,
+    b"j": Action.OFF,
+    b" ": Action.TOGGLE,
+    b"\r": Action.TOGGLE,
+    b"\n": Action.TOGGLE,
     b"a": Action.ALL_ON,
     b"o": Action.ALL_OFF,
     b"p": Action.CYCLE_POLICY,
     b"s": Action.CYCLE_SYSTEM,
-    b"q": Action.QUIT,        b"\x1b": Action.QUIT,  b"\x03": Action.QUIT,
+    b"q": Action.QUIT,
+    b"\x1b": Action.QUIT,
+    b"\x03": Action.QUIT,
 }
 
 _POLICY_LABEL = {
-    PortPowerOnPolicy.OFF: "off", PortPowerOnPolicy.ON: "on",
-    PortPowerOnPolicy.LAST: "last", PortPowerOnPolicy.INHERIT: "system",
+    PortPowerOnPolicy.OFF: "off",
+    PortPowerOnPolicy.ON: "on",
+    PortPowerOnPolicy.LAST: "last",
+    PortPowerOnPolicy.INHERIT: "system",
 }
 
 # A port cycles through all four policies; the system policy can't itself be INHERIT.
-_PORT_POLICY_CYCLE = (PortPowerOnPolicy.OFF, PortPowerOnPolicy.ON,
-                      PortPowerOnPolicy.LAST, PortPowerOnPolicy.INHERIT)
+_PORT_POLICY_CYCLE = (PortPowerOnPolicy.OFF, PortPowerOnPolicy.ON, PortPowerOnPolicy.LAST, PortPowerOnPolicy.INHERIT)
 _SYSTEM_POLICY_CYCLE = (PortPowerOnPolicy.OFF, PortPowerOnPolicy.ON, PortPowerOnPolicy.LAST)
 
 
@@ -72,7 +82,7 @@ def next_system_policy(current: PortPowerOnPolicy) -> PortPowerOnPolicy:
 
 def _port_policy_label(policy: PortPowerOnPolicy, system: PortPowerOnPolicy) -> str:
     if policy is PortPowerOnPolicy.INHERIT:
-        return f"system → {_POLICY_LABEL[system]}"   # follows the system policy
+        return f"system → {_POLICY_LABEL[system]}"  # follows the system policy
     return _POLICY_LABEL[policy]
 
 
@@ -82,13 +92,15 @@ def render(serial: str, mask: int, policy: proto.PowerOnPolicy, selected: int, p
     for i in range(port_count):
         cell = f"[{i}:{'ON ' if states[i] else 'off'}]"
         cells.append(f">{cell}<" if i == selected else f" {cell} ")
-    return "\n".join([
-        f"{serial or 'art-ac-strip'}   {sum(states)}/{port_count} on",
-        "".join(cells),
-        f"port {selected} power-on: {_port_policy_label(policy.per_port[selected], policy.system)}"
-        f"   (system policy: {_POLICY_LABEL[policy.system]})",
-        "←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  q quit",
-    ])
+    return "\n".join(
+        [
+            f"{serial or 'art-ac-strip'}   {sum(states)}/{port_count} on",
+            "".join(cells),
+            f"port {selected} power-on: {_port_policy_label(policy.per_port[selected], policy.system)}"
+            f"   (system policy: {_POLICY_LABEL[policy.system]})",
+            "←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  q quit",
+        ]
+    )
 
 
 async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
@@ -98,7 +110,7 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
     serial = ""
     try:
         serial = await strip.read_serial()
-    except Exception:                                   # noqa: BLE001 — DIS optional
+    except Exception:  # noqa: BLE001 — DIS optional
         serial = ""
     policy = await strip.read_policy()
     state = {"mask": await strip.read_status(), "selected": 0}
@@ -107,7 +119,7 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
     fd = sys.stdin.fileno()
     old_attrs = termios.tcgetattr(fd)
     quit_evt = asyncio.Event()
-    failure: list[BaseException] = []                   # a write that fails ends the session, surfaced once
+    failure: list[BaseException] = []  # a write that fails ends the session, surfaced once
 
     def draw() -> None:
         sys.stdout.write(
@@ -120,27 +132,32 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
         draw()
 
     def on_policy(new: proto.PowerOnPolicy) -> None:
-        policy.per_port[:] = new.per_port   # update in place so draw()/apply() keep the same object
+        policy.per_port[:] = new.per_port  # update in place so draw()/apply() keep the same object
         policy.system = new.system
         draw()
 
     async def apply(action: Action) -> None:
         sel = state["selected"]
         try:
-            if action is Action.ON:       await strip.set_port(sel, True)
-            elif action is Action.OFF:    await strip.set_port(sel, False)
-            elif action is Action.TOGGLE: await strip.toggle(sel)
-            elif action is Action.ALL_ON: await strip.all_on()
-            elif action is Action.ALL_OFF: await strip.all_off()
-            elif action is Action.CYCLE_POLICY:         # power-on policy only — doesn't switch the outlet
+            if action is Action.ON:
+                await strip.set_port(sel, True)
+            elif action is Action.OFF:
+                await strip.set_port(sel, False)
+            elif action is Action.TOGGLE:
+                await strip.toggle(sel)
+            elif action is Action.ALL_ON:
+                await strip.all_on()
+            elif action is Action.ALL_OFF:
+                await strip.all_off()
+            elif action is Action.CYCLE_POLICY:  # power-on policy only — doesn't switch the outlet
                 policy.per_port[sel] = next_port_policy(policy.per_port[sel])
                 await strip.write_policy(policy)
             elif action is Action.CYCLE_SYSTEM:
                 policy.system = next_system_policy(policy.system)
                 await strip.write_policy(policy)
-            state["mask"] = await strip.read_status()   # notify also refreshes; this covers no-ops
+            state["mask"] = await strip.read_status()  # notify also refreshes; this covers no-ops
             draw()
-        except Exception as e:                          # noqa: BLE001 — end the UI, cli prints the reason
+        except Exception as e:  # noqa: BLE001 — end the UI, cli prints the reason
             failure.append(e)
             quit_evt.set()
 
@@ -158,21 +175,20 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
             asyncio.create_task(apply(action))
 
     await strip.subscribe_status(on_status)
-    await strip.subscribe_policy(on_policy)   # reflect power-on-policy changes made from another client
+    await strip.subscribe_policy(on_policy)  # reflect power-on-policy changes made from another client
     tty.setcbreak(fd)
-    sys.stdout.write("\x1b[?25l")                       # hide cursor
+    sys.stdout.write("\x1b[?25l")  # hide cursor
     loop.add_reader(fd, on_key)
-    waiters = [asyncio.ensure_future(quit_evt.wait()),
-               asyncio.ensure_future(strip.disconnected.wait())]
+    waiters = [asyncio.ensure_future(quit_evt.wait()), asyncio.ensure_future(strip.disconnected.wait())]
     try:
         draw()
-        await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)   # quit key or link drop
+        await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)  # quit key or link drop
     finally:
         for w in waiters:
             w.cancel()
         loop.remove_reader(fd)
         termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
-        sys.stdout.write("\x1b[?25h\n")                 # show cursor
+        sys.stdout.write("\x1b[?25h\n")  # show cursor
         sys.stdout.flush()
     if failure:
         raise failure[0]

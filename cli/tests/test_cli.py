@@ -19,10 +19,10 @@ class FakeStrip:
         self.serial_raises = False
         self.ota_path: str | None = None
         self.ota_calls = 0
-        self.ota_fail_times = 0            # raise on this many leading attempts, then succeed
-        self.ota_rebooted = True           # what update_firmware reports (link dropped?)
+        self.ota_fail_times = 0  # raise on this many leading attempts, then succeed
+        self.ota_rebooted = True  # what update_firmware reports (link dropped?)
         self.disconnected = asyncio.Event()
-        self.controllable = True           # ensure_controllable() raises NotAuthorized when False
+        self.controllable = True  # ensure_controllable() raises NotAuthorized when False
         self.calls: list[tuple] = []
 
     async def ensure_controllable(self) -> None:
@@ -100,15 +100,30 @@ def strip(monkeypatch) -> FakeStrip:
 def patch_scan(monkeypatch, found: list[ble_client.Found]) -> None:
     async def fake_scan(timeout: float):
         return found
+
     monkeypatch.setattr(ble_client, "scan", fake_scan)
 
 
 # ---- pure renderers --------------------------------------------------------
 
+
 def test_render_status() -> None:
-    out = cli.render_status("art-ac-strip-aa", 0x05, proto.PowerOnPolicy(
-        [PortPowerOnPolicy.ON, PortPowerOnPolicy.OFF, PortPowerOnPolicy.LAST,
-         PortPowerOnPolicy.INHERIT, PortPowerOnPolicy.OFF, PortPowerOnPolicy.OFF], PortPowerOnPolicy.ON), 6)
+    out = cli.render_status(
+        "art-ac-strip-aa",
+        0x05,
+        proto.PowerOnPolicy(
+            [
+                PortPowerOnPolicy.ON,
+                PortPowerOnPolicy.OFF,
+                PortPowerOnPolicy.LAST,
+                PortPowerOnPolicy.INHERIT,
+                PortPowerOnPolicy.OFF,
+                PortPowerOnPolicy.OFF,
+            ],
+            PortPowerOnPolicy.ON,
+        ),
+        6,
+    )
     assert "art-ac-strip-aa   2/6 outlets on" in out
     assert "   0  ON     ON" in out
     assert "   2  ON     LAST" in out
@@ -127,8 +142,9 @@ def test_render_scan_empty() -> None:
 
 
 def test_render_scan_with_and_without_status() -> None:
-    out = cli.render_scan([ble_client.Found("art-ac-strip-aa", "AA:BB", 0x05),
-                           ble_client.Found("art-ac-strip-bb", "CC:DD", None)])
+    out = cli.render_scan(
+        [ble_client.Found("art-ac-strip-aa", "AA:BB", 0x05), ble_client.Found("art-ac-strip-bb", "CC:DD", None)]
+    )
     assert "art-ac-strip-aa  @AA:BB   2 on (0x05)" in out
     assert "art-ac-strip-bb  @CC:DD   status not advertised" in out
 
@@ -151,12 +167,13 @@ def test_describe_error_surfaces_cause_of_blank_exception() -> None:
         try:
             raise OSError("link dropped")
         except OSError as cause:
-            raise RuntimeError() from cause   # blank message, but a useful cause
+            raise RuntimeError() from cause  # blank message, but a useful cause
     except RuntimeError as e:
         assert cli.describe_error(e) == "RuntimeError: link dropped"
 
 
 # ---- dispatch --------------------------------------------------------------
+
 
 def test_status_default_command_reads_only(strip, capsys) -> None:
     strip.mask = 0x05
@@ -169,17 +186,20 @@ def test_no_subcommand_defaults_to_status(strip) -> None:
     assert cli.main(["-a", "AA"]) == 0
 
 
-@pytest.mark.parametrize("argv,expected", [
-    (["on", "2"],       ("set_port", 2, True)),
-    (["off", "4"],      ("set_port", 4, False)),
-    (["toggle", "1"],   ("toggle", 1)),
-    (["all-on"],        ("all_on",)),
-    (["all-off"],       ("all_off",)),
-    (["mask", "0x07"],  ("set_mask", 7)),
-    (["port-policy", "3", "last"], ("set_policy", 3, PortPowerOnPolicy.LAST)),
-    (["port-policy", "2", "system"], ("set_policy", 2, PortPowerOnPolicy.INHERIT)),
-    (["system-policy", "on"], ("set_system_policy", PortPowerOnPolicy.ON)),
-])
+@pytest.mark.parametrize(
+    "argv,expected",
+    [
+        (["on", "2"], ("set_port", 2, True)),
+        (["off", "4"], ("set_port", 4, False)),
+        (["toggle", "1"], ("toggle", 1)),
+        (["all-on"], ("all_on",)),
+        (["all-off"], ("all_off",)),
+        (["mask", "0x07"], ("set_mask", 7)),
+        (["port-policy", "3", "last"], ("set_policy", 3, PortPowerOnPolicy.LAST)),
+        (["port-policy", "2", "system"], ("set_policy", 2, PortPowerOnPolicy.INHERIT)),
+        (["system-policy", "on"], ("set_system_policy", PortPowerOnPolicy.ON)),
+    ],
+)
 def test_commands_dispatch(strip, argv, expected) -> None:
     assert cli.main(["-a", "AA", *argv]) == 0
     assert expected in strip.calls
@@ -229,15 +249,13 @@ def test_no_devices_returns_2(monkeypatch) -> None:
 
 
 def test_multiple_devices_prompts(monkeypatch, strip) -> None:
-    patch_scan(monkeypatch, [ble_client.Found("a", "AA", None),
-                             ble_client.Found("b", "BB", None)])
+    patch_scan(monkeypatch, [ble_client.Found("a", "AA", None), ble_client.Found("b", "BB", None)])
     monkeypatch.setattr("builtins.input", lambda _: "1")
     assert cli.main([]) == 0
 
 
 def test_multiple_devices_invalid_pick_returns_2(monkeypatch) -> None:
-    patch_scan(monkeypatch, [ble_client.Found("a", "AA", None),
-                             ble_client.Found("b", "BB", None)])
+    patch_scan(monkeypatch, [ble_client.Found("a", "AA", None), ble_client.Found("b", "BB", None)])
     monkeypatch.setattr("builtins.input", lambda _: "nope")
     assert cli.main([]) == 2
 
@@ -277,7 +295,7 @@ async def _no_sleep(_seconds) -> None:
 def test_ota_retries_then_succeeds(strip, tmp_path, monkeypatch, capsys) -> None:
     fw = tmp_path / "fw.bin"
     fw.write_bytes(b"\x00" * 64)
-    strip.ota_fail_times = 1                      # first attempt drops, second succeeds
+    strip.ota_fail_times = 1  # first attempt drops, second succeeds
     monkeypatch.setattr(cli.asyncio, "sleep", _no_sleep)
     assert cli.main(["-a", "AA", "ota", str(fw)]) == 0
     assert strip.ota_calls == 2
@@ -288,7 +306,7 @@ def test_ota_retries_then_succeeds(strip, tmp_path, monkeypatch, capsys) -> None
 def test_ota_gives_up_after_attempts(strip, tmp_path, monkeypatch, capsys) -> None:
     fw = tmp_path / "fw.bin"
     fw.write_bytes(b"\x00" * 64)
-    strip.ota_fail_times = 99                     # never succeeds
+    strip.ota_fail_times = 99  # never succeeds
     monkeypatch.setattr(cli.asyncio, "sleep", _no_sleep)
     assert cli.main(["-a", "AA", "ota", str(fw)]) == 1
     assert strip.ota_calls == cli._OTA_ATTEMPTS
@@ -298,13 +316,13 @@ def test_ota_gives_up_after_attempts(strip, tmp_path, monkeypatch, capsys) -> No
 def test_ota_hints_power_cycle_when_reboot_unconfirmed(strip, tmp_path, capsys) -> None:
     fw = tmp_path / "fw.bin"
     fw.write_bytes(b"\x00" * 64)
-    strip.ota_rebooted = False                    # link never dropped → reboot unconfirmed
+    strip.ota_rebooted = False  # link never dropped → reboot unconfirmed
     assert cli.main(["-a", "AA", "ota", str(fw)]) == 0
     assert "power-cycle" in capsys.readouterr().err
 
 
 def test_hold_returns_when_link_drops(strip, capsys) -> None:
-    strip.disconnected.set()                 # peer already gone → _hold returns at once
+    strip.disconnected.set()  # peer already gone → _hold returns at once
     assert cli.main(["-a", "AA", "hold"]) == 0
     assert "holding link" in capsys.readouterr().err
 
@@ -316,7 +334,7 @@ def test_hold_pings_then_link_drops(strip, monkeypatch) -> None:
         reads.append(1)
         return "1.0"
 
-    async def stop_sleep(_) -> None:         # one keep-alive ping, then the peer drops
+    async def stop_sleep(_) -> None:  # one keep-alive ping, then the peer drops
         strip.disconnected.set()
 
     strip.read_version = fake_read
@@ -346,7 +364,7 @@ def test_ui_command_dispatches(strip, monkeypatch) -> None:
 
 def test_ui_refuses_to_start_when_not_authorized(strip, monkeypatch, capsys) -> None:
     started = []
-    monkeypatch.setattr(tui, "run", lambda s: started.append(s))   # must never run
+    monkeypatch.setattr(tui, "run", lambda s: started.append(s))  # must never run
     strip.controllable = False
     assert cli.main(["-a", "AA", "ui"]) == 1
     assert started == []
@@ -354,6 +372,7 @@ def test_ui_refuses_to_start_when_not_authorized(strip, monkeypatch, capsys) -> 
 
 
 # ---- open+hmac-cmd: secret resolution + enroll ---------------------------------
+
 
 def _args(**kw):
     return argparse.Namespace(**kw)
@@ -396,13 +415,14 @@ def test_enroll_generates_when_no_key(strip, monkeypatch) -> None:
     saved = {}
     monkeypatch.setattr(cli.keystore, "save", lambda addr, sec: saved.update(sec=sec))
     assert cli.main(["-a", "AA", "enroll"]) == 0
-    assert len(saved["sec"]) == proto.AUTH_SECRET_LEN          # a fresh random secret was made
+    assert len(saved["sec"]) == proto.AUTH_SECRET_LEN  # a fresh random secret was made
     assert ("enroll", saved["sec"]) in strip.calls
 
 
 def test_enroll_table_full_message(strip, monkeypatch, capsys) -> None:
     async def boom(secret):
         raise RuntimeError("Insufficient Resources (0x11)")
+
     strip.enroll = boom
     monkeypatch.setattr(cli.keystore, "save", lambda *a: None)
     assert cli.main(["-a", "AA", "enroll"]) == 1
@@ -412,6 +432,7 @@ def test_enroll_table_full_message(strip, monkeypatch, capsys) -> None:
 def test_enroll_generic_failure_hints_button(strip, monkeypatch, capsys) -> None:
     async def boom(secret):
         raise RuntimeError("disconnected")
+
     strip.enroll = boom
     monkeypatch.setattr(cli.keystore, "save", lambda *a: None)
     assert cli.main(["-a", "AA", "enroll"]) == 1

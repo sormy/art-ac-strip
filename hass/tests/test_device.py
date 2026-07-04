@@ -23,8 +23,8 @@ class FakeClient:
         self,
         status: int,
         policy: bytes = bytes(3),
-        counter: int | None = None,     # set → strip exposes CHR_COUNTER (open+hmac-cmd), at this value
-        has_ports: bool = True,         # cleared → simulate incomplete GATT discovery
+        counter: int | None = None,  # set → strip exposes CHR_COUNTER (open+hmac-cmd), at this value
+        has_ports: bool = True,  # cleared → simulate incomplete GATT discovery
     ) -> None:
         self._status = status
         self._policy = bytes(policy)
@@ -32,7 +32,7 @@ class FakeClient:
         self._has_ports = has_ports
         self.written: list[tuple[str, bytes]] = []
         self.disconnected = False
-        self.is_connected = True        # held-connection model checks this on reuse
+        self.is_connected = True  # held-connection model checks this on reuse
 
     async def pair(self) -> bool:
         return True
@@ -60,7 +60,7 @@ class FakeClient:
         if uuid == const.CHR_COUNTER and self._counter is not None:
             return self._counter.to_bytes(const.COUNTER_LEN, "little")
         if uuid == const.CHR_INFO:
-            return bytes([1, 6])   # [version][port_count]
+            return bytes([1, 6])  # [version][port_count]
         if uuid == const.CHR_POLICY:
             return self._policy
         return bytes([self._status])
@@ -80,7 +80,7 @@ class FakeClient:
 @pytest.fixture
 def dev() -> StripDevice:
     d = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")
-    d.port_count = 6   # a discovered 6-outlet strip (setup applies this from the entry)
+    d.port_count = 6  # a discovered 6-outlet strip (setup applies this from the entry)
     return d
 
 
@@ -109,13 +109,13 @@ def test_advertisement_sets_mask_and_fires_callback(dev: StripDevice) -> None:
 
 def test_advertisement_masks_high_bits(dev: StripDevice) -> None:
     dev.update_advertisement(FakeBLEDevice(), adv(0xFF))
-    assert dev.mask == 0x3F   # clamped to the 6 outlets
+    assert dev.mask == 0x3F  # clamped to the 6 outlets
 
 
 def test_advert_too_narrow_falls_back_to_notify(dev: StripDevice, caplog) -> None:
-    dev.port_count = 20   # needs ceil(20/8)=3 status bytes; a 2-byte advert can't cover it
+    dev.port_count = 20  # needs ceil(20/8)=3 status bytes; a 2-byte advert can't cover it
     dev.update_advertisement(FakeBLEDevice(), adv(0b101))
-    assert dev.advert_has_status is False   # ignore the partial advert, read over the connection
+    assert dev.advert_has_status is False  # ignore the partial advert, read over the connection
     assert dev.mask is None
     assert "using the connection instead" in caplog.text
 
@@ -128,14 +128,14 @@ def test_advertisement_without_company_id_keeps_mask(dev: StripDevice) -> None:
 
 def test_advert_has_status_false_for_mode_only(dev: StripDevice) -> None:
     assert dev.advert_has_status is None
-    dev.update_advertisement(FakeBLEDevice(), adv(None))   # mode byte only (ADV_STATUS_BYTE=n)
+    dev.update_advertisement(FakeBLEDevice(), adv(None))  # mode byte only (ADV_STATUS_BYTE=n)
     assert dev.advert_has_status is False
 
 
 def test_advert_has_status_sticky_true(dev: StripDevice) -> None:
-    dev.update_advertisement(FakeBLEDevice(), adv(0b1))    # status-bearing advert
+    dev.update_advertisement(FakeBLEDevice(), adv(0b1))  # status-bearing advert
     assert dev.advert_has_status is True
-    dev.update_advertisement(FakeBLEDevice(), adv(None))   # a later mode-only advert must not un-flag it
+    dev.update_advertisement(FakeBLEDevice(), adv(None))  # a later mode-only advert must not un-flag it
     assert dev.advert_has_status is True
 
 
@@ -177,8 +177,8 @@ async def test_set_port_writes_payload_and_holds_connection(dev, fake_connect) -
     await dev.set_port(2, True)
     client = fake_connect.holder["client"]
     assert client.written == [(const.CHR_PORTS, bytes([const.OP_PORT_ON, 2]))]
-    assert not client.disconnected            # held for reuse, not dropped per command
-    await dev.async_shutdown()                # released (and idle timer cancelled) on shutdown
+    assert not client.disconnected  # held for reuse, not dropped per command
+    await dev.async_shutdown()  # released (and idle timer cancelled) on shutdown
     assert client.disconnected
 
 
@@ -208,7 +208,7 @@ async def test_all_off_payload(dev, fake_connect) -> None:
 
 def test_port_count_unknown_until_set() -> None:
     dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")
-    assert dev.port_count is None   # never fabricated — read from the info char at setup
+    assert dev.port_count is None  # never fabricated — read from the info char at setup
     assert dev.policy is None
 
 
@@ -224,7 +224,7 @@ async def test_read_info_raises_on_short_payload(monkeypatch) -> None:
     client = FakeClient(0)
 
     async def _short(_uuid: str) -> bytes:
-        return b"\x01"   # version only, no count → never trust it
+        return b"\x01"  # version only, no count → never trust it
 
     monkeypatch.setattr(client, "read_gatt_char", _short)
     patch_connect(monkeypatch, client)
@@ -243,7 +243,7 @@ def patch_connect(monkeypatch, client: FakeClient) -> None:
 
 async def test_control_signs_command_against_counter(monkeypatch) -> None:
     secret = bytes(range(32))
-    client = FakeClient(0, counter=41)                          # strip's current replay counter
+    client = FakeClient(0, counter=41)  # strip's current replay counter
     patch_connect(monkeypatch, client)
     dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123", secret)
     dev.port_count = 6
@@ -253,20 +253,20 @@ async def test_control_signs_command_against_counter(monkeypatch) -> None:
 
 
 async def test_control_without_key_fails_fast(monkeypatch) -> None:
-    client = FakeClient(0, counter=0)                           # strip offers CHR_COUNTER...
+    client = FakeClient(0, counter=0)  # strip offers CHR_COUNTER...
     patch_connect(monkeypatch, client)
-    dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")   # ...but we hold no key
+    dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")  # ...but we hold no key
     dev.port_count = 6
-    with pytest.raises(ConfigEntryAuthFailed):                  # readable, triggers reauth
+    with pytest.raises(ConfigEntryAuthFailed):  # readable, triggers reauth
         await dev.set_port(0, True)
     assert not any(uuid == const.CHR_PORTS for uuid, _ in client.written)
 
 
 async def test_read_policy_without_key_is_allowed(monkeypatch) -> None:
-    client = FakeClient(0, policy=bytes(3), counter=0)          # counter char present
+    client = FakeClient(0, policy=bytes(3), counter=0)  # counter char present
     patch_connect(monkeypatch, client)
-    dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")   # no key, but a read signs nothing
-    await dev.async_load_policy()                             # must not raise
+    dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")  # no key, but a read signs nothing
+    await dev.async_load_policy()  # must not raise
     assert dev.policy is not None
 
 
@@ -280,11 +280,11 @@ async def test_load_policy_unpacks(dev, monkeypatch) -> None:
 
 
 async def test_set_port_policy_uses_cached_policy(dev, monkeypatch) -> None:
-    client = FakeClient(0, policy=bytes([1, 0, 0]))   # system ON, all ports OFF
+    client = FakeClient(0, policy=bytes([1, 0, 0]))  # system ON, all ports OFF
     patch_connect(monkeypatch, client)
     await dev.async_load_policy()  # cache populated; set must not re-read
     await dev.set_port_policy(2, const.PORT_POLICY_OPTIONS["System"])
-    assert client.written[-1] == (const.CHR_POLICY, bytes([1, 0x30, 0x00]))   # port 2 → System (wire 3)
+    assert client.written[-1] == (const.CHR_POLICY, bytes([1, 0x30, 0x00]))  # port 2 → System (wire 3)
     assert dev.policy is not None
     assert dev.policy.per_port[2] == 3
 
@@ -298,7 +298,7 @@ async def test_set_system_policy_reads_first_when_unknown(dev, monkeypatch) -> N
 
 
 async def test_set_system_policy_uses_cached_policy(dev, monkeypatch) -> None:
-    client = FakeClient(0, policy=bytes([0, 0x09, 0x00]))   # system OFF; ports 0,1 = ON,LAST
+    client = FakeClient(0, policy=bytes([0, 0x09, 0x00]))  # system OFF; ports 0,1 = ON,LAST
     patch_connect(monkeypatch, client)
     await dev.async_load_policy()  # cache populated; set must not re-read
     await dev.set_system_policy(const.SYSTEM_POLICY_OPTIONS["On"])
@@ -379,13 +379,13 @@ async def test_failed_write_drops_the_connection(dev, monkeypatch) -> None:
     client.write_gatt_char = boom  # type: ignore[method-assign]
 
     async def _connect(_cls, _ble, _name, **_kw):
-        client.is_connected = True   # re-established each retry attempt
+        client.is_connected = True  # re-established each retry attempt
         return client
 
     monkeypatch.setattr(device, "establish_connection", _connect)
-    with pytest.raises(BleakError):                  # exhausts retries, then raises
+    with pytest.raises(BleakError):  # exhausts retries, then raises
         await dev.all_off()
-    assert client.disconnected                       # dead link is dropped, not held
+    assert client.disconnected  # dead link is dropped, not held
 
 
 def _patch_hanging_read(monkeypatch, client: FakeClient) -> None:
@@ -394,10 +394,10 @@ def _patch_hanging_read(monkeypatch, client: FakeClient) -> None:
     async def hangs(_uuid):
         await asyncio.Event().wait()
 
-    client.read_gatt_char = hangs      # type: ignore[method-assign]
+    client.read_gatt_char = hangs  # type: ignore[method-assign]
 
     async def _connect(_cls, _ble, _name, **_kw):
-        client.is_connected = True     # re-established on each retry
+        client.is_connected = True  # re-established on each retry
         return client
 
     monkeypatch.setattr(device, "establish_connection", _connect)
@@ -408,7 +408,7 @@ async def test_stalled_read_clears_the_connection(dev, monkeypatch) -> None:
     monkeypatch.setattr(device, "READ_TIMEOUT", 0.01)
     client = FakeClient(0)
     _patch_hanging_read(monkeypatch, client)
-    with pytest.raises(BleakError):                  # exhausts retries, then raises "timed out"
+    with pytest.raises(BleakError):  # exhausts retries, then raises "timed out"
         await dev.async_load_policy()
     assert client.disconnected
 
@@ -426,7 +426,7 @@ async def test_external_cancel_mid_load_clears_the_connection(dev, monkeypatch) 
 async def test_bond_times_out_instead_of_hanging(dev, monkeypatch) -> None:
     """A stalled pair during setup must time out and drop the link, not hang the config flow."""
     monkeypatch.setattr(device, "BOND_TIMEOUT", 0.01)
-    monkeypatch.setattr(device.sys, "platform", "darwin")   # skip the BlueZ agent path
+    monkeypatch.setattr(device.sys, "platform", "darwin")  # skip the BlueZ agent path
     client = FakeClient(0)
 
     async def hang_pair() -> bool:

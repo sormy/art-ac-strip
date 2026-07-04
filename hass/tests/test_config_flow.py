@@ -57,8 +57,10 @@ async def _discover(hass, *, mode: str, bonded: bool = False):
     bonding comes from the advert; open/hmac from the counter char (mocked via _mode).
     """
     bonding = mode == "bonding"
-    with _ble(), _mode(mode), patch(
-        "custom_components.art_ac_strip.config_flow.is_bonded", AsyncMock(return_value=bonded)
+    with (
+        _ble(),
+        _mode(mode),
+        patch("custom_components.art_ac_strip.config_flow.is_bonded", AsyncMock(return_value=bonded)),
     ):
         init = await hass.config_entries.flow.async_init(
             DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info(bonding=bonding)
@@ -72,6 +74,7 @@ async def _discover(hass, *, mode: str, bonded: bool = False):
 
 # ---- discovery: mode routing ------------------------------------------------
 
+
 async def test_discovery_shows_confirm_not_silent_add(hass: HomeAssistant, enable_bluetooth) -> None:
     # No connection or entry at discovery time — just the confirm card.
     result = await hass.config_entries.flow.async_init(
@@ -82,7 +85,7 @@ async def test_discovery_shows_confirm_not_silent_add(hass: HomeAssistant, enabl
 
 
 async def test_discovery_open_adds_on_confirm(hass: HomeAssistant, enable_bluetooth) -> None:
-    result = await _discover(hass, mode="open")               # confirm → no key, no bond → add
+    result = await _discover(hass, mode="open")  # confirm → no key, no bond → add
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == NAME
     assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: ""}
@@ -100,7 +103,7 @@ async def test_read_port_count_none_without_device(hass: HomeAssistant, enable_b
     flow = config_flow.ArtAcStripConfigFlow()
     flow.hass = hass
     flow._info = service_info()
-    with _ble(present=False):                     # can't reach the strip → no count, caller aborts
+    with _ble(present=False):  # can't reach the strip → no count, caller aborts
         assert await flow._read_port_count() is None
 
 
@@ -112,9 +115,7 @@ async def test_discovery_bonding_shows_bond_dialog(hass: HomeAssistant, enable_b
     assert init["description_placeholders"] == {"name": NAME}
 
 
-async def test_discovery_bonding_already_bonded_skips_pairing(
-    hass: HomeAssistant, enable_bluetooth
-) -> None:
+async def test_discovery_bonding_already_bonded_skips_pairing(hass: HomeAssistant, enable_bluetooth) -> None:
     # Host already holds the bond → plain confirm → add, no bond dialog.
     result = await _discover(hass, mode="bonding", bonded=True)
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -122,7 +123,7 @@ async def test_discovery_bonding_already_bonded_skips_pairing(
 
 
 async def test_confirm_bonds_then_adds(hass: HomeAssistant, enable_bluetooth) -> None:
-    init = await _discover(hass, mode="bonding")   # bond dialog
+    init = await _discover(hass, mode="bonding")  # bond dialog
     with _ble(), patch.object(config_flow.StripDevice, "async_bond", AsyncMock()) as bond:
         result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
     assert result["type"] is FlowResultType.CREATE_ENTRY
@@ -132,9 +133,7 @@ async def test_confirm_bonds_then_adds(hass: HomeAssistant, enable_bluetooth) ->
 
 async def test_confirm_bond_failure_shows_error(hass: HomeAssistant, enable_bluetooth) -> None:
     init = await _discover(hass, mode="bonding")
-    with _ble(), patch.object(
-        config_flow.StripDevice, "async_bond", AsyncMock(side_effect=Exception("can't pair"))
-    ):
+    with _ble(), patch.object(config_flow.StripDevice, "async_bond", AsyncMock(side_effect=Exception("can't pair"))):
         result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "confirm"
@@ -146,14 +145,12 @@ async def test_discovery_hmac_shows_key_dialog(hass: HomeAssistant, enable_bluet
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "key"
     assert result["description_placeholders"]["name"] == NAME
-    assert "blank" in result["description_placeholders"]["key_hint"]   # setup hint explains blank
+    assert "blank" in result["description_placeholders"]["key_hint"]  # setup hint explains blank
 
 
 async def test_detect_cannot_connect_shows_error(hass: HomeAssistant, enable_bluetooth) -> None:
-    init = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info()
-    )
-    with _ble(present=False):                                  # unreachable → re-show confirm with the error
+    init = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info())
+    with _ble(present=False):  # unreachable → re-show confirm with the error
         result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
     assert result["type"] is FlowResultType.FORM
     assert result["step_id"] == "bluetooth_confirm"
@@ -161,12 +158,8 @@ async def test_detect_cannot_connect_shows_error(hass: HomeAssistant, enable_blu
 
 
 async def test_detect_error_shows_cannot_connect(hass: HomeAssistant, enable_bluetooth) -> None:
-    init = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info()
-    )
-    with _ble(), patch.object(
-        config_flow.StripDevice, "async_detect_mode", AsyncMock(side_effect=Exception("boom"))
-    ):
+    init = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info())
+    with _ble(), patch.object(config_flow.StripDevice, "async_detect_mode", AsyncMock(side_effect=Exception("boom"))):
         result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
     assert result["step_id"] == "bluetooth_confirm"
     assert result["errors"] == {"base": "cannot_connect"}
@@ -181,14 +174,13 @@ async def test_discovery_aborts_if_configured(hass: HomeAssistant, enable_blueto
     assert result["reason"] == "already_configured"
 
 
-
-
 # ---- open+hmac-cmd key dialog (paste or enroll inline) --------------------------
+
 
 async def test_hmac_paste_key_creates_entry(hass: HomeAssistant, enable_bluetooth) -> None:
     result = await _discover(hass, mode="hmac")
     key = "ab" * 32
-    with _ble():                                  # creating the entry reads the outlet count over a connection
+    with _ble():  # creating the entry reads the outlet count over a connection
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_KEY: key})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: key}
@@ -207,16 +199,20 @@ async def test_hmac_blank_key_enrolls_inline(hass: HomeAssistant, enable_bluetoo
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_KEY: ""})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     key = result["data"][CONF_KEY]
-    assert len(key) == 64                                     # generated 32-byte key (hex)
+    assert len(key) == 64  # generated 32-byte key (hex)
     enroll.assert_awaited_once()
     assert enroll.await_args.args[0] == bytes.fromhex(key)
 
 
 async def test_hmac_full_table_shows_error(hass: HomeAssistant, enable_bluetooth) -> None:
     result = await _discover(hass, mode="hmac")
-    with _ble(), patch.object(
-        config_flow.StripDevice, "async_enroll",
-        AsyncMock(side_effect=Exception("Insufficient Resources (0x11)")),
+    with (
+        _ble(),
+        patch.object(
+            config_flow.StripDevice,
+            "async_enroll",
+            AsyncMock(side_effect=Exception("Insufficient Resources (0x11)")),
+        ),
     ):
         result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_KEY: ""})
     assert result["type"] is FlowResultType.FORM
@@ -226,10 +222,9 @@ async def test_hmac_full_table_shows_error(hass: HomeAssistant, enable_bluetooth
 
 # ---- manual flow ------------------------------------------------------------
 
+
 async def test_user_flow_no_devices(hass: HomeAssistant, enable_bluetooth) -> None:
-    with patch(
-        "custom_components.art_ac_strip.config_flow.async_discovered_service_info", return_value=[]
-    ):
+    with patch("custom_components.art_ac_strip.config_flow.async_discovered_service_info", return_value=[]):
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_devices_found"
@@ -243,18 +238,18 @@ async def test_user_flow_pick_open_adds(hass: HomeAssistant, enable_bluetooth) -
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
         assert result["type"] is FlowResultType.FORM and result["step_id"] == "user"
         with _ble(), _mode("open"):
-            result = await hass.config_entries.flow.async_configure(
-                result["flow_id"], {CONF_ADDRESS: ADDRESS}
-            )
+            result = await hass.config_entries.flow.async_configure(result["flow_id"], {CONF_ADDRESS: ADDRESS})
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"][CONF_KEY] == ""
 
 
 # ---- reauth -----------------------------------------------------------------
 
+
 async def test_reauth_updates_key(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=ADDRESS,
+        domain=DOMAIN,
+        unique_id=ADDRESS,
         data={CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: ""},
     )
     entry.add_to_hass(hass)
@@ -271,7 +266,8 @@ async def test_reauth_updates_key(hass: HomeAssistant) -> None:
 
 async def test_reauth_rejects_invalid_key(hass: HomeAssistant) -> None:
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=ADDRESS,
+        domain=DOMAIN,
+        unique_id=ADDRESS,
         data={CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: ""},
     )
     entry.add_to_hass(hass)
@@ -283,9 +279,12 @@ async def test_reauth_rejects_invalid_key(hass: HomeAssistant) -> None:
 
 # ---- reconfigure (in-place re-bond) -----------------------------------------
 
+
 def _entry(hass, *, key: str) -> MockConfigEntry:
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id=ADDRESS, title=NAME,
+        domain=DOMAIN,
+        unique_id=ADDRESS,
+        title=NAME,
         data={CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: key},
     )
     entry.add_to_hass(hass)
@@ -296,31 +295,28 @@ async def test_reconfigure_rebonds_in_place(hass: HomeAssistant, enable_bluetoot
     # detected bonding (truth, not the stored key) → Re-bond screen, then clear + re-pair.
     entry = _entry(hass, key="")
     with _ble(), _last_info(bonding=True):
-        init = await entry.start_reconfigure_flow(hass)   # dispatcher detects here
+        init = await entry.start_reconfigure_flow(hass)  # dispatcher detects here
         assert init["type"] is FlowResultType.FORM and init["step_id"] == "reconfigure_bond"
-        with patch(
-            "custom_components.art_ac_strip.config_flow.remove_bond", AsyncMock()
-        ) as rm, patch.object(
-            config_flow.StripDevice, "async_bond", AsyncMock()
-        ) as bond, patch(
-            "custom_components.art_ac_strip.async_setup_entry", AsyncMock(return_value=True)
+        with (
+            patch("custom_components.art_ac_strip.config_flow.remove_bond", AsyncMock()) as rm,
+            patch.object(config_flow.StripDevice, "async_bond", AsyncMock()) as bond,
+            patch("custom_components.art_ac_strip.async_setup_entry", AsyncMock(return_value=True)),
         ):
             result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
             await hass.async_block_till_done()
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    rm.assert_awaited_once_with(ADDRESS)   # stale host bond cleared first…
-    bond.assert_awaited_once()             # …then a fresh pair
+    rm.assert_awaited_once_with(ADDRESS)  # stale host bond cleared first…
+    bond.assert_awaited_once()  # …then a fresh pair
 
 
 async def test_reconfigure_rebond_failure_shows_error(hass: HomeAssistant, enable_bluetooth) -> None:
     entry = _entry(hass, key="")
     with _ble(), _last_info(bonding=True):
         init = await entry.start_reconfigure_flow(hass)
-        with patch(
-            "custom_components.art_ac_strip.config_flow.remove_bond", AsyncMock()
-        ), patch.object(
-            config_flow.StripDevice, "async_bond", AsyncMock(side_effect=Exception("can't pair"))
+        with (
+            patch("custom_components.art_ac_strip.config_flow.remove_bond", AsyncMock()),
+            patch.object(config_flow.StripDevice, "async_bond", AsyncMock(side_effect=Exception("can't pair"))),
         ):
             result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
     assert result["type"] is FlowResultType.FORM
@@ -330,33 +326,28 @@ async def test_reconfigure_rebond_failure_shows_error(hass: HomeAssistant, enabl
 
 def _key_default(init) -> str:
     """The pre-filled value of the key field on a shown 'key' form."""
-    fields = voluptuous_serialize.convert(
-        init["data_schema"], custom_serializer=cv.custom_serializer
-    )
+    fields = voluptuous_serialize.convert(init["data_schema"], custom_serializer=cv.custom_serializer)
     return next(f for f in fields if f["name"] == CONF_KEY).get("default", "")
 
 
-async def test_reconfigure_hmac_prefills_and_keeps_key(
-    hass: HomeAssistant, enable_bluetooth
-) -> None:
+async def test_reconfigure_hmac_prefills_and_keeps_key(hass: HomeAssistant, enable_bluetooth) -> None:
     # detected hmac + a stored key → key screen pre-filled; submit as-is re-enrolls the same key.
     key = "ab" * 32
     entry = _entry(hass, key=key)
     with _ble(), _last_info(), _mode("hmac"):
         init = await entry.start_reconfigure_flow(hass)
         assert init["step_id"] == "key"
-        assert _key_default(init) == key                  # current key filled in
-        with patch.object(
-            config_flow.StripDevice, "async_enroll", AsyncMock()
-        ) as enroll, patch(
-            "custom_components.art_ac_strip.async_setup_entry", AsyncMock(return_value=True)
+        assert _key_default(init) == key  # current key filled in
+        with (
+            patch.object(config_flow.StripDevice, "async_enroll", AsyncMock()) as enroll,
+            patch("custom_components.art_ac_strip.async_setup_entry", AsyncMock(return_value=True)),
         ):
             result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
             await hass.async_block_till_done()
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "reconfigure_successful"
-    enroll.assert_awaited_once_with(bytes.fromhex(key))   # re-enrolled the existing key
-    assert entry.data[CONF_KEY] == key                    # unchanged
+    enroll.assert_awaited_once_with(bytes.fromhex(key))  # re-enrolled the existing key
+    assert entry.data[CONF_KEY] == key  # unchanged
 
 
 async def test_reconfigure_hmac_change_key(hass: HomeAssistant, enable_bluetooth) -> None:
@@ -364,15 +355,14 @@ async def test_reconfigure_hmac_change_key(hass: HomeAssistant, enable_bluetooth
     entry = _entry(hass, key=old)
     with _ble(), _last_info(), _mode("hmac"):
         init = await entry.start_reconfigure_flow(hass)
-        with patch.object(
-            config_flow.StripDevice, "async_enroll", AsyncMock()
-        ) as enroll, patch(
-            "custom_components.art_ac_strip.async_setup_entry", AsyncMock(return_value=True)
+        with (
+            patch.object(config_flow.StripDevice, "async_enroll", AsyncMock()) as enroll,
+            patch("custom_components.art_ac_strip.async_setup_entry", AsyncMock(return_value=True)),
         ):
             result = await hass.config_entries.flow.async_configure(init["flow_id"], {CONF_KEY: new})
             await hass.async_block_till_done()
     assert result["reason"] == "reconfigure_successful"
-    enroll.assert_awaited_once_with(bytes.fromhex(new))   # enrolled the changed key
+    enroll.assert_awaited_once_with(bytes.fromhex(new))  # enrolled the changed key
     assert entry.data[CONF_KEY] == new
 
 
@@ -382,28 +372,23 @@ async def test_reconfigure_reflash_to_hmac_enrolls(hass: HomeAssistant, enable_b
     with _ble(), _last_info(), _mode("hmac"):
         init = await entry.start_reconfigure_flow(hass)
         assert init["step_id"] == "key"
-        assert _key_default(init) == ""                   # nothing to pre-fill
-        with patch.object(
-            config_flow.StripDevice, "async_enroll", AsyncMock()
-        ) as enroll, patch(
-            "custom_components.art_ac_strip.async_setup_entry", AsyncMock(return_value=True)
+        assert _key_default(init) == ""  # nothing to pre-fill
+        with (
+            patch.object(config_flow.StripDevice, "async_enroll", AsyncMock()) as enroll,
+            patch("custom_components.art_ac_strip.async_setup_entry", AsyncMock(return_value=True)),
         ):
             result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
             await hass.async_block_till_done()
     assert result["reason"] == "reconfigure_successful"
-    enroll.assert_awaited_once()                          # a fresh key enrolled
-    assert entry.data[CONF_KEY] != ""                     # entry now has a key
+    enroll.assert_awaited_once()  # a fresh key enrolled
+    assert entry.data[CONF_KEY] != ""  # entry now has a key
 
 
-async def test_reconfigure_hmac_enroll_failure_shows_error(
-    hass: HomeAssistant, enable_bluetooth
-) -> None:
+async def test_reconfigure_hmac_enroll_failure_shows_error(hass: HomeAssistant, enable_bluetooth) -> None:
     entry = _entry(hass, key="ab" * 32)
     with _ble(), _last_info(), _mode("hmac"):
         init = await entry.start_reconfigure_flow(hass)
-        with patch.object(
-            config_flow.StripDevice, "async_enroll", AsyncMock(side_effect=Exception("window shut"))
-        ):
+        with patch.object(config_flow.StripDevice, "async_enroll", AsyncMock(side_effect=Exception("window shut"))):
             result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
     assert result["step_id"] == "key"
     assert result["errors"] == {"base": "enroll_failed"}
@@ -437,8 +422,10 @@ async def test_reconfigure_unreachable_aborts(hass: HomeAssistant, enable_blueto
 
 async def test_reconfigure_detect_failure_aborts(hass: HomeAssistant, enable_bluetooth) -> None:
     entry = _entry(hass, key="")
-    with _ble(), _last_info(), patch.object(
-        config_flow.StripDevice, "async_detect_mode", AsyncMock(side_effect=Exception("boom"))
+    with (
+        _ble(),
+        _last_info(),
+        patch.object(config_flow.StripDevice, "async_detect_mode", AsyncMock(side_effect=Exception("boom"))),
     ):
         init = await entry.start_reconfigure_flow(hass)
     assert init["type"] is FlowResultType.ABORT
@@ -446,6 +433,7 @@ async def test_reconfigure_detect_failure_aborts(hass: HomeAssistant, enable_blu
 
 
 # ---- key validator + schema serialization -----------------------------------
+
 
 def test_valid_key_accepts_blank_and_32_byte_hex() -> None:
     assert config_flow._valid_key("") == ""
@@ -472,10 +460,11 @@ async def test_form_schemas_are_json_serializable(hass: HomeAssistant, enable_bl
     ):
         ok(await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER}))
 
-    ok(await _discover(hass, mode="hmac"))      # key form (the field with validation history)
+    ok(await _discover(hass, mode="hmac"))  # key form (the field with validation history)
 
     entry = MockConfigEntry(
-        domain=DOMAIN, unique_id="AA:RE:AU:TH:00:00",
+        domain=DOMAIN,
+        unique_id="AA:RE:AU:TH:00:00",
         data={CONF_ADDRESS: "AA:RE:AU:TH:00:00", CONF_PORT_COUNT: 6, CONF_KEY: ""},
     )
     entry.add_to_hass(hass)

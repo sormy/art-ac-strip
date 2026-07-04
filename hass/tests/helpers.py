@@ -61,12 +61,12 @@ class FakeClient:
 
     def __init__(self, policy: bytes = bytes(3)) -> None:
         self._policy = bytes(policy)
-        self.advert_mask: int | None = None   # state reaches HA via the advert, not a read
-        self.status_mask = 0                  # what a CHR_PORTS read returns (the pull fallback)
+        self.advert_mask: int | None = None  # state reaches HA via the advert, not a read
+        self.status_mask = 0  # what a CHR_PORTS read returns (the pull fallback)
         self.written: list[tuple[str, bytes]] = []
         self.disconnected = False
-        self.is_connected = True              # held-connection model checks this on reuse
-        self.fail_connect = False             # when True, establish_connection raises (unreachable strip)
+        self.is_connected = True  # held-connection model checks this on reuse
+        self.fail_connect = False  # when True, establish_connection raises (unreachable strip)
 
     class _Services:
         @staticmethod
@@ -128,6 +128,7 @@ async def setup_integration(
 @contextlib.contextmanager
 def patch_ble(client: FakeClient):
     """Keep BLE mocked for a whole test: device handle, advert, connection."""
+
     async def _establish(*_a, **_k):
         if client.fail_connect:
             raise BleakError("connect refused (test)")
