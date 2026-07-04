@@ -80,13 +80,14 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
 - [ ] **HASS read-fallback if the initial notify push is dropped.** Defense-in-depth: if
   `_event.wait()` times out once, read the (now-subscribed, encrypted) char once before disconnecting —
   so a dropped push can't churn the link even if some BlueZ version still races.
-- [ ] **RPA reconnect "fix" retracted — the premise was wrong.** Previously marked fixed via
-  `ble_hs_pvcy_set_resolve_enabled(1)` in `on_sync`. Two problems: (a) that call was **removed** in the
-  textbook-public `on_sync` cleanup (no `pvcy`/resolving code in `ble.c` now), and (b) the dev Mac
-  connects **public** (`f4:d4:88:…` type 0), not RPA — so there was never an RPA to resolve and the
-  original symptom wasn't RPA. Real RPA support is unbuilt; see **RPA support** in the backlog. If a
-  bonded **public** Mac still re-pairs on reconnect, the cause is NOT RPA — re-diagnose from the connect
-  logs.
+- [x] **RPA reconnect — the retracted "fix" was later built properly; CONFIRMED on iOS.** The original
+  claim (a stray `ble_hs_pvcy_set_resolve_enabled(1)` in `on_sync`) was rightly retracted — it resolved
+  nothing, and the dev Mac connects **public** (`type 0`), so Mac testing never exercised RPA at all. RPA
+  was then built for real — `KEY_DIST_ID` both directions + `resolve_enabled(1)` at sync (`ble.c:963`,
+  `1082-83`) — and confirmed on iOS: nRF Connect (2026-07-03) and a **native bonded iPhone reconnecting
+  without a re-pair** (2026-07-04). The definitive signal is a reconnect after an RPA rotation logging
+  `enc_change bonded=1` with no fresh pairing. Caveat kept: a bonded **public** Mac re-pairing on
+  reconnect is NOT an RPA problem — re-diagnose from the connect logs.
 - [?] **Re-verify pairing-window closure under a concurrent connection.** With one host holding an
   active link, confirm closing the window (timeout / new bond / button) behaves correctly — no mis-close
   or leak.
