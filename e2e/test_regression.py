@@ -11,6 +11,7 @@ import pytest
 from bleak import BleakClient
 from bleak.exc import BleakError
 
+import hostbt
 import wire as proto
 from harness import Strip, find
 
@@ -20,9 +21,10 @@ pytestmark = pytest.mark.regression
 # fd644b9 — a restored-CCCD SUBSCRIBE processed before CONNECT dropped the subscription, so ports
 # notifications were silently dead for the whole reconnected link (fixed: track-on-first-sight).
 @pytest.mark.bonded
-async def test_notify_alive_after_reconnect(strip, strip_addr):
+@pytest.mark.destructive
+async def test_notify_alive_after_reconnect(bonded_strip, strip_addr):
     device = await find(strip_addr)
-    async with BleakClient(device) as c:
+    async with BleakClient(device) as c:   # a second, bonded session — reconnect restores the link
         s2 = Strip(c)
         await s2.debug.start()
         got: list[int] = []
@@ -37,34 +39,33 @@ async def test_notify_alive_after_reconnect(strip, strip_addr):
 # df326b3 / store_write — the enrollment window closed on ANY bonded reconnect; it must close only on
 # a genuinely new bond, so a returning client leaves it open.
 @pytest.mark.bonded
-async def test_window_survives_a_returning_bonded_client(strip, strip_addr):
-    await strip.debug.open_window()
+@pytest.mark.destructive
+async def test_window_survives_a_returning_bonded_client(bonded_strip, strip_addr):
+    await bonded_strip.debug.open_window()
     device = await find(strip_addr)
     async with BleakClient(device) as c:   # an already-bonded peer reconnecting = a restore
         s2 = Strip(c)
         await s2.debug.start()
         await asyncio.sleep(1.0)
-    assert strip.debug.latest.window_open, "a restore wrongly closed the window"
+    assert bonded_strip.debug.latest.window_open, "a restore wrongly closed the window"
 
 
 # 1d808bf — a full store pool made the key persist fail silently: paired live, stranger after reboot.
-# The bond count must actually climb when a new bond forms (and the W log must be absent — check serial).
+# The bond count must actually climb when a new bond forms.
 @pytest.mark.bonded
 @pytest.mark.destructive
-async def test_new_bond_increments_count(strip):
-    before = strip.debug.latest.bonds
-    await strip.debug.open_window()
-    pytest.skip("pair a fresh client here (needs a BlueZ agent) then assert bonds == before + 1")
+async def test_new_bond_increments_count(unbonded_strip):
+    before = unbonded_strip.debug.latest.bonds
+    await hostbt.pair_in_window(unbonded_strip)
+    assert unbonded_strip.debug.latest.bonds == before + 1
 
 
 # reads-require-bond — an unbonded peer (window shut) must get nothing, not just an unencrypted read.
 @pytest.mark.bonded
-async def test_unbonded_read_denied(strip_addr):
-    device = await find(strip_addr)
-    async with BleakClient(device) as c:
-        # Not bonding, window assumed shut: a control read must raise insufficient-authentication.
-        with pytest.raises(BleakError):
-            await c.read_gatt_char(proto.CHR_PORTS)
+@pytest.mark.destructive
+async def test_unbonded_read_denied(unbonded_strip):
+    with pytest.raises(BleakError):                       # window shut, no bond → insufficient-authentication
+        await unbonded_strip.client.read_gatt_char(proto.CHR_PORTS)
 
 
 # 0663604 — esp_ota_begin's upfront full erase starved the radio and dropped EVERY link. An OTA must

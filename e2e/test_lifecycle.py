@@ -44,12 +44,11 @@ async def test_window_times_out(strip):
 
 @pytest.mark.destructive
 @pytest.mark.bonded
-async def test_bonds_survive_reboot(strip, strip_addr):
-    """A stored bond count must be intact after a power cut — the silent-persist-loss regression."""
-    before = strip.debug.latest.bonds
-    if before == 0:
-        pytest.skip("no bond to test persistence of — bond first")
-    await strip.debug.reboot()
+async def test_bonds_survive_reboot(bonded_strip, strip_addr):
+    """A stored bond must be intact after a power cut — the silent-persist-loss regression."""
+    before = bonded_strip.debug.latest.bonds
+    assert before >= 1
+    await bonded_strip.debug.reboot()
     await asyncio.sleep(5.0)   # let it come back up and re-advertise
     from bleak import BleakClient
 
