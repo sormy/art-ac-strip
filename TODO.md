@@ -54,7 +54,7 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   brightness 0 (`breathe_brightness(s_tick=0)=0`), so the LED jumps on → instant-off → ramp-up — an
   unnatural flash. Seed the phase at its peak on the switch into breathe (e.g. `s_tick = BREATHE_HALF_TICKS`
   when `s_applied` becomes `LED_BREATHE`) so it eases *down* from full-on instead.
-- [ ] **Notify load on BlueZ/HASS — resolved by contract change; awaiting hardware confirm.** RCA
+- [?] **Notify load on BlueZ/HASS — resolved by contract change; awaiting hardware confirm.** RCA
   (workflow + esp-nimble source): (A) `BLE_GAP_EVENT_CONNECT` status carries the read-remote-features
   result; BlueZ reports `0x1A` on a live link, and the `status==0` store gate dropped it → untracked →
   change-notifies dead. **Fixed** (Fix A): store on `ble_gap_conn_find`, not `status==0`. (B) The
@@ -83,7 +83,7 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   original symptom wasn't RPA. Real RPA support is unbuilt; see **RPA support** in the backlog. If a
   bonded **public** Mac still re-pairs on reconnect, the cause is NOT RPA — re-diagnose from the connect
   logs.
-- [ ] **Re-verify pairing-window closure under a concurrent connection.** With one host holding an
+- [?] **Re-verify pairing-window closure under a concurrent connection.** With one host holding an
   active link, confirm closing the window (timeout / new bond / button) behaves correctly — no mis-close
   or leak.
 - [?] **Pairing window no longer closes on a bonded reconnect — only a NEW bond closes it.** Root: a
@@ -93,7 +93,11 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   when the conn is NOT that re-pair (a genuinely new arrival). Unit-tested
   (`test_repeat_pairing_keeps_window_open`); **confirm on hardware:** open window, `make ui` from the
   already-bonded Mac, LED keeps breathing and the window survives.
-- [ ] **Why does a bonded peer re-pair on every reconnect instead of restoring?** `REPEAT_PAIRING` fires
+- [?] **Why does a bonded peer re-pair on every reconnect instead of restoring? — hypothesized fix shipped,
+  needs a reconnect to confirm.** Update 2026-07-04: the leading fix below (distribute `KEY_DIST_ID`) has
+  since landed with the RPA work (`ble.c:1082-83`, both directions), so this is now a confirmation task —
+  reconnect a bonded peer and check for `enc_change bonded=1` with NO `pairing … status=0`. Original:
+  `REPEAT_PAIRING` fires
   only when the peer sends a fresh **SMP Pairing Request** and a bond already exists — so the **Mac is
   re-pairing**, not encrypting with its stored LTK (a clean restore is `ENC_CHANGE bonded=1`, no SMP). It's
   central-driven; the strip can't force a restore. Leading, actionable hypothesis: we distribute **EncKey
