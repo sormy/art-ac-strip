@@ -204,12 +204,19 @@ The items below are the gaps found, most-severe first.
   + `CONFIG_APP_BLE_DEBUG` (notify state line + write-to-drive), but neither the characteristic nor
   the Kconfig exists yet. Build it (see "Debug stub characteristic" in the backlog) or mark the doc
   section as planned so a client reading `BLE.md` doesn't expect slot `0A`.
-- [ ] **(Minor) Cross-task data race on the window globals.** `s_pairing_open`, `sm_bonding`, and
-  `s_bond_persisted` are written from the host, button, and timer tasks with no lock. Benign on the
-  single-core C3 (aligned 32-bit/bool writes are atomic; `close_pairing_window` is idempotent), but
-  a paper race. `s_bond_persisted` is module-global, not per-conn, so two pairings overlapping in
-  one window could mislabel the `enc_change new bond/restored` log — no security impact (the window
-  still shuts on the first persist).
+- [ ] **(Minor) Window globals — mostly mis-diagnosed; a lock is the wrong fix.** Re-analysed 2026-07-04:
+  - `s_bond_persisted` is NOT a cross-task race — both its writer (`store_write`) and reader
+    (`enc_change`) run on the NimBLE host task, so they're already serialized. It's per-pairing state
+    ("did *this* pairing write a sec entry?") conflated into one global; two pairings overlapping in
+    one window mislabel the `enc_change new bond/restored` **log line** (cosmetic; the window shuts on
+    the first persist, so overlap is already narrow). Correct fix = **per-connection**, not a mutex.
+    Wrinkle: `store_write` gets `val->sec.peer_addr` but no conn_handle and runs under `ble_hs_lock`,
+    so it can't `ble_gap_conn_find` there (deadlock) — per-conn means stashing each peer's identity
+    addr in the `s_conns` slot at connect and matching our own array. Real plumbing for a log label;
+    deferred.
+  - `s_pairing_open` IS genuinely device-global and cross-task (button opens, host/timer close). Benign
+    (single-word writes atomic; `close_pairing_window` idempotent). Strict multi-core rigor here is an
+    atomic/barrier question, not per-conn. `sm_bonding` is NimBLE's own `ble_hs_cfg.sm_bonding`.
 - [ ] **(Minor) `logs` leaks peer MACs + connection lifecycle to unbonded peers.** The
   deliberately-open `logs` notify streams `connected from <MAC>`, disconnect reasons, and command
   traces to any unbonded subscriber. Debug-builds-only (compiled out of release), so acceptable —
