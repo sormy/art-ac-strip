@@ -41,6 +41,14 @@ def pytest_configure(config: pytest.Config) -> None:
     }.items():
         config.addinivalue_line("markers", f"{name}: {desc}")
 
+    # These tests drive a real strip over BLE. No target = nothing to test — die loudly with the fix,
+    # don't skip 47 tests silently. --collect-only still lists them without hardware.
+    if not config.getoption("--strip-addr") and not config.getoption("collectonly"):
+        raise pytest.UsageError(
+            "e2e drives a real strip over BLE — set STRIP_ADDR=<addr> (or --strip-addr) to run. "
+            "No target given, nothing to test. (--collect-only lists the suite without hardware.)"
+        )
+
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     # Mode gating is runtime (needs a live scan) — see _enforce_mode. Only the destructive flag,
@@ -74,8 +82,7 @@ async def _enforce_mode(request: pytest.FixtureRequest, detected_mode: str) -> N
 @pytest.fixture(scope="session")
 def strip_addr(request: pytest.FixtureRequest) -> str:
     addr = request.config.getoption("--strip-addr")
-    if not addr:
-        pytest.skip("no strip address — set STRIP_ADDR or pass --strip-addr")
+    assert addr, "strip_addr required — enforced in pytest_configure"   # unreachable on a real run
     return addr
 
 
