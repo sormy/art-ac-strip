@@ -37,7 +37,8 @@ ruleset, everywhere.
 - Never call an external subsystem (the BLE stack, IO) while holding a module lock: collect under the
   lock, act after releasing it.
 - Type-safe Python — no `Any`, untyped dicts, or `hasattr` escape hatches; pyright (strict on source) +
-  ruff clean. `make` in `cli/` or `hass/` builds, lints, type-checks, and tests.
+  ruff clean. One uniform code style — the formatter owns it, don't hand-tune. `make` in `cli/` or
+  `hass/` builds, lints, type-checks, and tests.
 - Imports grouped stdlib → third-party → first-party and sorted (ruff enforces). Relative imports within
   a package are fine; avoid function-scoped imports and blanket `replace_all` refactors unless clearly
   justified.
