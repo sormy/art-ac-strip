@@ -3,7 +3,7 @@
 #include <string.h>
 
 ports_event_cb_t g_fake_ports_cb;
-uint16_t         g_fake_ports_state;
+port_mask_t      g_fake_ports_state;
 ports_sm_err_t   g_fake_ports_set_ret;
 esp_err_t        g_fake_ports_set_policies_ret;
 
@@ -13,7 +13,7 @@ int      g_fake_ports_toggle_calls;
 int      g_fake_ports_all_on_calls;
 int      g_fake_ports_all_off_calls;
 int      g_fake_ports_set_policies_calls;
-uint16_t g_fake_ports_last_mask;
+port_mask_t g_fake_ports_last_mask;
 uint8_t  g_fake_ports_last_port;
 bool     g_fake_ports_last_on;
 
@@ -21,7 +21,7 @@ port_power_on_policy_t g_fake_ports_policies[PORTS_COUNT];
 
 esp_err_t ports_init(void) { return 0; }
 void      ports_set_event_cb(ports_event_cb_t cb) { g_fake_ports_cb = cb; }
-uint16_t  ports_get_state(void) { return g_fake_ports_state; }
+port_mask_t ports_get_state(void) { return g_fake_ports_state; }
 
 ports_sm_err_t ports_set_port(uint8_t port, bool on) {
     g_fake_ports_set_port_calls++;
@@ -36,7 +36,7 @@ ports_sm_err_t ports_toggle(uint8_t port) {
     return g_fake_ports_set_ret;
 }
 
-ports_sm_err_t ports_set_mask(uint16_t mask) {
+ports_sm_err_t ports_set_mask(port_mask_t mask) {
     g_fake_ports_set_mask_calls++;
     g_fake_ports_last_mask = mask;
     return g_fake_ports_set_ret;

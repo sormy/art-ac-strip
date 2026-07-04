@@ -14,8 +14,8 @@
                                                                     // (2 status bytes still fit the 31 B budget)
 #define BLE_PROTO_VERSION       1u                                  // contract version (info byte 0)
 #define BLE_PROTO_INFO_LEN      2u                                  // [version][port_count]
-#define BLE_PROTO_STATUS_LEN    (((unsigned)PORTS_COUNT + 7u) / 8u) // ceil(N/8) LE mask, no padding
-#define BLE_PROTO_PORTS_CMD_LEN 3u                                  // op | port/mask_lo | value/mask_hi
+#define BLE_PROTO_STATUS_LEN    PORTS_MASK_BYTES                    // ceil(N/8) LE mask, no padding
+#define BLE_PROTO_PORTS_CMD_LEN (1u + BLE_PROTO_STATUS_LEN)         // op | ceil(N/8)-byte arg (mask or index)
 #define BLE_PROTO_POLICY_PACKED (((unsigned)PORTS_COUNT + 3u) / 4u) // ceil(N/4), 2 bits/port
 #define BLE_PROTO_POLICY_LEN    (1u + BLE_PROTO_POLICY_PACKED)      // [system_policy][packed per-port]
 
@@ -38,8 +38,8 @@ typedef enum {
 
 typedef struct {
     ble_proto_port_op_t op;
-    uint8_t  arg;     // PORT_ON/PORT_OFF/PORT_TOGGLE port index
-    uint16_t value;   // ALL_MASK: full port mask (the PORT_* ops carry only a port index)
+    uint8_t     arg;    // PORT_ON/PORT_OFF/PORT_TOGGLE port index
+    port_mask_t value;  // ALL_MASK: full port mask (the PORT_* ops carry only a port index)
 } ble_proto_ports_cmd_t;
 
 ble_proto_decode_err_t ble_proto_decode_ports_cmd(
@@ -47,7 +47,7 @@ ble_proto_decode_err_t ble_proto_decode_ports_cmd(
 
 size_t ble_proto_encode_info(uint8_t out[BLE_PROTO_INFO_LEN]);
 
-size_t ble_proto_encode_status(uint8_t out[BLE_PROTO_STATUS_LEN], uint16_t mask);
+size_t ble_proto_encode_status(uint8_t out[BLE_PROTO_STATUS_LEN], port_mask_t mask);
 
 size_t ble_proto_encode_policy(uint8_t out[BLE_PROTO_POLICY_LEN],
                                const port_power_on_policy_t in[PORTS_COUNT],

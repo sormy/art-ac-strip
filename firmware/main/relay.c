@@ -30,9 +30,9 @@ esp_err_t relay_set(uint8_t port, bool on) {
     return gpio_set_level(RELAY_GPIO[port], on ? LEVEL_ON : LEVEL_OFF);
 }
 
-esp_err_t relay_set_mask(uint16_t mask) {
+esp_err_t relay_set_mask(port_mask_t mask) {
     for (uint8_t i = 0; i < RELAY_COUNT; i++) {
-        ESP_RETURN_ON_ERROR(relay_set(i, mask & (uint16_t)(1u << i)), TAG, "set port %u", i);
+        ESP_RETURN_ON_ERROR(relay_set(i, port_mask_get(&mask, i)), TAG, "set port %u", i);
     }
     return ESP_OK;
 }
@@ -48,7 +48,7 @@ esp_err_t relay_init(void) {
         .intr_type    = GPIO_INTR_DISABLE,
     };
     ESP_RETURN_ON_ERROR(gpio_config(&cfg), TAG, "gpio_config");
-    ESP_RETURN_ON_ERROR(relay_set_mask(0), TAG, "all off");   // OFF before any state is applied
+    ESP_RETURN_ON_ERROR(relay_set_mask(port_mask_zero()), TAG, "all off");   // OFF before any state is applied
     ESP_LOGI(TAG, "init %u relays (active %s)", RELAY_COUNT, LEVEL_ON ? "high" : "low");
     return ESP_OK;
 }

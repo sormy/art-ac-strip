@@ -9,11 +9,11 @@
 
 esp_err_t config_init(void);   // open NVS, load per-port policies + last-state (factory when absent)
 
-void      config_get_policies(port_power_on_policy_t out[PORTS_COUNT]);
-uint16_t  config_get_last_state(void);
+void        config_get_policies(port_power_on_policy_t out[PORTS_COUNT]);
+port_mask_t config_get_last_state(void);
 
 esp_err_t config_set_policies(const port_power_on_policy_t in[PORTS_COUNT]);   // write + commit
-esp_err_t config_set_last_state(uint16_t mask);                              // write + commit
+esp_err_t config_set_last_state(port_mask_t mask);                            // write + commit
 
 // System policy that ports set to PORT_POLICY_INHERIT follow (off/on/last only).
 port_power_on_policy_t config_get_system_policy(void);

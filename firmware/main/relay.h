@@ -11,4 +11,4 @@
 
 esp_err_t relay_init(void);                    // config all relay GPIOs as outputs, drive OFF
 esp_err_t relay_set(uint8_t port, bool on);    // port < RELAY_COUNT
-esp_err_t relay_set_mask(uint16_t mask);       // apply all relays at once (bit n = port n ON)
+esp_err_t relay_set_mask(port_mask_t mask);    // apply all relays at once (bit n = port n ON)

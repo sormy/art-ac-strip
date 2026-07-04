@@ -17,7 +17,7 @@
 #define KEY_LAST_STATE  "laststate"
 #define KEY_SYS_POLICY  "syspolicy"
 #define KEY_FW_ID       "fwid"
-#define SCHEMA_VERSION  3u
+#define SCHEMA_VERSION  4u   // 4: last_state is a ceil(N/8)-byte blob (was a u16)
 
 #if CONFIG_APP_FACTORY_SYSTEM_POLICY_ON
 #define FACTORY_SYSTEM_POLICY PORT_POLICY_ON
@@ -33,7 +33,7 @@ static nvs_handle_t            s_nvs;
 static SemaphoreHandle_t       s_mux;   // guards all mutable runtime state below, on any core count
 static port_power_on_policy_t  s_policies[PORTS_COUNT];
 static port_power_on_policy_t  s_system_policy;
-static uint16_t                s_last_state;
+static port_mask_t             s_last_state;
 
 // The setters (host task) and getters (ports-commit task) run on different tasks — and on a dual-core
 // ESP32, different cores — so every shared read/write goes through s_mux: it provides the memory
@@ -45,9 +45,9 @@ void config_get_policies(port_power_on_policy_t out[PORTS_COUNT]) {
     xSemaphoreGive(s_mux);
 }
 
-uint16_t config_get_last_state(void) {
+port_mask_t config_get_last_state(void) {
     xSemaphoreTake(s_mux, portMAX_DELAY);
-    uint16_t v = s_last_state;
+    port_mask_t v = s_last_state;
     xSemaphoreGive(s_mux);
     return v;
 }
@@ -72,9 +72,11 @@ static void load_policies_from_nvs(void) {
     if (nvs_get_u8(s_nvs, KEY_SYS_POLICY, &sp) == ESP_OK && sp <= PORT_POLICY_LAST_STATE) {
         s_system_policy = (port_power_on_policy_t)sp;
     }
-    uint16_t ls = 0;
-    if (nvs_get_u16(s_nvs, KEY_LAST_STATE, &ls) == ESP_OK) {
-        s_last_state = ls & PORTS_MASK_ALL;
+    port_mask_t ls = port_mask_zero();
+    size_t ls_len = PORTS_MASK_BYTES;
+    if (nvs_get_blob(s_nvs, KEY_LAST_STATE, ls.b, &ls_len) == ESP_OK && ls_len == PORTS_MASK_BYTES
+        && port_mask_within_n(&ls)) {
+        s_last_state = ls;
     }
 }
 
@@ -85,7 +87,7 @@ esp_err_t config_init(void) {
     }
     for (uint8_t i = 0; i < PORTS_COUNT; i++) s_policies[i] = PORT_POLICY_INHERIT;
     s_system_policy = FACTORY_SYSTEM_POLICY;
-    s_last_state = 0;
+    s_last_state = port_mask_zero();
 
     ESP_RETURN_ON_ERROR(nvs_open(NVS_NS, NVS_READWRITE, &s_nvs), TAG, "nvs_open");
 
@@ -97,7 +99,8 @@ esp_err_t config_init(void) {
         ESP_RETURN_ON_ERROR(nvs_set_u8(s_nvs, KEY_SCHEMA, SCHEMA_VERSION), TAG, "set schema");
         ESP_RETURN_ON_ERROR(nvs_commit(s_nvs), TAG, "commit schema");
     }
-    ESP_LOGI(TAG, "init system_policy=%d last_state=0x%04x", s_system_policy, s_last_state);
+    ESP_LOGI(TAG, "init system_policy=%d last_state=0x%08lx",
+             s_system_policy, (unsigned long)port_mask_lo32(&s_last_state));
     return ESP_OK;
 }
 
@@ -122,9 +125,8 @@ esp_err_t config_set_system_policy(port_power_on_policy_t policy) {
     return ESP_OK;
 }
 
-esp_err_t config_set_last_state(uint16_t mask) {
-    mask &= PORTS_MASK_ALL;
-    ESP_RETURN_ON_ERROR(nvs_set_u16(s_nvs, KEY_LAST_STATE, mask), TAG, "set");
+esp_err_t config_set_last_state(port_mask_t mask) {
+    ESP_RETURN_ON_ERROR(nvs_set_blob(s_nvs, KEY_LAST_STATE, mask.b, PORTS_MASK_BYTES), TAG, "set");
     ESP_RETURN_ON_ERROR(nvs_commit(s_nvs), TAG, "commit");
     xSemaphoreTake(s_mux, portMAX_DELAY);
     s_last_state = mask;

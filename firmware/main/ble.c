@@ -123,7 +123,7 @@ static bool     s_initial_pending[MAX_CLIENTS][SUB_COUNT];   // freshly-subscrib
 
 static uint8_t  s_own_addr_type;
 static char     s_device_name[DEVICE_ID_LEN];
-static uint16_t s_status_mask;                 // current port bitmask, mirrored into adv
+static port_mask_t s_status_mask;              // current port bitmask, mirrored into adv
 
 static volatile bool   s_ota_active;   // an OTA transfer is open → LED double-blinks
 static volatile bool   s_fault;        // a detected fault latches the LED to fast-blink until reconnect
@@ -477,7 +477,8 @@ static int ports_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *c
         ESP_LOGW(TAG, "ports bad cmd op=0x%02x", buf[0]);
         return BLE_PROTO_ATT_REJECTED;
     }
-    ESP_LOGI(TAG, "ports op=0x%02x arg=%u value=%u", cmd.op, cmd.arg, cmd.value);
+    ESP_LOGI(TAG, "ports op=0x%02x arg=%u value=0x%08lx",
+             cmd.op, cmd.arg, (unsigned long)port_mask_lo32(&cmd.value));
     ports_sm_err_t r = dispatch_ports_cmd(&cmd);
     if (r == PORTS_SM_ERR_HARDWARE) signal_fault();   // relay write failed (logged ERROR in ports.c)
     else if (r != PORTS_SM_OK) ESP_LOGW(TAG, "ports rejected op=0x%02x arg=%u", cmd.op, cmd.arg);
@@ -766,9 +767,9 @@ static void start_advertising(void) {
              s_device_name, (unsigned)connection_count(), MAX_CLIENTS);
 }
 
-static void on_ports_event(uint16_t mask) {
+static void on_ports_event(port_mask_t mask) {
     s_status_mask = mask;
-    ESP_LOGI(TAG, "ports state=0x%04x", mask);   // authoritative state after any change (cmd, startup, reset)
+    ESP_LOGI(TAG, "ports state=0x%08lx", (unsigned long)port_mask_lo32(&mask));   // authoritative state after any change
     uint8_t buf[BLE_PROTO_STATUS_LEN];
     size_t n = ble_proto_encode_status(buf, mask);
     notify_subscribers(SUB_PORTS, buf, n);

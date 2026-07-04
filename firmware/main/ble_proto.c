@@ -7,14 +7,12 @@ ble_proto_decode_err_t ble_proto_decode_ports_cmd(
     if (len != BLE_PROTO_PORTS_CMD_LEN) return BLE_PROTO_DECODE_BAD_LENGTH;
     uint8_t op = buf[0];
     out->arg   = 0;
-    out->value = 0;
+    out->value = port_mask_zero();
     switch (op) {
-    case BLE_PROTO_OP_ALL_MASK: {
-        uint16_t mask = (uint16_t)(buf[1] | (buf[2] << 8));   // mask_lo ‖ mask_hi
-        if (mask & (uint16_t)~PORTS_MASK_ALL) return BLE_PROTO_DECODE_BAD_VALUE;
-        out->value = mask;
+    case BLE_PROTO_OP_ALL_MASK:
+        memcpy(out->value.b, &buf[1], BLE_PROTO_STATUS_LEN);   // ceil(N/8) LE mask
+        if (!port_mask_within_n(&out->value)) return BLE_PROTO_DECODE_BAD_VALUE;
         break;
-    }
     case BLE_PROTO_OP_PORT_ON:
     case BLE_PROTO_OP_PORT_OFF:
     case BLE_PROTO_OP_PORT_TOGGLE:
@@ -37,9 +35,8 @@ size_t ble_proto_encode_info(uint8_t out[BLE_PROTO_INFO_LEN]) {
     return BLE_PROTO_INFO_LEN;
 }
 
-size_t ble_proto_encode_status(uint8_t out[BLE_PROTO_STATUS_LEN], uint16_t mask) {
-    mask &= PORTS_MASK_ALL;
-    for (size_t i = 0; i < BLE_PROTO_STATUS_LEN; i++) out[i] = (uint8_t)(mask >> (8u * i));
+size_t ble_proto_encode_status(uint8_t out[BLE_PROTO_STATUS_LEN], port_mask_t mask) {
+    memcpy(out, mask.b, BLE_PROTO_STATUS_LEN);   // the mask is already the LE status layout
     return BLE_PROTO_STATUS_LEN;
 }
 

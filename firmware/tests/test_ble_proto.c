@@ -2,72 +2,75 @@
 #include "tinytest.h"
 #include "ble_proto.h"
 
+// The command frame is 1 + ceil(N/8) bytes; the test strip is N=6 → 2-byte frame (op + 1 arg byte).
+static uint32_t U(port_mask_t m) { return port_mask_lo32(&m); }
+
 static void test_decode_bad_length(void) {
     ble_proto_ports_cmd_t c;
     uint8_t buf[3] = {0};
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 2, &c), BLE_PROTO_DECODE_BAD_LENGTH);
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 4, &c), BLE_PROTO_DECODE_BAD_LENGTH);
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 1, &c), BLE_PROTO_DECODE_BAD_LENGTH);
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 3, &c), BLE_PROTO_DECODE_BAD_LENGTH);
     TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 0, &c), BLE_PROTO_DECODE_BAD_LENGTH);
 }
 
 static void test_decode_bad_op(void) {
     ble_proto_ports_cmd_t c;
-    uint8_t buf[3] = {0x00, 0, 0};
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 3, &c), BLE_PROTO_DECODE_BAD_OP);
+    uint8_t buf[2] = {0x00, 0};
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 2, &c), BLE_PROTO_DECODE_BAD_OP);
     buf[0] = 0x07;   // past ALL_OFF (0x06)
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 3, &c), BLE_PROTO_DECODE_BAD_OP);
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 2, &c), BLE_PROTO_DECODE_BAD_OP);
 }
 
 static void test_decode_all_mask(void) {
     ble_proto_ports_cmd_t c;
-    uint8_t buf[3] = {BLE_PROTO_OP_ALL_MASK, 0x2A, 0x00};   // mask_lo ‖ mask_hi
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 3, &c), BLE_PROTO_DECODE_OK);
+    uint8_t buf[2] = {BLE_PROTO_OP_ALL_MASK, 0x2A};   // ceil(N/8)=1 mask byte
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 2, &c), BLE_PROTO_DECODE_OK);
     TT_ASSERT_EQ(c.op, BLE_PROTO_OP_ALL_MASK);
-    TT_ASSERT_EQ(c.value, 0x2A);
+    TT_ASSERT_EQ(U(c.value), 0x2A);
 }
 
 static void test_decode_all_mask_rejects_high_bits(void) {
     ble_proto_ports_cmd_t c;
-    uint8_t lo[3] = {BLE_PROTO_OP_ALL_MASK, 0x40, 0x00};   // bit 6 set (N=6)
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(lo, 3, &c), BLE_PROTO_DECODE_BAD_VALUE);
-    uint8_t hi[3] = {BLE_PROTO_OP_ALL_MASK, 0x00, 0x01};   // bit 8 (mask_hi)
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(hi, 3, &c), BLE_PROTO_DECODE_BAD_VALUE);
+    uint8_t b6[2] = {BLE_PROTO_OP_ALL_MASK, 0x40};   // bit 6 set (N=6)
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(b6, 2, &c), BLE_PROTO_DECODE_BAD_VALUE);
+    uint8_t b7[2] = {BLE_PROTO_OP_ALL_MASK, 0x80};   // bit 7 set
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(b7, 2, &c), BLE_PROTO_DECODE_BAD_VALUE);
 }
 
 static void test_decode_port_on_off(void) {
     ble_proto_ports_cmd_t c;
-    uint8_t on[3] = {BLE_PROTO_OP_PORT_ON, 4, 0};
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(on, 3, &c), BLE_PROTO_DECODE_OK);
+    uint8_t on[2] = {BLE_PROTO_OP_PORT_ON, 4};
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(on, 2, &c), BLE_PROTO_DECODE_OK);
     TT_ASSERT_EQ(c.op, BLE_PROTO_OP_PORT_ON);
     TT_ASSERT_EQ(c.arg, 4);
-    uint8_t off[3] = {BLE_PROTO_OP_PORT_OFF, 5, 0};
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(off, 3, &c), BLE_PROTO_DECODE_OK);
+    uint8_t off[2] = {BLE_PROTO_OP_PORT_OFF, 5};
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(off, 2, &c), BLE_PROTO_DECODE_OK);
     TT_ASSERT_EQ(c.op, BLE_PROTO_OP_PORT_OFF);
     TT_ASSERT_EQ(c.arg, 5);
 }
 
 static void test_decode_port_bad_port(void) {
     ble_proto_ports_cmd_t c;
-    uint8_t buf[3] = {BLE_PROTO_OP_PORT_ON, PORTS_COUNT, 0};
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 3, &c), BLE_PROTO_DECODE_BAD_PORT);
+    uint8_t buf[2] = {BLE_PROTO_OP_PORT_ON, PORTS_COUNT};
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 2, &c), BLE_PROTO_DECODE_BAD_PORT);
 }
 
 static void test_decode_toggle(void) {
     ble_proto_ports_cmd_t c;
-    uint8_t buf[3] = {BLE_PROTO_OP_PORT_TOGGLE, 5, 0};
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 3, &c), BLE_PROTO_DECODE_OK);
+    uint8_t buf[2] = {BLE_PROTO_OP_PORT_TOGGLE, 5};
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 2, &c), BLE_PROTO_DECODE_OK);
     TT_ASSERT_EQ(c.arg, 5);
     buf[1] = PORTS_COUNT;
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 3, &c), BLE_PROTO_DECODE_BAD_PORT);
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(buf, 2, &c), BLE_PROTO_DECODE_BAD_PORT);
 }
 
 static void test_decode_all_on_off(void) {
     ble_proto_ports_cmd_t c;
-    uint8_t on[3]  = {BLE_PROTO_OP_ALL_ON,  0, 0};
-    uint8_t off[3] = {BLE_PROTO_OP_ALL_OFF, 0, 0};
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(on,  3, &c), BLE_PROTO_DECODE_OK);
+    uint8_t on[2]  = {BLE_PROTO_OP_ALL_ON,  0};
+    uint8_t off[2] = {BLE_PROTO_OP_ALL_OFF, 0};
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(on,  2, &c), BLE_PROTO_DECODE_OK);
     TT_ASSERT_EQ(c.op, BLE_PROTO_OP_ALL_ON);
-    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(off, 3, &c), BLE_PROTO_DECODE_OK);
+    TT_ASSERT_EQ(ble_proto_decode_ports_cmd(off, 2, &c), BLE_PROTO_DECODE_OK);
     TT_ASSERT_EQ(c.op, BLE_PROTO_OP_ALL_OFF);
 }
 
@@ -78,10 +81,10 @@ static void test_encode_info(void) {
     TT_ASSERT_EQ(out[1], PORTS_COUNT);         // port count
 }
 
-static void test_encode_status_masks_high_bits(void) {
+static void test_encode_status_writes_ceil_n8_bytes(void) {
     uint8_t out[BLE_PROTO_STATUS_LEN];
-    TT_ASSERT_EQ(ble_proto_encode_status(out, 0xFFFF), BLE_PROTO_STATUS_LEN);   // ceil(N/8): 1 byte at N=6
-    TT_ASSERT_EQ(out[0], PORTS_MASK_ALL & 0xFF);   // low byte carries outlets 0..7
+    TT_ASSERT_EQ(ble_proto_encode_status(out, port_mask_full()), BLE_PROTO_STATUS_LEN);   // 1 byte at N=6
+    TT_ASSERT_EQ(out[0], 0x3F);   // all 6 outlets on
 }
 
 static void test_encode_policy_roundtrips_and_packs(void) {
@@ -134,7 +137,7 @@ TT_MAIN(
     TT_RUN(test_decode_toggle);
     TT_RUN(test_decode_all_on_off);
     TT_RUN(test_encode_info);
-    TT_RUN(test_encode_status_masks_high_bits);
+    TT_RUN(test_encode_status_writes_ceil_n8_bytes);
     TT_RUN(test_encode_policy_roundtrips_and_packs);
     TT_RUN(test_decode_policy_bad_length);
     TT_RUN(test_decode_policy_bad_system_value);

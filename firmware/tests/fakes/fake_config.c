@@ -3,8 +3,8 @@
 #include <string.h>
 
 port_power_on_policy_t g_fake_config_policies[PORTS_COUNT];
-uint16_t       g_fake_config_last_state          = 0;
-uint16_t       g_fake_config_last_state_written   = 0;
+port_mask_t    g_fake_config_last_state;
+port_mask_t    g_fake_config_last_state_written;
 int            g_fake_config_set_last_state_calls = 0;
 int            g_fake_config_set_policies_calls   = 0;
 esp_err_t      g_fake_config_set_last_state_err   = 0;
@@ -15,7 +15,7 @@ void config_get_policies(port_power_on_policy_t out[PORTS_COUNT]) {
     memcpy(out, g_fake_config_policies, sizeof g_fake_config_policies);
 }
 
-uint16_t config_get_last_state(void) { return g_fake_config_last_state; }
+port_mask_t config_get_last_state(void) { return g_fake_config_last_state; }
 
 esp_err_t config_set_policies(const port_power_on_policy_t in[PORTS_COUNT]) {
     g_fake_config_set_policies_calls++;
@@ -23,7 +23,7 @@ esp_err_t config_set_policies(const port_power_on_policy_t in[PORTS_COUNT]) {
     return 0;
 }
 
-esp_err_t config_set_last_state(uint16_t mask) {
+esp_err_t config_set_last_state(port_mask_t mask) {
     g_fake_config_set_last_state_calls++;
     g_fake_config_last_state_written = mask;
     if (g_fake_config_set_last_state_err) return g_fake_config_set_last_state_err;

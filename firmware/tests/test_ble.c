@@ -56,12 +56,15 @@ extern int  g_stub_esp_timer_start_calls;
 
 // fakes
 extern ports_event_cb_t g_fake_ports_cb;
-extern uint16_t         g_fake_ports_state;
+extern port_mask_t      g_fake_ports_state;
 extern ports_sm_err_t   g_fake_ports_set_ret;
 extern esp_err_t        g_fake_ports_set_policies_ret;
 extern int g_fake_ports_set_mask_calls, g_fake_ports_set_port_calls, g_fake_ports_toggle_calls;
 extern int g_fake_ports_all_on_calls, g_fake_ports_all_off_calls, g_fake_ports_set_policies_calls;
-extern uint16_t g_fake_ports_last_mask;
+extern port_mask_t g_fake_ports_last_mask;
+
+#define M(v)  port_mask_from_u32((uint32_t)(v))
+static uint32_t U(port_mask_t m) { return port_mask_lo32(&m); }
 extern uint8_t  g_fake_ports_last_port;
 extern bool     g_fake_ports_last_on;
 extern port_power_on_policy_t g_fake_ports_policies[PORTS_COUNT];
@@ -150,12 +153,12 @@ static void reset_world(void) {
     g_stub_esp_timer_start_calls = 0;
 
     g_fake_ports_cb = NULL;
-    g_fake_ports_state = 0;
+    g_fake_ports_state = port_mask_zero();
     g_fake_ports_set_ret = PORTS_SM_OK;
     g_fake_ports_set_policies_ret = 0;
     g_fake_ports_set_mask_calls = g_fake_ports_set_port_calls = g_fake_ports_toggle_calls = 0;
     g_fake_ports_all_on_calls = g_fake_ports_all_off_calls = g_fake_ports_set_policies_calls = 0;
-    g_fake_ports_last_mask = g_fake_ports_last_port = 0;
+    g_fake_ports_last_mask = port_mask_zero(); g_fake_ports_last_port = 0;
     g_fake_ports_last_on = false;
     memset(g_fake_ports_policies, 0, sizeof g_fake_ports_policies);
     g_fake_ports_system_policy = PORT_POLICY_OFF;
@@ -223,7 +226,7 @@ static void test_init_fails_when_add_svcs_fails(void) {
 
 static void test_ports_read_encodes_status(void) {
     reset_world();
-    g_fake_ports_state = 0x2A;
+    g_fake_ports_state = M(0x2A);
     struct os_mbuf out = {0};
     TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_READ_CHR, NULL, 0, &out), 0);
     TT_ASSERT_EQ(out.len, BLE_PROTO_STATUS_LEN);
@@ -232,21 +235,21 @@ static void test_ports_read_encodes_status(void) {
 
 static void test_ports_write_set_mask_dispatches(void) {
     reset_world();
-    uint8_t buf[3] = {BLE_PROTO_OP_ALL_MASK, 0x05, 0x00};   // mask_lo ‖ mask_hi
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 3, NULL), 0);
+    uint8_t buf[2] = {BLE_PROTO_OP_ALL_MASK, 0x05};   // ceil(N/8)=1 mask byte
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 2, NULL), 0);
     TT_ASSERT_EQ(g_fake_ports_set_mask_calls, 1);
-    TT_ASSERT_EQ(g_fake_ports_last_mask, 0x05);
+    TT_ASSERT_EQ(U(g_fake_ports_last_mask), 0x05);
 }
 
 static void test_ports_write_port_on_off_dispatches(void) {
     reset_world();
-    uint8_t on[3] = {BLE_PROTO_OP_PORT_ON, 3, 0};
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, on, 3, NULL), 0);
+    uint8_t on[2] = {BLE_PROTO_OP_PORT_ON, 3};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, on, 2, NULL), 0);
     TT_ASSERT_EQ(g_fake_ports_set_port_calls, 1);
     TT_ASSERT_EQ(g_fake_ports_last_port, 3);
     TT_ASSERT(g_fake_ports_last_on);
-    uint8_t off[3] = {BLE_PROTO_OP_PORT_OFF, 2, 0};
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, off, 3, NULL), 0);
+    uint8_t off[2] = {BLE_PROTO_OP_PORT_OFF, 2};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, off, 2, NULL), 0);
     TT_ASSERT_EQ(g_fake_ports_set_port_calls, 2);
     TT_ASSERT_EQ(g_fake_ports_last_port, 2);
     TT_ASSERT(!g_fake_ports_last_on);
@@ -254,12 +257,12 @@ static void test_ports_write_port_on_off_dispatches(void) {
 
 static void test_ports_write_toggle_and_all(void) {
     reset_world();
-    uint8_t tg[3]  = {BLE_PROTO_OP_PORT_TOGGLE, 2, 0};
-    uint8_t on[3]  = {BLE_PROTO_OP_ALL_ON, 0, 0};
-    uint8_t off[3] = {BLE_PROTO_OP_ALL_OFF, 0, 0};
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, tg,  3, NULL), 0);
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, on,  3, NULL), 0);
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, off, 3, NULL), 0);
+    uint8_t tg[2]  = {BLE_PROTO_OP_PORT_TOGGLE, 2};
+    uint8_t on[2]  = {BLE_PROTO_OP_ALL_ON, 0};
+    uint8_t off[2] = {BLE_PROTO_OP_ALL_OFF, 0};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, tg,  2, NULL), 0);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, on,  2, NULL), 0);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, off, 2, NULL), 0);
     TT_ASSERT_EQ(g_fake_ports_toggle_calls, 1);
     TT_ASSERT_EQ(g_fake_ports_all_on_calls, 1);
     TT_ASSERT_EQ(g_fake_ports_all_off_calls, 1);
@@ -269,7 +272,7 @@ static void test_ports_write_toggle_and_all(void) {
 static void test_ports_write_bad_length(void) {
     reset_world();
     uint8_t buf[2] = {BLE_PROTO_OP_ALL_ON, 0};
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 2, NULL),
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 1, NULL),
                  BLE_PROTO_ATT_INVALID_LEN);
 }
 
@@ -282,16 +285,16 @@ static void test_ports_write_oversized(void) {
 
 static void test_ports_write_bad_op(void) {
     reset_world();
-    uint8_t buf[3] = {0x00, 0, 0};
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 3, NULL),
+    uint8_t buf[2] = {0x00, 0};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 2, NULL),
                  BLE_PROTO_ATT_REJECTED);
 }
 
 static void test_ports_write_propagates_rejection(void) {
     reset_world();
     g_fake_ports_set_ret = PORTS_SM_ERR_PORT_RANGE;
-    uint8_t buf[3] = {BLE_PROTO_OP_PORT_ON, 0, 1};
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 3, NULL),
+    uint8_t buf[2] = {BLE_PROTO_OP_PORT_ON, 0};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 2, NULL),
                  BLE_PROTO_ATT_REJECTED);
 }
 
@@ -511,7 +514,7 @@ static void test_ota_data_write_error_propagates(void) {
 static void test_event_no_notify_without_subscription(void) {
     reset_world();
     connect_with_handle(10);
-    g_fake_ports_cb(0x05);
+    g_fake_ports_cb(M(0x05));
     TT_ASSERT_EQ(g_stub_notify_calls, 0);
 }
 
@@ -519,7 +522,7 @@ static void test_event_notifies_subscriber(void) {
     reset_world();
     connect_with_handle(10);
     subscribe_ports(10, true);
-    g_fake_ports_cb(0x05);
+    g_fake_ports_cb(M(0x05));
     TT_ASSERT_EQ(g_stub_notify_calls, 1);
     TT_ASSERT_EQ(g_stub_last_notify_len, BLE_PROTO_STATUS_LEN);
     TT_ASSERT_EQ(g_stub_last_notify_data[0], 0x05);
@@ -610,11 +613,11 @@ static void test_subscribe_before_connect_still_notifies(void) {
         .subscribe = { .conn_handle = 10, .attr_handle = PORTS_ATTR_HANDLE, .cur_notify = 1 } };
     deliver_gap(&ev);
     g_stub_notify_calls = 0;                 // discard the initial push
-    g_fake_ports_cb(0x05);
+    g_fake_ports_cb(M(0x05));
     TT_ASSERT_EQ(g_stub_notify_calls, 1);    // conn tracked on first sight — notify flows
     connect_with_handle(10);                 // the late CONNECT must not re-slot or clear the subscription
     g_stub_notify_calls = 0;
-    g_fake_ports_cb(0x02);
+    g_fake_ports_cb(M(0x02));
     TT_ASSERT_EQ(g_stub_notify_calls, 1);    // still exactly one target
 }
 
@@ -623,7 +626,7 @@ static void test_unbonded_subscribe_gets_no_notify(void) {
     g_stub_conn_bonded = 0;            // a stranger, window closed → can't read, so can't watch either
     connect_with_handle(10);
     subscribe_ports(10, true);         // CCCD write lands, but notify follows the read gate
-    g_fake_ports_cb(0x05);
+    g_fake_ports_cb(M(0x05));
     TT_ASSERT_EQ(g_stub_notify_calls, 0);
 }
 
@@ -634,13 +637,13 @@ static void test_event_dropped_after_disconnect(void) {
     struct ble_gap_event d = { .type = BLE_GAP_EVENT_DISCONNECT,
         .disconnect = { .reason = 0, .conn = { .conn_handle = 10 } } };
     deliver_gap(&d);
-    g_fake_ports_cb(0x05);
+    g_fake_ports_cb(M(0x05));
     TT_ASSERT_EQ(g_stub_notify_calls, 0);
 }
 
 static void test_event_refreshes_adv_status_byte(void) {
     reset_world();                       // on_sync already started advertising
-    g_fake_ports_cb(0x07);
+    g_fake_ports_cb(M(0x07));
     TT_ASSERT_EQ(g_stub_last_adv_mfg_len, 4);   // FF FF <mode> <status> — ceil(N/8)=1 byte at N=6
     TT_ASSERT_EQ(g_stub_last_adv_mfg[2], 1);    // bonded test build
     TT_ASSERT_EQ(g_stub_last_adv_mfg[3], 0x07);
@@ -651,7 +654,7 @@ static void test_notify_survives_mbuf_alloc_fail(void) {
     connect_with_handle(10);
     subscribe_ports(10, true);
     g_stub_mbuf_alloc_fail = 1;
-    g_fake_ports_cb(0x01);
+    g_fake_ports_cb(M(0x01));
     TT_ASSERT_EQ(g_stub_notify_calls, 0);
 }
 
@@ -660,7 +663,7 @@ static void test_notify_survives_send_error(void) {
     connect_with_handle(10);
     subscribe_ports(10, true);
     g_stub_notify_err = -1;
-    g_fake_ports_cb(0x01);
+    g_fake_ports_cb(M(0x01));
     TT_ASSERT_EQ(g_stub_notify_calls, 1);
 }
 
@@ -740,8 +743,8 @@ static void test_disconnect_back_to_led_off(void) {
 static void test_relay_failure_latches_fast_blink(void) {
     reset_world();
     g_fake_ports_set_ret = PORTS_SM_ERR_HARDWARE;
-    uint8_t mask[3] = { BLE_PROTO_OP_ALL_MASK, 0x01, 0x00 };
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, mask, 3, NULL),
+    uint8_t mask[2] = { BLE_PROTO_OP_ALL_MASK, 0x01 };
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, mask, 2, NULL),
                  BLE_PROTO_ATT_REJECTED);
     TT_ASSERT_EQ(g_fake_led_pattern, LED_FAST_BLINK);
 }
@@ -749,8 +752,8 @@ static void test_relay_failure_latches_fast_blink(void) {
 static void test_fault_clears_on_reconnect(void) {
     reset_world();
     g_fake_ports_set_ret = PORTS_SM_ERR_HARDWARE;
-    uint8_t mask[3] = { BLE_PROTO_OP_ALL_MASK, 0x01, 0x00 };
-    access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, mask, 3, NULL);
+    uint8_t mask[2] = { BLE_PROTO_OP_ALL_MASK, 0x01 };
+    access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, mask, 2, NULL);
     TT_ASSERT_EQ(g_fake_led_pattern, LED_FAST_BLINK);
     connect_with_handle(10);
     TT_ASSERT_EQ(g_fake_led_pattern, LED_SOLID);   // working connection clears the fault
@@ -954,8 +957,8 @@ static void test_bonded_reconnect_survives_outside_window(void) {
 static void test_unbonded_write_refused(void) {
     reset_world();
     g_stub_conn_bonded = 0;                                     // stranger, window shut
-    uint8_t buf[3] = {BLE_PROTO_OP_PORT_ON, 0, 1};
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 3, NULL),
+    uint8_t buf[2] = {BLE_PROTO_OP_PORT_ON, 0};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 2, NULL),
                  BLE_ATT_ERR_INSUFFICIENT_AUTHEN);
     TT_ASSERT_EQ(g_fake_ports_set_port_calls, 0);              // not even one write lands
 }
@@ -964,8 +967,8 @@ static void test_window_open_unbonded_write_still_refused(void) {
     reset_world();
     g_stub_conn_bonded = 0;
     ble_enter_pairing_window();                                // the window enables bonding, not control
-    uint8_t buf[3] = {BLE_PROTO_OP_PORT_ON, 0, 1};
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 3, NULL),
+    uint8_t buf[2] = {BLE_PROTO_OP_PORT_ON, 0};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 2, NULL),
                  BLE_ATT_ERR_INSUFFICIENT_AUTHEN);             // control needs a real bond, even in-window
     TT_ASSERT_EQ(g_fake_ports_set_port_calls, 0);
 }
@@ -973,8 +976,8 @@ static void test_window_open_unbonded_write_still_refused(void) {
 static void test_bonded_write_allowed(void) {
     reset_world();
     g_stub_conn_bonded = 1;                                    // a bonded peer controls freely
-    uint8_t buf[3] = {BLE_PROTO_OP_PORT_ON, 0, 1};
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 3, NULL), 0);
+    uint8_t buf[2] = {BLE_PROTO_OP_PORT_ON, 0};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 2, NULL), 0);
     TT_ASSERT_EQ(g_fake_ports_set_port_calls, 1);
 }
 
@@ -1105,7 +1108,7 @@ static void test_subscribe_dead_handle_dropped(void) {
     g_stub_conn_find_err = 1;   // no live connection behind the handle → don't track, don't notify
     subscribe_ports(99, true);
     g_stub_conn_find_err = 0;
-    g_fake_ports_cb(0x01);
+    g_fake_ports_cb(M(0x01));
     TT_ASSERT_EQ(g_stub_notify_calls, 0);
 }
 
@@ -1115,7 +1118,7 @@ static void test_subscribe_unknown_attr_ignored(void) {
     struct ble_gap_event s = { .type = BLE_GAP_EVENT_SUBSCRIBE,
         .subscribe = { .conn_handle = 10, .attr_handle = 9999, .cur_notify = 1 } };
     deliver_gap(&s);
-    g_fake_ports_cb(0x01);
+    g_fake_ports_cb(M(0x01));
     TT_ASSERT_EQ(g_stub_notify_calls, 0);
 }
 

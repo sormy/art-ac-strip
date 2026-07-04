@@ -12,6 +12,9 @@ extern int g_stub_nvs_erase_all_calls;
 extern int g_stub_nvs_flash_erase_calls;
 void nvs_stub_reset(void);
 
+#define M(v)  port_mask_from_u32((uint32_t)(v))
+static uint32_t U(port_mask_t m) { return port_mask_lo32(&m); }
+
 static void seed(const char *key, const void *val, size_t len) {
     nvs_handle_t h;
     nvs_open("acstrip", NVS_READWRITE, &h);
@@ -26,7 +29,7 @@ static void seed_u8(const char *key, uint8_t v) {
 static void test_first_boot_policies_inherit_system(void) {
     nvs_stub_reset();
     TT_ASSERT_EQ(config_init(), ESP_OK);
-    TT_ASSERT_EQ(config_get_last_state(), 0);
+    TT_ASSERT_EQ(U(config_get_last_state()), 0);
     TT_ASSERT_EQ(config_get_system_policy(), PORT_POLICY_OFF);   // Kconfig factory default
     port_power_on_policy_t d[PORTS_COUNT];
     config_get_policies(d);
@@ -67,13 +70,13 @@ static void test_policies_roundtrip(void) {
     TT_ASSERT(memcmp(in, out, sizeof in) == 0);
 }
 
-static void test_last_state_roundtrip_and_mask(void) {
+static void test_last_state_roundtrip(void) {
     nvs_stub_reset();
     config_init();
-    TT_ASSERT_EQ(config_set_last_state(0x15), ESP_OK);
-    TT_ASSERT_EQ(config_get_last_state(), 0x15);
-    TT_ASSERT_EQ(config_set_last_state(0xFFFF), ESP_OK);
-    TT_ASSERT_EQ(config_get_last_state(), PORTS_MASK_ALL);   // high bits dropped
+    TT_ASSERT_EQ(config_set_last_state(M(0x15)), ESP_OK);
+    TT_ASSERT_EQ(U(config_get_last_state()), 0x15);
+    TT_ASSERT_EQ(config_set_last_state(M(0x3F)), ESP_OK);   // all 6 outlets
+    TT_ASSERT_EQ(U(config_get_last_state()), 0x3F);
 }
 
 static void test_values_persist_across_reinit(void) {
@@ -83,18 +86,18 @@ static void test_values_persist_across_reinit(void) {
         PORT_POLICY_LAST_STATE, PORT_POLICY_ON, PORT_POLICY_OFF,
         PORT_POLICY_OFF, PORT_POLICY_OFF, PORT_POLICY_ON };
     config_set_policies(in);
-    config_set_last_state(0x0A);
+    config_set_last_state(M(0x0A));
 
     TT_ASSERT_EQ(config_init(), ESP_OK);   // re-open with schema present
     port_power_on_policy_t out[PORTS_COUNT];
     config_get_policies(out);
     TT_ASSERT(memcmp(in, out, sizeof in) == 0);
-    TT_ASSERT_EQ(config_get_last_state(), 0x0A);
+    TT_ASSERT_EQ(U(config_get_last_state()), 0x0A);
 }
 
 static void test_corrupt_policy_byte_loads_off(void) {
     nvs_stub_reset();
-    seed_u8("schema", 3);                            // current SCHEMA_VERSION
+    seed_u8("schema", 4);                            // current SCHEMA_VERSION
     uint8_t bad[PORTS_COUNT] = {5, 1, 0, 0, 0, 0};   // byte 0 invalid (> INHERIT)
     seed("policies", bad, sizeof bad);
     TT_ASSERT_EQ(config_init(), ESP_OK);
@@ -110,13 +113,13 @@ static void test_schema_mismatch_resets(void) {
     seed_u8("laststate", 0x3F);
     TT_ASSERT_EQ(config_init(), ESP_OK);
     TT_ASSERT(g_stub_nvs_erase_all_calls >= 1);
-    TT_ASSERT_EQ(config_get_last_state(), 0);
+    TT_ASSERT_EQ(U(config_get_last_state()), 0);
 }
 
 static void test_factory_reset_erases_flash(void) {
     nvs_stub_reset();
     config_init();
-    config_set_last_state(0x1F);
+    config_set_last_state(M(0x1F));
     TT_ASSERT_EQ(config_factory_reset(), ESP_OK);
     TT_ASSERT_EQ(g_stub_nvs_flash_erase_calls, 1);
 }
@@ -139,7 +142,7 @@ TT_MAIN(
     TT_RUN(test_system_policy_rejects_inherit_value);
     TT_RUN(test_init_propagates_open_error);
     TT_RUN(test_policies_roundtrip);
-    TT_RUN(test_last_state_roundtrip_and_mask);
+    TT_RUN(test_last_state_roundtrip);
     TT_RUN(test_values_persist_across_reinit);
     TT_RUN(test_corrupt_policy_byte_loads_off);
     TT_RUN(test_schema_mismatch_resets);
