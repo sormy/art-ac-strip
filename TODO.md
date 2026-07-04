@@ -47,7 +47,9 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   indicator on it, so every hold starts clean. Unit-tested (`test_button_sm` + `test_button`). **Confirm
   on hardware:** a pairing hold right after a factory-arm/abort shows no slow blink in the first 2 s —
   steady → breathe at 2 s.
-- [ ] **LED breathe should start from full-on, not off.** When the indicator switches to `LED_BREATHE`
+- [x] **LED breathe starts from full-on, not off — FIXED (2026-07-04).** Seed the breathe phase at its
+  peak on entry (`s_tick = BREATHE_HALF_TICKS`) so a switch from SOLID eases down instead of flashing to
+  black; unit-tested (`test_breathe_starts_full_and_eases_down`). Original:
   (pairing window opens / armed-pairing) from `LED_SOLID` (connected), the breathe begins at
   brightness 0 (`breathe_brightness(s_tick=0)=0`), so the LED jumps on → instant-off → ramp-up — an
   unnatural flash. Seed the phase at its peak on the switch into breathe (e.g. `s_tick = BREATHE_HALF_TICKS`
@@ -212,15 +214,16 @@ The items below are the gaps found, most-severe first.
   deliberately-open `logs` notify streams `connected from <MAC>`, disconnect reasons, and command
   traces to any unbonded subscriber. Debug-builds-only (compiled out of release), so acceptable —
   recorded for awareness, not action.
-- [ ] **(Minor) `auth.c: already_have()` uses `memcmp`, not `const_time_eq`.** Enrollment leaks
+- [x] **(FIXED 2026-07-04) `auth.c: already_have()` now uses `const_time_eq`, not `memcmp`.** Enrollment leaked
   per-byte timing when comparing a new secret against stored ones — negligible (window-gated, and an
   attacker would already need the secret), but inconsistent with the constant-time tag check right
   below it. Align for uniformity.
-- [ ] **(Minor, theoretical) counter reserve can overflow.** `commit_counter()` computes
+- [x] **(FIXED 2026-07-04) counter reserve overflow saturated.** `commit_counter()` now caps the floor at
+  `UINT64_MAX` instead of wrapping; unit-tested (`test_counter_reserve_saturates_near_max`). Original:
   `s_counter + COUNTER_RESERVE`; a signed command with `counter` near `UINT64_MAX` wraps the floor to
   a tiny value, then rejects legit writes as replay. Needs a valid secret (an already-trusted client),
   so not a real attack — one `if (s_counter > UINT64_MAX - COUNTER_RESERVE)` guard closes it.
-- [ ] **(Minor) `config.c` shares `s_policies` across tasks without a lock.** `config_set_policies`
+- [x] **(FIXED 2026-07-04) `config.c` mutable state now mutex-guarded (core-count-agnostic).** `config_set_policies`
   (host task, from a BLE `power_on_policy` write) `memcpy`s into `s_policies` while `commit_if_dirty`
   (ports-commit task) and `config_get_policies` read it — a non-atomic 6–16 B array read that can
   tear. Each byte stays individually valid (0–3) and it self-heals on the next commit cycle, so it's
