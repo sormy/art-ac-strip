@@ -22,7 +22,7 @@
 #define BLE_PROTO_POLICY_LEN    (1u + BLE_PROTO_POLICY_PACKED)      // [system_policy][packed per-port]
 
 typedef enum {
-    BLE_PROTO_OP_ALL_MASK    = 0x01,   // value16 = port mask (mask_lo ‖ mask_hi)
+    BLE_PROTO_OP_ALL_MASK    = 0x01,   // value = ceil(N/8)-byte LE port mask
     BLE_PROTO_OP_PORT_ON     = 0x02,   // arg = port
     BLE_PROTO_OP_PORT_OFF    = 0x03,   // arg = port
     BLE_PROTO_OP_PORT_TOGGLE = 0x04,   // arg = port
