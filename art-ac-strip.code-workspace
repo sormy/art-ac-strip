@@ -1,5 +1,6 @@
 {
     "folders": [
+        { "name": "art-ac-strip (root)", "path": "." },
         { "name": "firmware", "path": "firmware" },
         { "name": "cli", "path": "cli" },
         { "name": "hass", "path": "hass" },
@@ -7,6 +8,10 @@
     ],
     "settings": {
         "files.exclude": {
+            "firmware": true,
+            "cli": true,
+            "hass": true,
+            "e2e": true,
             "**/.toolchain": true,
             "**/.build": true,
             "**/.venv": true,
@@ -14,6 +19,8 @@
             "**/.pytest_cache": true,
             "**/.ruff_cache": true,
             "**/*.egg-info": true,
+            "**/.claude": true,
+            "**/.DS_Store": true,
             "**/*.elf": true,
             "**/*.bin": true,
             "**/*.map": true,
