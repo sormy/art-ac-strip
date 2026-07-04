@@ -29,7 +29,7 @@ CHR_DEBUG  = _BASE.format(0x000A)
 
 ADV_COMPANY_ID = 0xFFFF
 INFO_LEN   = 2
-STATUS_LEN = 2
+STATUS_LEN = (PORTS_COUNT + 7) // 8   # ceil(N/8) LE status bytes — the firmware vends exactly this many
 POLICY_LEN = 1 + (PORTS_COUNT + 3) // 4
 
 # open+hmac-cmd signed writes: command ‖ counter(8 B LE) ‖ HMAC-SHA256(secret, command‖counter)[:16].

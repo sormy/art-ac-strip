@@ -220,6 +220,7 @@ Common failures:
 - **Select** `System power-on default` — _Off / On / Last state_; the policy that "Inherit" outlets
   follow.
 
-The outlet count is chosen during setup (default 6, max 8). Select values are read from the
+The outlet count is read from the strip (its `info` characteristic) once during setup and remembered
+on the config entry — no rebuild per strip, whatever the count. Select values are read from the
 `defaults` characteristic on first connect; power-on policy changes take effect on the next
 power-up, not immediately.

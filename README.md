@@ -74,10 +74,13 @@ USB-A, running a Tuya **CB2S** module that's begging to be evicted. It's the one
 open and documented end to end, so the wiring just works.
 
 Any **6-relay strip with one LED and one button** comes along quietly with minor tweaks — relay
-GPIOs in `firmware/main/pins.h`, relay/LED polarity in Kconfig/`led.c`. A different outlet count
-needs the firmware's `PORTS_COUNT` **and** matching `RELAY_GPIO[]`, plus the CLI's `PORTS_COUNT`
-(`cli/…/protocol.py`) — capped at 8, because the status byte is exactly one byte — no apologies.
-Details: [`docs/HARDWARE.md`](docs/HARDWARE.md).
+GPIOs in `firmware/main/pins.h`, relay/LED polarity in Kconfig/`led.c`. A different outlet count is a
+**firmware-only** change: set `CONFIG_APP_PORTS_COUNT` and map that many `RELAY_GPIO[]` pins. **Build
+the firmware once; the CLI and Home Assistant auto-adjust** — they read the count from the strip and
+need no rebuild. The default 6-of-8 build spends one status byte; the protocol scales to 255 outlets
+(above 16, state moves off the advert onto the connection), though the current firmware mask caps a
+build at 16 and >~8 physical relays need a GPIO expander. Details:
+[`docs/HARDWARE.md`](docs/HARDWARE.md) and [`docs/BLE.md`](docs/BLE.md#outlet-count--scaling).
 
 ## Quick start
 

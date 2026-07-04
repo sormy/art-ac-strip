@@ -443,6 +443,10 @@ the rest was pure split-machinery and is dropped.
 - [x] **Rename per-port policy "Inherit" → "System" — DONE 2026-07-04.** HASS `PORT_POLICY_OPTIONS`
   label + CLI keyword/TUI label + help/tests. Wire value 3 and the internal `INHERIT` enum / BLE.md
   spec name unchanged (protocol identity); only the user-facing label changed.
+- [ ] **CLI multi-device selection + RSSI.** When `scan` finds more than one strip: in a
+  non-interactive shell (no TTY) fail with a clear message to pick one by `--address` instead of
+  blocking on `input()`; interactively, list them with RSSI and let the user choose. Add `rssi` to
+  `ble_client.Found` (from `adv.rssi`) and show it in the picker.
 - [x] **HASS load mode — settled on read-initial + notify-changes.** Load reads the value (reliable on
   the always-bonded link), then subscribes for live changes; `LOAD_VIA_READ` toggle removed. Reads are
   safe here (bonding build is bonded once connected; open build is plaintext) — *except* the lost-bond

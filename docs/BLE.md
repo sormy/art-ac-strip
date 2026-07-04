@@ -3,8 +3,11 @@
 > Everything the strip does, it does over one small Bluetooth service. No cloud, no Wi-Fi, no app —
 > just a handful of characteristics and the three bytes that flip a relay.
 
-The outlet count **N** is a build constant (`CONFIG_APP_PORTS_COUNT`, 1–16, default 6), reported on
-the wire by [`info`](#info). All multi-byte fields are little-endian.
+The outlet count **N** is set at build time (`CONFIG_APP_PORTS_COUNT`, default 6) and reported on the
+wire by [`info`](#info); clients read it at connect and size fields off it, so one CLI/integration
+binary drives any strip with no rebuild. All multi-byte fields are little-endian. **This doc describes
+the common strip — ≤8 outlets, a one-byte status mask; [Outlet count & scaling](#outlet-count--scaling)
+covers what changes above 8** (up to the 255-outlet protocol ceiling).
 
 ## Discovery
 
@@ -13,8 +16,8 @@ BT MAC, lowercase hex), which doubles as the DIS Serial Number (`0x180A` → `0x
 
 The name rides the **primary advertisement** next to the manufacturer data, so **passive** scanners
 (Home Assistant, ESPHome proxies) find the strip by name with no scan-request round-trip. Budget:
-flags 3 + name 21 + mfg 7 = 31, exactly full. The status mask is 16-bit, which is why **16 outlets
-is the ceiling**.
+flags 3 + name 21 + mfg 6 = 30, a byte to spare (mfg = `FF FF` + mode + one status byte). Above 8
+outlets the status mask grows and eventually leaves the advert — see [Outlet count & scaling](#outlet-count--scaling).
 
 ## Services and characteristics
 
@@ -74,18 +77,57 @@ See [Security](#security-and-pairing).
 
 ## `info`
 
-Two bytes, read-only: `version | port_count` — `01 06` on a stock 6-outlet strip. Read it first: you
-need N to size the `power_on_policy` payload. The version byte is `1`; centrals can ignore it until
-a v2 contract diverges. Read post-connect (post-bond in `bonded`); it never changes, so there's no
-notify.
+Two bytes, read-only: `version | port_count` — `01 06` on a stock 6-outlet strip. `port_count` is a
+`uint8` (1..255). Read it first: N sizes the `status` and `power_on_policy` payloads. The version byte
+is `1`; centrals can ignore it until a v2 contract diverges. Read post-connect (post-bond in `bonded`);
+it never changes, so there's no notify.
+
+## Outlet count & scaling
+
+The sections above describe the common strip — **≤8 outlets, a one-byte status mask**. Beyond that,
+`port_count` is a `uint8`, so the protocol spans **1..255 outlets** and the payload widths grow with N:
+
+| field                          | width             | notes                                              |
+| ------------------------------ | ----------------- | -------------------------------------------------- |
+| `status` (read/notify/advert)  | `ceil(N/8)` B LE  | 1 B ≤8, 2 B 9–16, … 32 B for 255                   |
+| `power_on_policy`              | `1 + ceil(N/4)` B | 2 bits/outlet                                      |
+| `ALL_MASK` write               | fixed 2 B         | bulk mask reaches 16 outlets; use `PORT_*` above   |
+| port index (`PORT_*`)          | 1 B               | 0..254 (`0xFF` never a valid index)                |
+
+**Tiers** (by `CONFIG_APP_PORTS_COUNT`):
+
+| outlets | status | advert carries status?                    |
+| ------- | ------ | ----------------------------------------- |
+| 1–8     | 1 B    | yes — **default: 6 of 8**                 |
+| 9–16    | 2 B    | yes (advert budget full)                  |
+| 17–255  | 3–32 B | **no** — state comes over the connection  |
+
+- **Advert (≤16 outlets):** the mask still fits the 31-byte advert, so passive scanners track state.
+  Above 16 it's auto-dropped and the client reads state over the connection — it trusts advert status
+  only when the advert carries enough bytes for N.
+- **Bulk `ALL_MASK` (≤16 outlets):** the fixed 3-byte command frame holds a 16-bit mask. For more
+  outlets, switch them with `PORT_*` ops (the index reaches 255); bulk-set stays 16-bit.
+- **`0xFF` is safe everywhere:** port indices top out at `0xFE`, `port_count = 0xFF` is a valid count,
+  and the advert's `0xFFFF` company ID is a fixed prefix (the client's `manufacturer_data` key) — an
+  all-on status of `FF FF` never collides with it.
+
+**Config knobs:** `CONFIG_APP_PORTS_COUNT` sets N (and the status/policy widths).
+`CONFIG_APP_ADV_STATUS_BYTE` puts status in the advert — auto-disabled above 16 outlets.
+
+**One firmware build per outlet count; the CLI and Home Assistant auto-adjust** — they read N from
+`info` at connect and need no rebuild. Firmware-side limits gate growth: the port mask is `uint16_t`
+today, so builds above 16 fail to compile until it's widened toward the 255 ceiling, and driving more
+than the board's ~8 GPIOs needs a relay expander — a **one-time firmware change**; the protocol and
+both clients are already universal.
 
 ## `ports`
 
 Reports outlet state and takes commands.
 
-### Read / notify — status (2 bytes)
+### Read / notify — status (1 byte)
 
-A 16-bit LE bitmask: **bit _n_ = outlet _n_ ON** (bits ≥ N always 0).
+An 8-bit LE bitmask: **bit _n_ = outlet _n_ ON** (bits ≥ N always 0). Strips with more than 8 outlets
+send a wider mask — see [Outlet count & scaling](#outlet-count--scaling).
 
 **Read for the current value, then subscribe (CCCD) for changes.** Don't depend on a value being
 pushed _on_ subscribe: on a bonded reconnect the stack restores the persisted CCCD, so the central's
@@ -103,7 +145,7 @@ advert, so a passive scanner tracks it without connecting.
 
 `op | a | b`. Names read as **scope + action**: `PORT_*` hit one outlet (`a` = index), `ALL_*` hit
 every outlet. `ALL_MASK` is the only one carrying data — `a ‖ b` is a 16-bit LE mask, so a single
-3-byte command still addresses all 16.
+3-byte command sets every outlet.
 
 | op   | name        | a           | b           | effect                        |
 | ---- | ----------- | ----------- | ----------- | ----------------------------- |
@@ -166,18 +208,19 @@ the flash, so a hard power cut can lose up to that last window.
 
 ## Advertising manufacturer data
 
-`FF FF <mode> [<status_lo> <status_hi>]`:
+`FF FF <mode> [<status>]`:
 
 | Field      | Meaning                                                          |
 | ---------- | ---------------------------------------------------------------- |
 | `FF FF`    | `0xFFFF` "no registered company" test ID (we never paid the SIG) |
 | `<mode>`   | `1` = `bonded`, `0` = open / open+hmac-cmd. Always present.          |
-| `<status>` | 16-bit LE outlet bitmask, same as the `ports` read               |
+| `<status>` | one-byte LE outlet bitmask, same as the `ports` read             |
 
 The **mode** byte lets a passive scanner route bonding-vs-open _without connecting_ (no unbonded
 encrypted read to wedge). hmac isn't flagged — it's inferred from the `counter` characteristic at
-discovery. The status bytes appear only with `CONFIG_APP_ADV_STATUS_BYTE` (default), refreshed on
-every change — outlet state is public by design.
+discovery. The status byte appears only with `CONFIG_APP_ADV_STATUS_BYTE` (default), refreshed on every
+change — outlet state is public by design. (Above 8 outlets the status widens; above 16 it leaves the
+advert entirely — see [Outlet count & scaling](#outlet-count--scaling).)
 
 ## Security and pairing
 
