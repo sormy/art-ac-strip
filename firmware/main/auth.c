@@ -88,7 +88,9 @@ uint64_t auth_counter(void) {
 // Reserve the counter forward in NVS once it catches up to the persisted floor.
 static void commit_counter(void) {
     if (s_counter < s_counter_floor) return;
-    s_counter_floor = s_counter + COUNTER_RESERVE;
+    // Saturate: near UINT64_MAX the reserve-ahead would wrap the floor to a tiny value, rewinding the
+    // replay floor below what's been honoured — a reboot could then re-accept an already-used counter.
+    s_counter_floor = (s_counter > UINT64_MAX - COUNTER_RESERVE) ? UINT64_MAX : s_counter + COUNTER_RESERVE;
     if (nvs_set_u64(s_nvs, KEY_CTR, s_counter_floor) != ESP_OK || nvs_commit(s_nvs) != ESP_OK) {
         ESP_LOGE(TAG, "counter persist failed");
     }

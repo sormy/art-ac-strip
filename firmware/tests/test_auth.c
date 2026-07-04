@@ -164,6 +164,24 @@ static void test_counter_resumes_ahead_after_reinit(void) {
     TT_ASSERT_EQ(auth_check(CMD, sizeof CMD, floor, tag), AUTH_REPLAY);   // must exceed the floor
 }
 
+static void test_counter_reserve_saturates_near_max(void) {
+    nvs_stub_reset();
+    auth_init();
+    uint8_t secret[AUTH_SECRET_LEN];
+    make_secret(secret, 4);
+    auth_enroll(secret);
+
+    uint64_t high = UINT64_MAX - 5;                  // reserve-ahead would wrap without the saturate
+    uint8_t tag[AUTH_TAG_LEN];
+    sign(secret, CMD, sizeof CMD, high, tag);
+    TT_ASSERT_EQ(auth_check(CMD, sizeof CMD, high, tag), AUTH_OK);
+
+    TT_ASSERT_EQ(auth_init(), ESP_OK);               // reboot: the floor must not have wrapped down
+    TT_ASSERT(auth_counter() >= high);               // never rewinds below what was honoured
+    sign(secret, CMD, sizeof CMD, high, tag);
+    TT_ASSERT_EQ(auth_check(CMD, sizeof CMD, high, tag), AUTH_REPLAY);   // old counter still rejected
+}
+
 static void test_no_secrets_check_bad_sig(void) {
     nvs_stub_reset();
     auth_init();
@@ -182,5 +200,6 @@ TT_MAIN(
     TT_RUN(test_table_full_rejects);
     TT_RUN(test_secrets_persist_across_reinit);
     TT_RUN(test_counter_resumes_ahead_after_reinit);
+    TT_RUN(test_counter_reserve_saturates_near_max);
     TT_RUN(test_no_secrets_check_bad_sig);
 )
