@@ -112,7 +112,9 @@ async def _poll_status(device: StripDevice) -> None:
     rides a *changed* advert; HA delivers it instantly and de-dups the unchanged rebroadcasts — so
     "no advert callback lately" means "state unchanged", not "adverts gone", and holding a connection
     for status would needlessly pin the link. We fall back to a held subscription only when the strip's
-    adverts carry no status (`=n`, `advert_has_status is False`), healing the link on failure.
+    adverts carry no status (`=n`, `advert_has_status is False`), healing the link on failure. A command
+    connection already pulls + subscribes status too (the free train); this is the idle-time fallback that
+    re-opens the subscription for `=n` builds when nothing else has.
     """
     failing = False   # warn once per outage streak, not every tick
     while True:
