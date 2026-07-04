@@ -46,9 +46,16 @@ esp_err_t auth_init(void) {
     return ESP_OK;
 }
 
+// Don't leak the match position via timing: OR every byte, no early-out.
+static bool const_time_eq(const uint8_t *a, const uint8_t *b, size_t n) {
+    uint8_t diff = 0;
+    for (size_t i = 0; i < n; i++) diff |= (uint8_t)(a[i] ^ b[i]);
+    return diff == 0;
+}
+
 static bool already_have(const uint8_t secret[AUTH_SECRET_LEN]) {
     for (uint8_t i = 0; i < s_count; i++) {
-        if (memcmp(s_secrets[i], secret, AUTH_SECRET_LEN) == 0) return true;
+        if (const_time_eq(s_secrets[i], secret, AUTH_SECRET_LEN)) return true;   // per-byte const-time, like auth_check
     }
     return false;
 }
@@ -109,13 +116,6 @@ static int hmac_sha256(const uint8_t key[AUTH_SECRET_LEN],
     psa_status_t st = psa_mac_compute(id, HMAC_SHA256, msg, msg_len, out, 32, &olen);
     psa_destroy_key(id);
     return (st == PSA_SUCCESS && olen == 32) ? 0 : -1;
-}
-
-// Don't leak the match position via timing: OR every byte, no early-out.
-static bool const_time_eq(const uint8_t *a, const uint8_t *b, size_t n) {
-    uint8_t diff = 0;
-    for (size_t i = 0; i < n; i++) diff |= (uint8_t)(a[i] ^ b[i]);
-    return diff == 0;
 }
 
 auth_result_t auth_check(const uint8_t *cmd, size_t cmd_len,
