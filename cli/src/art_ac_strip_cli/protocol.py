@@ -12,8 +12,7 @@ import hmac
 from dataclasses import dataclass
 from enum import IntEnum
 
-PORTS_MAX = 255       # protocol ceiling: port_count is a u8
-ADV_STATUS_MAX = 16   # advert carries status only up to here; above it, read state over the connection
+PORTS_MAX = 255   # protocol ceiling: port_count is a u8
 
 # Custom service: base d05e0000-d055-4d05-e000-d055e6d055e6, slot byte selects the characteristic.
 SVC_UUID        = "d05e0001-d055-4d05-e000-d055e6d055e6"
@@ -114,34 +113,29 @@ def decode_info(buf: bytes) -> tuple[int, int]:
     return buf[0], buf[1]
 
 
-def _ports_cmd(op: PortOp, value: int, port_count: int) -> bytes:
-    """op + a ceil(N/8)-byte LE argument: the mask for ALL_MASK, the index in byte 0 for PORT_*."""
-    return bytes([op]) + value.to_bytes(status_len(port_count), "little")
-
-
 def encode_set_port(port: int, on: bool, port_count: int) -> bytes:
     _check_port(port, port_count)
-    return _ports_cmd(PortOp.PORT_ON if on else PortOp.PORT_OFF, port, port_count)
+    return bytes([PortOp.PORT_ON if on else PortOp.PORT_OFF, port])   # op + index
 
 
 def encode_toggle(port: int, port_count: int) -> bytes:
     _check_port(port, port_count)
-    return _ports_cmd(PortOp.PORT_TOGGLE, port, port_count)
+    return bytes([PortOp.PORT_TOGGLE, port])
 
 
 def encode_set_mask(mask: int, port_count: int) -> bytes:
     """ALL_MASK carries the mask as a ceil(N/8)-byte LE bitmask — reaches every outlet, 1..255."""
     if mask >> port_count:
         raise ValueError(f"mask 0x{mask:x} sets bits above outlet {port_count - 1}")
-    return _ports_cmd(PortOp.ALL_MASK, mask, port_count)
+    return bytes([PortOp.ALL_MASK]) + mask.to_bytes(status_len(port_count), "little")
 
 
-def encode_all_on(port_count: int) -> bytes:
-    return _ports_cmd(PortOp.ALL_ON, 0, port_count)
+def encode_all_on() -> bytes:
+    return bytes([PortOp.ALL_ON])   # op only — no argument
 
 
-def encode_all_off(port_count: int) -> bytes:
-    return _ports_cmd(PortOp.ALL_OFF, 0, port_count)
+def encode_all_off() -> bytes:
+    return bytes([PortOp.ALL_OFF])
 
 
 def decode_status(buf: bytes) -> int:

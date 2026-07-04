@@ -128,12 +128,12 @@ async def test_set_mask(strip, fake) -> None:
 
 async def test_all_on(strip, fake) -> None:
     await strip.all_on()
-    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_all_on(6), True)
+    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_all_on(), True)
 
 
 async def test_all_off(strip, fake) -> None:
     await strip.all_off()
-    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_all_off(6), True)
+    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_all_off(), True)
 
 
 async def test_write_policy(strip, fake) -> None:
@@ -357,7 +357,7 @@ async def test_connect_signs_writes_against_strip_counter(monkeypatch) -> None:
         await strip.all_on()
     writes = [w for w in created["client"].writes if w[0] == proto.CHR_PORTS]
     # signed envelope, counter resumes at strip + 1 = 42
-    assert writes and writes[0][1] == proto.sign_command(secret, 42, proto.encode_all_on(6))
+    assert writes and writes[0][1] == proto.sign_command(secret, 42, proto.encode_all_on())
 
 
 async def test_connect_writes_bare_when_no_counter_char(monkeypatch) -> None:
@@ -366,7 +366,7 @@ async def test_connect_writes_bare_when_no_counter_char(monkeypatch) -> None:
     async with ble_client.connect("AA", bytes(32)) as strip:   # bonding/open strip: nothing to sign
         await strip.all_off()
     writes = [w for w in created["client"].writes if w[0] == proto.CHR_PORTS]
-    assert writes and writes[0][1] == proto.encode_all_off(6)   # bare command, no envelope
+    assert writes and writes[0][1] == proto.encode_all_off()   # bare command, no envelope
 
 
 async def test_connect_require_auth_without_secret_raises(monkeypatch) -> None:

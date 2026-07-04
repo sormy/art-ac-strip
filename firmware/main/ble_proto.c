@@ -4,23 +4,26 @@
 
 ble_proto_decode_err_t ble_proto_decode_ports_cmd(
     const uint8_t *buf, size_t len, ble_proto_ports_cmd_t *out) {
-    if (len != BLE_PROTO_PORTS_CMD_LEN) return BLE_PROTO_DECODE_BAD_LENGTH;
+    if (len < 1) return BLE_PROTO_DECODE_BAD_LENGTH;
     uint8_t op = buf[0];
     out->arg   = 0;
     out->value = port_mask_zero();
     switch (op) {
     case BLE_PROTO_OP_ALL_MASK:
+        if (len != 1u + BLE_PROTO_STATUS_LEN) return BLE_PROTO_DECODE_BAD_LENGTH;
         memcpy(out->value.b, &buf[1], BLE_PROTO_STATUS_LEN);   // ceil(N/8) LE mask
         if (!port_mask_within_n(&out->value)) return BLE_PROTO_DECODE_BAD_VALUE;
         break;
     case BLE_PROTO_OP_PORT_ON:
     case BLE_PROTO_OP_PORT_OFF:
     case BLE_PROTO_OP_PORT_TOGGLE:
+        if (len != 2) return BLE_PROTO_DECODE_BAD_LENGTH;   // op + index
         if (buf[1] >= PORTS_COUNT) return BLE_PROTO_DECODE_BAD_PORT;
         out->arg = buf[1];
         break;
     case BLE_PROTO_OP_ALL_ON:
     case BLE_PROTO_OP_ALL_OFF:
+        if (len != 1) return BLE_PROTO_DECODE_BAD_LENGTH;   // op only
         break;
     default:
         return BLE_PROTO_DECODE_BAD_OP;

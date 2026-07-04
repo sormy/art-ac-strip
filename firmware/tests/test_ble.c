@@ -258,11 +258,11 @@ static void test_ports_write_port_on_off_dispatches(void) {
 static void test_ports_write_toggle_and_all(void) {
     reset_world();
     uint8_t tg[2]  = {BLE_PROTO_OP_PORT_TOGGLE, 2};
-    uint8_t on[2]  = {BLE_PROTO_OP_ALL_ON, 0};
-    uint8_t off[2] = {BLE_PROTO_OP_ALL_OFF, 0};
+    uint8_t on[1]  = {BLE_PROTO_OP_ALL_ON};    // op only
+    uint8_t off[1] = {BLE_PROTO_OP_ALL_OFF};
     TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, tg,  2, NULL), 0);
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, on,  2, NULL), 0);
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, off, 2, NULL), 0);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, on,  1, NULL), 0);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, off, 1, NULL), 0);
     TT_ASSERT_EQ(g_fake_ports_toggle_calls, 1);
     TT_ASSERT_EQ(g_fake_ports_all_on_calls, 1);
     TT_ASSERT_EQ(g_fake_ports_all_off_calls, 1);
@@ -271,7 +271,7 @@ static void test_ports_write_toggle_and_all(void) {
 
 static void test_ports_write_bad_length(void) {
     reset_world();
-    uint8_t buf[2] = {BLE_PROTO_OP_ALL_ON, 0};
+    uint8_t buf[2] = {BLE_PROTO_OP_PORT_ON, 0};   // PORT_* wants 2 bytes; 1 is too short
     TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 1, NULL),
                  BLE_PROTO_ATT_INVALID_LEN);
 }

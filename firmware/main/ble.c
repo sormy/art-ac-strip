@@ -462,7 +462,7 @@ static int ports_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *c
     }
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
 
-    uint8_t buf[BLE_PROTO_PORTS_CMD_LEN + SIGNED_OVERHEAD];
+    uint8_t buf[BLE_PROTO_PORTS_CMD_MAX + SIGNED_OVERHEAD];
     uint16_t len = 0;
     if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) {
         ESP_LOGW(TAG, "ports oversized write");

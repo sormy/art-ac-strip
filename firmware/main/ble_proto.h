@@ -15,7 +15,9 @@
 #define BLE_PROTO_VERSION       1u                                  // contract version (info byte 0)
 #define BLE_PROTO_INFO_LEN      2u                                  // [version][port_count]
 #define BLE_PROTO_STATUS_LEN    PORTS_MASK_BYTES                    // ceil(N/8) LE mask, no padding
-#define BLE_PROTO_PORTS_CMD_LEN (1u + BLE_PROTO_STATUS_LEN)         // op | ceil(N/8)-byte arg (mask or index)
+// Ports command length is per-op: ALL_ON/OFF = 1 (op only), PORT_* = 2 (op + index),
+// ALL_MASK = 1 + ceil(N/8) (op + mask). This is the widest, so it sizes the receive buffer.
+#define BLE_PROTO_PORTS_CMD_MAX (1u + BLE_PROTO_STATUS_LEN)
 #define BLE_PROTO_POLICY_PACKED (((unsigned)PORTS_COUNT + 3u) / 4u) // ceil(N/4), 2 bits/port
 #define BLE_PROTO_POLICY_LEN    (1u + BLE_PROTO_POLICY_PACKED)      // [system_policy][packed per-port]
 

@@ -185,10 +185,10 @@ class StripClient:
         await self._write_ports(proto.encode_set_mask(mask, self.port_count))
 
     async def all_on(self) -> None:
-        await self._write_ports(proto.encode_all_on(self.port_count))
+        await self._write_ports(proto.encode_all_on())
 
     async def all_off(self) -> None:
-        await self._write_ports(proto.encode_all_off(self.port_count))
+        await self._write_ports(proto.encode_all_off())
 
     async def write_policy(self, policy: proto.PowerOnPolicy) -> None:
         await self._write_cmd(proto.CHR_POLICY, proto.encode_policy(policy))

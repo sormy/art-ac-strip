@@ -105,32 +105,30 @@ advert, so a passive scanner tracks it without connecting.
 > BlueZ/Linux (`ReadValue` retries pairing forever — BlueZ #21). This strip never exposes that
 > combination, so read freely; just never read an encrypted char before the link is bonded.
 
-### Write — command (2 bytes)
+### Write — command (1–2 bytes)
 
-`op | arg`: a one-byte opcode and a one-byte argument. Names read as **scope + action**: `PORT_*` hit
-one outlet (`arg` = index), `ALL_*` hit every outlet. `ALL_MASK` carries the outlet bitmask in `arg`;
-the other ops ignore it.
+`op` then an argument sized to the op — a per-outlet flip is 2 bytes, a bulk on/off just 1. Names read
+as **scope + action**: `PORT_*` hit one outlet, `ALL_*` hit every outlet.
 
-| op   | name        | arg         | effect                        |
-| ---- | ----------- | ----------- | ----------------------------- |
-| 0x01 | ALL_MASK    | outlet mask | set all outlets from the mask |
-| 0x02 | PORT_ON     | port 0..N-1 | turn one outlet on            |
-| 0x03 | PORT_OFF    | port 0..N-1 | turn one outlet off           |
-| 0x04 | PORT_TOGGLE | port 0..N-1 | flip one outlet               |
-| 0x05 | ALL_ON      | —           | all on                        |
-| 0x06 | ALL_OFF     | —           | all off                       |
+| op   | name        | argument    | bytes         | effect                        |
+| ---- | ----------- | ----------- | ------------- | ----------------------------- |
+| 0x01 | ALL_MASK    | outlet mask | 1 + ceil(N/8) | set all outlets from the mask |
+| 0x02 | PORT_ON     | port 0..N-1 | 2             | turn one outlet on            |
+| 0x03 | PORT_OFF    | port 0..N-1 | 2             | turn one outlet off           |
+| 0x04 | PORT_TOGGLE | port 0..N-1 | 2             | flip one outlet               |
+| 0x05 | ALL_ON      | —           | 1             | all on                        |
+| 0x06 | ALL_OFF     | —           | 1             | all off                       |
 
 ```
 02 03   # outlet 3 on
 04 00   # toggle outlet 0
 01 05   # mask 0x05 → outlets 0 and 2 on, rest off
-06 00   # all off
+06      # all off
 ```
 
-The `arg` grows with the outlet count (`ceil(N/8)` bytes), so the command is `1 + ceil(N/8)` bytes —
-2 for the default ≤8-outlet strip; [Outlet count & scaling](#outlet-count--scaling) covers wider ones.
-In `open+hmac-cmd` the command is the inner payload of a [signed write](#openhmac-cmd-signed-writes);
-otherwise it goes bare.
+Only `ALL_MASK` grows with the outlet count (its mask is `ceil(N/8)` bytes) — the index and the bulk
+ops are fixed-width; see [Outlet count & scaling](#outlet-count--scaling). In `open+hmac-cmd` the command
+is the inner payload of a [signed write](#openhmac-cmd-signed-writes); otherwise it goes bare.
 
 The parser is a pedant — a bad command is rejected whole, never clamped, never half-applied:
 
@@ -354,16 +352,16 @@ revision? That table's the one place to fix it.
 
 ## Outlet count & scaling
 
-Everything above describes the common strip — **≤8 outlets**, a one-byte status mask and a two-byte
-command. Beyond that, `port_count` is a `uint8`, so the protocol spans **1..255 outlets** and the
-widths grow with N:
+Everything above describes the common strip — **≤8 outlets**, a one-byte status mask and 1–2-byte
+commands. Beyond that, `port_count` is a `uint8`, so the protocol spans **1..255 outlets** and only the
+mask-bearing widths grow with N:
 
-| field                         | width             | notes                               |
-| ----------------------------- | ----------------- | ----------------------------------- |
-| `status` (read/notify/advert) | `ceil(N/8)` B LE  | 1 B ≤8, 2 B 9–16, … 32 B for 255    |
-| `ports` command               | `1 + ceil(N/8)` B | op + a mask/index argument          |
-| `power_on_policy`             | `1 + ceil(N/4)` B | 2 bits/outlet                       |
-| port index (`PORT_*`)         | 1 B               | 0..254 (`0xFF` never a valid index) |
+| field                         | width             | notes                                    |
+| ----------------------------- | ----------------- | ---------------------------------------- |
+| `status` (read/notify/advert) | `ceil(N/8)` B LE  | 1 B ≤8, 2 B 9–16, … 32 B for 255         |
+| `ALL_MASK` command            | `1 + ceil(N/8)` B | the only command that grows              |
+| `PORT_*` / `ALL_ON`/`ALL_OFF` | 2 B / 1 B         | fixed; index is one byte (0..254)        |
+| `power_on_policy`             | `1 + ceil(N/4)` B | 2 bits/outlet                            |
 
 **Tiers** (by `CONFIG_APP_PORTS_COUNT`):
 

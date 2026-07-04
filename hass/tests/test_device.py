@@ -197,13 +197,13 @@ async def test_toggle_payload(dev, fake_connect) -> None:
 async def test_all_on_payload(dev, fake_connect) -> None:
     fake_connect(0x3F)
     await dev.all_on()
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_ON, 0])
+    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_ON])
 
 
 async def test_all_off_payload(dev, fake_connect) -> None:
     fake_connect(0)
     await dev.all_off()
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_OFF, 0])
+    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_OFF])
 
 
 def test_port_count_unknown_until_set() -> None:

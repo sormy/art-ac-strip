@@ -46,8 +46,8 @@ def test_encode_set_mask_reaches_all_outlets() -> None:
 
 
 def test_encode_all_on_off() -> None:
-    assert p.encode_all_on(N) == bytes([0x05, 0])
-    assert p.encode_all_off(N) == bytes([0x06, 0])
+    assert p.encode_all_on() == bytes([0x05])
+    assert p.encode_all_off() == bytes([0x06])
 
 
 def test_decode_status_is_length_driven() -> None:
