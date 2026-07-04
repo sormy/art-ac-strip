@@ -26,15 +26,35 @@ clients. What gets in persists across reboots; a factory reset is the great forg
 
 ## `bonded` (default)
 
-> The textbook answer. The textbook had not met Home Assistant's Bluetooth proxies, a Linux BLE
-> adapter on bargain-bin firmware, a Mac that picks a fresh address for every reconnect, or an
-> Espressif controller that can't resolve the swap.
+> The textbook answer. The textbook ends where the fun begins: keys that look saved tonight and
+> are strangers by morning; a jilted client knocking three times a second, forever; an OS that
+> tidies away subscriptions behind your back; a spec that bills a flash write for every promise the
+> server must remember.
 
 Control needs an encrypted link, so the stack turns away any unbonded peer. The **default**, the
 strongest mode, and the only one with confidentiality (LE Secure Connections, Just Works — no MITM
 protection, since a strip has no screen for a passkey). Home Assistant pairs it natively (the
 integration includes a Just-Works agent) and drives it reliably. The one trade is host-side: a bond
 lives on one controller and can't roam, so for a strip that moves between adapters, bond each one.
+
+Why bonding is the hard mode — anywhere, not just under Home Assistant:
+
+- **A bond is distributed state with no repair protocol.** Both sides hold keys that must agree
+  forever, yet either side can forget alone (factory reset, "Forget device", pool eviction). The
+  spec has no "your key is stale" message, so a half-bond never fails cleanly — it shows up as
+  auth-failure reconnect storms, surprise re-pair prompts, or a client that encrypts happily while
+  the strip refuses everything.
+- **It drags a database into the firmware.** The server must persist keys, identity (IRK), and
+  per-client subscription state (CCCD/CSFC) across reboots — so the peripheral inherits pools,
+  sizing, eviction policy, flash wear, and a failure mode where a *full* store silently declines to
+  save the bond it just made.
+- **Identity is a moving target.** Privacy-minded centrals (iOS, Android) rotate their address;
+  resolving a rotation back to a bond needs the IRK exchanged at pairing *and* controller-side
+  resolution enabled. Miss either and a known phone is a stranger every morning.
+- **Every client stack has opinions.** macOS multiplexes one link across apps and unsubscribes on
+  an exiting app's behalf; BlueZ auto-reconnects anything marked trusted and wedges forever reading
+  an encrypted characteristic over an unbonded link; and whether a returning peer *restores* or
+  *re-pairs* depends on which side remembers what.
 
 And if this mode gives you grief — don't grind on it: `open+hmac` exists for exactly this reason.
 
