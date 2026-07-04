@@ -10,12 +10,13 @@ the whole transfer on a dropped link. Each retry re-BEGINs, which re-erases the 
 strip only stages/boots inside END after validating the whole image — so a failed attempt never
 touches the running firmware and retrying is always safe.
 
-Works in all three security modes: `open` (bare writes), `bonded` (over the already-bonded encrypted
-link — pair once first with your OS/HA/CLI), and `open+hmac` (every OTA write is signed with the
-rolling counter). The hmac key comes from `--key HEX` or a gitignored `firmware/.ota-key`; if the
-strip is in pairing mode (button held, window breathing) the key is enrolled first, so a fresh or
-factory-reset strip can be brought up over the air. Wire format mirrors docs/BLE.md; kept
-self-contained so the firmware repo ships its own updater after the monorepo split.
+Its one job is to write the update; it does NOT probe the strip's security mode or police the
+contract (that's the CLI's job). Provide a key — `--key HEX` or a gitignored `firmware/.ota-key` — and
+every OTA write is signed with the rolling counter (open+hmac); omit it and writes go bare (open, or
+an already-bonded encrypted link — pair once first with your OS/HA/CLI). When a key is given and the
+strip is in pairing mode, the key is offered to enrollment first, so a fresh or factory-reset
+open+hmac strip can be brought up over the air. Wire format mirrors docs/BLE.md; kept self-contained
+so the firmware repo ships its own updater after the monorepo split.
 
     uv run --script tools/ota.py <image.bin> [--address AA:BB:..] [--key HEX]
 """
@@ -44,15 +45,10 @@ NAME_PREFIX = "art-ac-strip"
 KEY_FILE = Path(__file__).resolve().parent.parent / ".ota-key"   # firmware/.ota-key (gitignored)
 
 OP_BEGIN, OP_END, OP_REBOOT = 0x01, 0x02, 0x04
-SECRET_LEN, COUNTER_LEN, AUTH_TAG_LEN = 32, 8, 16
+COUNTER_LEN, AUTH_TAG_LEN = 8, 16
 
 ATTEMPTS = 10
 RETRY_SLEEP_SEC = 2.0
-_AUTH_MARKERS = ("authenticat", "authoriz", "encryption")   # ATT refusal → fatal, retrying won't help
-
-
-class NotAuthorized(RuntimeError):
-    """The strip refused the write — bonded strip not paired, or wrong/absent open+hmac key."""
 
 
 def _sign(secret: bytes, counter: int, command: bytes) -> bytes:
@@ -60,47 +56,38 @@ def _sign(secret: bytes, counter: int, command: bytes) -> bytes:
     return body + hmac.new(secret, body, hashlib.sha256).digest()[:AUTH_TAG_LEN]
 
 
-def _is_auth_error(e: BaseException) -> bool:
-    s = str(e).lower()
-    return any(m in s for m in _AUTH_MARKERS)
-
-
 def _load_secret(key_arg: str | None) -> bytes | None:
-    """The open+hmac key from --key, else the gitignored firmware/.ota-key, else None (open/bonded)."""
+    """The signing key from --key, else the gitignored firmware/.ota-key, else None (write bare)."""
     hexkey, source = key_arg, "--key"
     if not hexkey and KEY_FILE.is_file():
         hexkey, source = KEY_FILE.read_text().strip(), str(KEY_FILE)
     if not hexkey:
         return None
     try:
-        secret = bytes.fromhex(hexkey)
+        return bytes.fromhex(hexkey)
     except ValueError:
         raise SystemExit(f"error: key in {source} is not valid hex")
-    if len(secret) != SECRET_LEN:
-        raise SystemExit(f"error: key in {source} must be {SECRET_LEN} bytes "
-                         f"({SECRET_LEN * 2} hex chars), got {len(secret)}")
-    return secret
 
 
-async def _enroll_if_window_open(client: BleakClient, secret: bytes) -> None:
-    """Best-effort enroll so a strip you just put in pairing mode accepts this key before the OTA.
+async def _enroll(client: BleakClient, secret: bytes) -> None:
+    """Best-effort offer the key to enrollment, so a strip you just put in pairing mode accepts it.
 
-    Sticks only while the enrollment window is open (re-enrolling a known key is a firmware no-op); with
-    the window shut the strip refuses and we proceed assuming the key is already enrolled — the signed
-    writes prove it either way.
+    Sticks only while the enrollment window is open (re-enrolling a known key is a firmware no-op);
+    otherwise the strip refuses and we carry on — the signed writes below prove the key either way.
     """
     try:
         await client.write_gatt_char(CHR_ENROLL, secret, response=True)
         print("  enrolled key (pairing window open)", file=sys.stderr)
-    except Exception:   # noqa: BLE001 — window shut → already-enrolled, or unreachable; OTA will surface it
+    except Exception:   # noqa: BLE001 — window shut / no such char; not our call to judge, OTA will tell
         pass
 
 
 class _Signer:
-    """Confirmed writes, signed against the rolling counter when a secret is set (open+hmac).
+    """Confirmed writes, signed against the rolling counter when a key is set — else written bare.
 
-    On a counter rejection (strip rebooted, or another client advanced it) resync from the strip and
-    retry once — the envelope is replay-protected, so a retry is safe.
+    Signing hinges only on whether a key was given, not on any probe of the strip. On a counter
+    rejection (strip rebooted, or another client advanced it) resync from the strip and retry once —
+    the envelope is replay-protected, so a retry is safe.
     """
 
     def __init__(self, client: BleakClient, secret: bytes | None, counter: int) -> None:
@@ -114,29 +101,20 @@ class _Signer:
 
     async def write(self, char: str, command: bytes) -> None:
         if self._secret is None:
-            await self._raw(char, command)
+            await self._c.write_gatt_char(char, command, response=True)
             return
         try:
-            await self._raw(char, self._wrap(command))
+            await self._c.write_gatt_char(char, self._wrap(command), response=True)
         except BleakError:
             raw = await self._c.read_gatt_char(CHR_COUNTER)
             self._counter = int.from_bytes(bytes(raw), "little") + 1
-            await self._raw(char, self._wrap(command))
+            await self._c.write_gatt_char(char, self._wrap(command), response=True)
 
     def _wrap(self, command: bytes) -> bytes:
         assert self._secret is not None
         payload = _sign(self._secret, self._counter, command)
         self._counter += 1
         return payload
-
-    async def _raw(self, char: str, data: bytes) -> None:
-        try:
-            await self._c.write_gatt_char(char, data, response=True)
-        except Exception as e:   # noqa: BLE001 — translate auth refusal, re-raise transport errors
-            if _is_auth_error(e):
-                raise NotAuthorized("strip refused the write — pair it (bonded) or pass the right "
-                                    "--key (open+hmac)") from e
-            raise
 
 
 async def _stream(signer: _Signer, client: BleakClient, image: bytes,
@@ -163,15 +141,12 @@ async def _push_once(address: str, image: bytes, secret: bytes | None,
     client = BleakClient(address, disconnected_callback=lambda _c: loop.call_soon_threadsafe(dropped.set))
     await client.connect()
     try:
-        hmac_strip = client.services.get_characteristic(CHR_COUNTER) is not None
-        if hmac_strip and secret is None:
-            raise NotAuthorized(f"this strip is open+hmac — pass --key HEX or put the key in "
-                                f"{KEY_FILE.name} (the enrolled 32-byte secret)")
         counter = 0
-        if hmac_strip and secret is not None:
-            await _enroll_if_window_open(client, secret)   # a strip in pairing mode gets the key; else no-op
-            counter = int.from_bytes(bytes(await client.read_gatt_char(CHR_COUNTER)), "little") + 1
-        signer = _Signer(client, secret if hmac_strip else None, counter)
+        if secret is not None:
+            await _enroll(client, secret)   # a strip in pairing mode records the key; a no-op otherwise
+            with contextlib.suppress(Exception):   # seed the counter if the char is there; _Signer resyncs if not
+                counter = int.from_bytes(bytes(await client.read_gatt_char(CHR_COUNTER)), "little") + 1
+        signer = _Signer(client, secret, counter)
         await _stream(signer, client, image, progress)
         # Reboot via a *confirmed* write: a write-without-response gets dropped in the post-transfer
         # congestion, leaving the strip on the old image. The strip resets before it can ACK, so both
@@ -221,10 +196,7 @@ async def _run(args: argparse.Namespace) -> int:
             done = "rebooting into the new image" if rebooted else "power-cycle to boot the new image"
             print(f"\n  staged & validated — {done}", file=sys.stderr)
             return 0
-        except NotAuthorized as e:
-            print(f"\nerror: {e}", file=sys.stderr)   # deterministic — retrying won't help
-            return 2
-        except Exception as e:   # noqa: BLE001 — a dropped link mid-transfer; re-BEGIN is safe
+        except Exception as e:   # noqa: BLE001 — a dropped link (or a refused write) mid-transfer; re-BEGIN is safe
             if attempt == ATTEMPTS:
                 print(f"\nerror: OTA failed after {attempt} attempts: {e}", file=sys.stderr)
                 return 1
@@ -237,8 +209,8 @@ def main() -> int:
     p = argparse.ArgumentParser(description="Push a firmware .bin to an art-ac-strip over BLE.")
     p.add_argument("image", help="firmware image (.bin)")
     p.add_argument("-a", "--address", help="strip BLE address (default: scan for the only one in range)")
-    p.add_argument("--key", help="open+hmac secret as 64 hex chars "
-                                 "(default: read firmware/.ota-key; omit for open / bonded)")
+    p.add_argument("--key", help="signing key as 64 hex chars "
+                                 "(default: read firmware/.ota-key; omit to write bare)")
     args = p.parse_args()
     if not Path(args.image).is_file():
         raise SystemExit(f"error: no such image: {args.image}")
