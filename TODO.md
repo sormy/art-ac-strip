@@ -179,7 +179,8 @@ The items below are the gaps found, most-severe first.
   stack. The default `bonded` build has only `buf[512]` (no auth), so it's lower but still notable.
   Measure `uxTaskGetStackHighWaterMark` during an `open+hmac` OTA; move those buffers to static/heap
   or bump the stack.
-- [ ] **(Doc/code gap) `debug` char specced but unbuilt.** `docs/BLE.md` fully documents slot `0A`
+- [x] **(BUILT 2026-07-04 to the BLE.md spec — see the backlog item.) `debug` char specced but
+  unbuilt.** `docs/BLE.md` fully documents slot `0A`
   + `CONFIG_APP_BLE_DEBUG` (notify state line + write-to-drive), but neither the characteristic nor
   the Kconfig exists yet. Build it (see "Debug stub characteristic" in the backlog) or mark the doc
   section as planned so a client reading `BLE.md` doesn't expect slot `0A`.
@@ -302,7 +303,15 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   8 cases).
 - [x] **OTA both profiles — done.** `make ota` follows the profile like `flash` (`release ota` for
   release).
-- [ ] **Debug stub characteristic (debug-only).** Write-to-trigger char to inject test events head-less:
+- [x] **Debug stub characteristic — BUILT (2026-07-04) to the BLE.md spec.** Slot `0A`,
+  `CONFIG_APP_BLE_DEBUG` (on in debug profile; verified absent from the release BINARY via strings).
+  Notify = state line `led=… window=… bonds=N conns=N`, pushed on subscribe (deferred-initial path)
+  and on every change: `refresh_led` hook for conns/window/ota/fault + a new `led_set_observer`
+  (led.c fires on resolved-pattern change) for button-task armed transitions; deduped against the
+  last-sent line so blink frames stay silent. Write = `button <1..60000 ms>` → `button_inject_hold`
+  (real debounce + gesture SM over real time) or `reboot`; anything else `WRITE_REQ_REJECTED`.
+  Open/unbonded by design. 10 new unit tests (ble/button/led). **Next:** the integration suite that
+  consumes it (backlog item below). Original spec:
   simulate a button press (open the pairing window) + report LED state over notify. Lets the integration
   suite drive button-gated paths. Compile out of release.
 - [ ] **End-to-end integration test suite (no manual steps).** Drives a real strip over BLE, asserts the

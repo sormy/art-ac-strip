@@ -29,4 +29,6 @@ void led_set_connected(bool any);
 void led_set_armed(led_arm_t arm);
 
 led_pattern_t led_current(void);          // the pattern now showing — for the debug observable / tests
+const char   *led_pattern_name(led_pattern_t p);            // stable token ("BREATHE") for the debug observable
+void          led_set_observer(void (*cb)(led_pattern_t));  // fires on every resolved-pattern change
 void          led_pattern_tick(void);     // advance the active pattern one step

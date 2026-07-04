@@ -54,10 +54,22 @@ static const char *gesture_name(button_gesture_t g) {
     }
 }
 
+#if CONFIG_APP_BLE_DEBUG
+static volatile int64_t s_inject_until_us;
+
+void button_inject_hold(uint32_t ms) {
+    s_inject_until_us = esp_timer_get_time() + (int64_t)ms * 1000;
+}
+
+static bool inject_pressed(void) { return esp_timer_get_time() < s_inject_until_us; }
+#else
+static bool inject_pressed(void) { return false; }
+#endif
+
 static void button_task(void *arg) {
     (void)arg;
     while (true) {
-        bool pressed = gpio_get_level(BOARD_BTN_USER) == BTN_PRESSED_LEVEL;
+        bool pressed = inject_pressed() || gpio_get_level(BOARD_BTN_USER) == BTN_PRESSED_LEVEL;
         button_gesture_t g = button_sm_feed(&s_sm, pressed, now_ms());
         if (g != BTN_NONE) {
             ESP_LOGI(TAG, "gesture %s", gesture_name(g));

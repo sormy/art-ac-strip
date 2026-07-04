@@ -1,6 +1,8 @@
 #include "tinytest.h"
 #include "led.h"
 
+#include <string.h>
+
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -145,6 +147,34 @@ static void test_scenario_ota_over_connection(void) {
 
 // ---- pattern rendering ----------------------------------------------------
 
+static led_pattern_t g_obs_last;
+static int           g_obs_calls;
+static void obs(led_pattern_t p) { g_obs_last = p; g_obs_calls++; }
+
+static void test_observer_fires_on_pattern_change_only(void) {
+    reset_world();
+    g_obs_calls = 0;
+    led_set_observer(obs);
+    led_set_connected(true);
+    TT_ASSERT_EQ(g_obs_calls, 1);
+    TT_ASSERT_EQ(g_obs_last, LED_SOLID);
+    led_set_connected(true);          // same resolved pattern → silent
+    TT_ASSERT_EQ(g_obs_calls, 1);
+    led_set_pairing(true);            // pairing outranks connected → BREATHE
+    TT_ASSERT_EQ(g_obs_calls, 2);
+    TT_ASSERT_EQ(g_obs_last, LED_BREATHE);
+    led_set_observer(NULL);
+}
+
+static void test_pattern_names_are_stable_tokens(void) {
+    TT_ASSERT(strcmp(led_pattern_name(LED_OFF), "OFF") == 0);
+    TT_ASSERT(strcmp(led_pattern_name(LED_SOLID), "SOLID") == 0);
+    TT_ASSERT(strcmp(led_pattern_name(LED_SLOW_BLINK), "BLINK_SLOW") == 0);
+    TT_ASSERT(strcmp(led_pattern_name(LED_FAST_BLINK), "BLINK_FAST") == 0);
+    TT_ASSERT(strcmp(led_pattern_name(LED_BREATHE), "BREATHE") == 0);
+    TT_ASSERT(strcmp(led_pattern_name(LED_DOUBLE_BLINK), "DOUBLE_BLINK") == 0);
+}
+
 static void test_off_is_dark(void) {
     reset_world();                       // reset leaves the indicator OFF
     led_pattern_tick();
@@ -228,6 +258,8 @@ TT_MAIN(
     TT_RUN(test_scenario_factory_hold_while_connected);
     TT_RUN(test_scenario_fault_latches_through_ota);
     TT_RUN(test_scenario_ota_over_connection);
+    TT_RUN(test_observer_fires_on_pattern_change_only);
+    TT_RUN(test_pattern_names_are_stable_tokens);
     TT_RUN(test_off_is_dark);
     TT_RUN(test_solid_is_full);
     TT_RUN(test_slow_blink_on_then_off);

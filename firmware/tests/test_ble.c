@@ -82,8 +82,17 @@ extern int g_stub_esp_restart_calls;
 
 enum { SVC_DIS = 0, SVC_CUSTOM = 1 };
 enum { CHR_DIS_SERIAL = 0, CHR_DIS_FW_REV = 1 };
-enum { CHR_PORTS = 0, CHR_POLICY = 1, CHR_OTA_CTRL = 2, CHR_OTA_DATA = 3, CHR_INFO = 4 };
-#define PORTS_ATTR_HANDLE 1   // only val_handle in the tree (ports NOTIFY)
+enum { CHR_PORTS = 0, CHR_POLICY = 1, CHR_OTA_CTRL = 2, CHR_OTA_DATA = 3, CHR_INFO = 4, CHR_DEBUG = 5 };
+#define PORTS_ATTR_HANDLE 1   // val_handles assigned in table order: ports, policy, debug
+#define DEBUG_ATTR_HANDLE 3
+
+// ble.c's debug char calls into button.c, which this test doesn't link — fake the injection.
+int      g_fake_button_inject_calls;
+uint32_t g_fake_button_inject_ms;
+void button_inject_hold(uint32_t ms) {
+    g_fake_button_inject_calls++;
+    g_fake_button_inject_ms = ms;
+}
 
 static const struct ble_gatt_chr_def *chr_at(int svc, int chr) {
     return &g_stub_registered_svcs[svc].characteristics[chr];
@@ -161,6 +170,8 @@ static void reset_world(void) {
     g_fake_ota_last_total = 0;
     g_fake_ota_last_write_len = 0;
     g_stub_esp_restart_calls = 0;
+    g_fake_button_inject_calls = 0;
+    g_fake_button_inject_ms = 0;
     ble_hs_cfg.store_write_cb = NULL;   // so ble_init re-inits the bond store each test
     ble_hs_cfg.store_status_cb = NULL;
     ble_hs_cfg.store_read_cb = NULL;
@@ -522,6 +533,75 @@ static void test_subscribe_sends_initial_value(void) {
     deliver_gap(&ev);                                    // subscribing schedules the deferred initial push
     TT_ASSERT_EQ(g_stub_notify_calls, 1);
     TT_ASSERT_EQ(g_stub_last_notify_len, BLE_PROTO_STATUS_LEN);
+}
+
+static void subscribe_debug(uint16_t h) {
+    struct ble_gap_event ev = { .type = BLE_GAP_EVENT_SUBSCRIBE,
+        .subscribe = { .conn_handle = h, .attr_handle = DEBUG_ATTR_HANDLE, .cur_notify = 1 } };
+    deliver_gap(&ev);
+}
+
+static const char *last_notify_str(void) {
+    static char s[256];
+    memcpy(s, g_stub_last_notify_data, g_stub_last_notify_len);
+    s[g_stub_last_notify_len] = '\0';
+    return s;
+}
+
+static void test_debug_subscribe_pushes_state_snapshot(void) {
+    reset_world();
+    connect_with_handle(10);
+    g_stub_notify_calls = 0;
+    subscribe_debug(10);
+    TT_ASSERT_EQ(g_stub_notify_calls, 1);                          // snapshot arrives on subscribe
+    TT_ASSERT(strstr(last_notify_str(), "led=SOLID") != NULL);
+    TT_ASSERT(strstr(last_notify_str(), "window=closed") != NULL);
+    TT_ASSERT(strstr(last_notify_str(), "conns=1") != NULL);
+}
+
+static void test_debug_unbonded_peer_may_subscribe(void) {
+    reset_world();
+    g_stub_conn_bonded = 0;                                        // open by design: tests watch bonding
+    connect_with_handle(10);
+    g_stub_notify_calls = 0;
+    subscribe_debug(10);
+    TT_ASSERT_EQ(g_stub_notify_calls, 1);
+}
+
+static void test_debug_notifies_on_window_change(void) {
+    reset_world();
+    connect_with_handle(10);
+    subscribe_debug(10);
+    g_stub_notify_calls = 0;
+    ble_enter_pairing_window();
+    TT_ASSERT_EQ(g_stub_notify_calls, 1);                          // one push per state change, deduped
+    TT_ASSERT(strstr(last_notify_str(), "led=BREATHE") != NULL);
+    TT_ASSERT(strstr(last_notify_str(), "window=open") != NULL);
+}
+
+static void test_debug_write_button_injects_hold(void) {
+    reset_world();
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "button 1500", 11, NULL), 0);
+    TT_ASSERT_EQ(g_fake_button_inject_calls, 1);
+    TT_ASSERT_EQ(g_fake_button_inject_ms, 1500u);
+}
+
+static void test_debug_write_reboot_restarts(void) {
+    reset_world();
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "reboot", 6, NULL), 0);
+    TT_ASSERT_EQ(g_stub_esp_restart_calls, 1);
+}
+
+static void test_debug_write_garbage_rejected(void) {
+    reset_world();
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "explode", 7, NULL),
+                 BLE_PROTO_ATT_REJECTED);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "button 0", 8, NULL),
+                 BLE_PROTO_ATT_REJECTED);                          // reject, don't clamp
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "button 999999", 13, NULL),
+                 BLE_PROTO_ATT_REJECTED);
+    TT_ASSERT_EQ(g_fake_button_inject_calls, 0);
+    TT_ASSERT_EQ(g_stub_esp_restart_calls, 0);
 }
 
 static void test_subscribe_before_connect_still_notifies(void) {
@@ -1096,6 +1176,12 @@ TT_MAIN(
     TT_RUN(test_event_no_notify_without_subscription);
     TT_RUN(test_event_notifies_subscriber);
     TT_RUN(test_subscribe_sends_initial_value);
+    TT_RUN(test_debug_subscribe_pushes_state_snapshot);
+    TT_RUN(test_debug_unbonded_peer_may_subscribe);
+    TT_RUN(test_debug_notifies_on_window_change);
+    TT_RUN(test_debug_write_button_injects_hold);
+    TT_RUN(test_debug_write_reboot_restarts);
+    TT_RUN(test_debug_write_garbage_rejected);
     TT_RUN(test_subscribe_before_connect_still_notifies);
     TT_RUN(test_unbonded_subscribe_gets_no_notify);
     TT_RUN(test_event_dropped_after_disconnect);

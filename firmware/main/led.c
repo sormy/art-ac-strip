@@ -75,8 +75,12 @@ static uint8_t double_blink_brightness(uint16_t tick) {
     return lit ? BRIGHTNESS_MAX : 0;
 }
 
+static void (*s_observer)(led_pattern_t);   // called from whichever task changed an input; no lock (single-core)
+
 static void set_pattern(led_pattern_t pattern) {
+    if (pattern == s_pattern) return;
     s_pattern = pattern;
+    if (s_observer) s_observer(pattern);
 }
 
 // One priority chain governs the whole indicator: fault first, then live button-hold feedback (it must
@@ -98,6 +102,20 @@ void led_set_connected(bool any)  { s_connected = any;  set_pattern(resolve()); 
 void led_set_armed(led_arm_t arm) { s_armed = arm;      set_pattern(resolve()); }
 
 led_pattern_t led_current(void) { return s_pattern; }
+
+const char *led_pattern_name(led_pattern_t p) {
+    switch (p) {
+    case LED_SOLID:        return "SOLID";
+    case LED_SLOW_BLINK:   return "BLINK_SLOW";
+    case LED_FAST_BLINK:   return "BLINK_FAST";
+    case LED_BREATHE:      return "BREATHE";
+    case LED_DOUBLE_BLINK: return "DOUBLE_BLINK";
+    case LED_OFF:
+    default:               return "OFF";
+    }
+}
+
+void led_set_observer(void (*cb)(led_pattern_t)) { s_observer = cb; }
 
 void led_pattern_tick(void) {
     if (s_pattern != s_applied) {

@@ -1,5 +1,7 @@
 #include "ble.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <esp_log.h>
@@ -25,6 +27,7 @@ extern void ble_store_config_init(void);
 
 #include "auth.h"
 #include "ble_proto.h"
+#include "button.h"
 #include "debug_log.h"
 #include "device_id.h"
 #include "led.h"
@@ -71,6 +74,9 @@ static const ble_uuid128_t UUID_INFO     = BLE_UUID128_INIT(UUID_BYTES(0x08, 0x0
 #if CONFIG_APP_BLE_LOGS
 static const ble_uuid128_t UUID_LOGS    = BLE_UUID128_INIT(UUID_BYTES(0x09, 0x00));   // notify: log stream
 #endif
+#if CONFIG_APP_BLE_DEBUG
+static const ble_uuid128_t UUID_DEBUG   = BLE_UUID128_INIT(UUID_BYTES(0x0A, 0x00));   // test hooks (BLE.md)
+#endif
 #if CONFIG_APP_BLE_HMAC_AUTH
 static const ble_uuid128_t UUID_COUNTER  = BLE_UUID128_INIT(UUID_BYTES(0x06, 0x00));   // read replay counter
 static const ble_uuid128_t UUID_ENROLL   = BLE_UUID128_INIT(UUID_BYTES(0x07, 0x00));   // write secret (window only)
@@ -93,6 +99,9 @@ typedef enum {
     SUB_POLICY,
 #if CONFIG_APP_BLE_LOGS
     SUB_LOGS,
+#endif
+#if CONFIG_APP_BLE_DEBUG
+    SUB_DEBUG,
 #endif
     SUB_COUNT,
 } subscription_id_t;
@@ -263,7 +272,73 @@ static void notify_subscribers(subscription_id_t sub, const uint8_t *data, size_
     }
 }
 
-// Current value of a notifiable characteristic into buf (>= BLE_PROTO_POLICY_LEN); returns length.
+// Largest value pushed at subscribe time: the policy blob or the debug state line.
+#define INITIAL_NOTIFY_MAX 64
+
+#if CONFIG_APP_BLE_DEBUG
+// The strip's observable state as one text line ("led=BREATHE window=open bonds=1 conns=1") — the
+// integration suite's oracle. Pushed on subscribe and on every change; see BLE.md `debug`.
+static size_t debug_encode_state(uint8_t *buf) {
+    int nbonds = 0;
+#if CONFIG_APP_BLE_SECURITY_BONDED
+    ble_addr_t peers[CONFIG_BT_NIMBLE_MAX_BONDS];
+    ble_store_util_bonded_peers(peers, &nbonds, CONFIG_BT_NIMBLE_MAX_BONDS);
+#endif
+    bool window = false;
+#if APP_BLE_ENROLLMENT_WINDOW
+    window = s_pairing_open;
+#endif
+    int n = snprintf((char *)buf, INITIAL_NOTIFY_MAX, "led=%s window=%s bonds=%d conns=%u",
+                     led_pattern_name(led_current()), window ? "open" : "closed",
+                     nbonds, (unsigned)connection_count());
+    if (n <= 0) return 0;
+    return (size_t)n < INITIAL_NOTIFY_MAX ? (size_t)n : INITIAL_NOTIFY_MAX - 1;
+}
+
+static char s_debug_last[INITIAL_NOTIFY_MAX];   // dedup so blink frames / no-op refreshes stay silent
+
+static void debug_notify_state(void) {
+    uint8_t buf[INITIAL_NOTIFY_MAX];
+    size_t n = debug_encode_state(buf);
+    if (n == 0 || strncmp((char *)buf, s_debug_last, sizeof s_debug_last - 1) == 0) return;
+    memcpy(s_debug_last, buf, n);
+    s_debug_last[n] = '\0';
+    notify_subscribers(SUB_DEBUG, buf, n);
+}
+
+// Armed-state transitions come from the button task via led.c, not through refresh_led.
+static void debug_on_led_change(led_pattern_t p) {
+    (void)p;
+    debug_notify_state();
+}
+
+static int debug_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
+    (void)ch; (void)ah; (void)arg;
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    char cmd[32];
+    uint16_t len = 0;
+    if (ble_hs_mbuf_to_flat(ctxt->om, cmd, sizeof cmd - 1, &len) != 0) return BLE_PROTO_ATT_INVALID_LEN;
+    cmd[len] = '\0';
+    if (strcmp(cmd, "reboot") == 0) {
+        ESP_LOGW(TAG, "debug: reboot");
+        esp_restart();
+        return 0;
+    }
+    if (strncmp(cmd, "button ", 7) == 0) {
+        char *end;
+        unsigned long ms = strtoul(cmd + 7, &end, 10);
+        if (*end == '\0' && ms >= 1 && ms <= 60000) {
+            ESP_LOGW(TAG, "debug: button %lums", ms);
+            button_inject_hold((uint32_t)ms);
+            return 0;
+        }
+    }
+    ESP_LOGW(TAG, "debug: rejected '%s'", cmd);
+    return BLE_PROTO_ATT_REJECTED;
+}
+#endif  // CONFIG_APP_BLE_DEBUG
+
+// Current value of a notifiable characteristic into buf (>= INITIAL_NOTIFY_MAX); returns length.
 static size_t encode_current(subscription_id_t sub, uint8_t *buf) {
     switch (sub) {
     case SUB_PORTS:  return ble_proto_encode_status(buf, ports_get_state());
@@ -272,6 +347,9 @@ static size_t encode_current(subscription_id_t sub, uint8_t *buf) {
         ports_get_policies(d);
         return ble_proto_encode_policy(buf, d, ports_get_system_policy());
     }
+#if CONFIG_APP_BLE_DEBUG
+    case SUB_DEBUG:  return debug_encode_state(buf);
+#endif
     default:         return 0;
     }
 }
@@ -279,7 +357,7 @@ static size_t encode_current(subscription_id_t sub, uint8_t *buf) {
 // Push the current value to one freshly-subscribed connection, so a subscriber gets state without a
 // read — the channel that replaces reads on encrypted characteristics (BlueZ wedges those unbonded).
 static void notify_initial(subscription_id_t sub, uint16_t conn) {
-    uint8_t buf[BLE_PROTO_POLICY_LEN];
+    uint8_t buf[INITIAL_NOTIFY_MAX];
     size_t n = encode_current(sub, buf);
     if (n == 0) return;
     struct os_mbuf *om = ble_hs_mbuf_from_flat(buf, n);
@@ -577,6 +655,10 @@ static const struct ble_gatt_chr_def s_custom_chrs[] = {
     { .uuid = &UUID_LOGS.u, .access_cb = logs_access,
       .flags = BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_LOGS] },
 #endif
+#if CONFIG_APP_BLE_DEBUG
+    { .uuid = &UUID_DEBUG.u, .access_cb = debug_access,
+      .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_DEBUG] },
+#endif
 #if CONFIG_APP_BLE_HMAC_AUTH
     { .uuid = &UUID_COUNTER.u, .access_cb = counter_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID_ENROLL.u,  .access_cb = enroll_access,  .flags = BLE_GATT_CHR_F_WRITE },
@@ -600,6 +682,9 @@ static void refresh_led(void) {
     led_set_pairing(s_pairing_open);
 #endif
     led_set_connected(connection_count() > 0);
+#if CONFIG_APP_BLE_DEBUG
+    debug_notify_state();   // every observable transition routes through here (conns/window/ota/fault)
+#endif
 }
 
 static void signal_fault(void) {
@@ -797,6 +882,9 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
             bool open_char = false;
 #if CONFIG_APP_BLE_LOGS
             open_char = (sub == SUB_LOGS);
+#endif
+#if CONFIG_APP_BLE_DEBUG
+            open_char = open_char || (sub == SUB_DEBUG);   // tests drive an unbonded strip through bonding
 #endif
             refused = wants && !open_char && !peer_is_bonded(event->subscribe.conn_handle);
             if (refused) wants = false;
@@ -1011,6 +1099,10 @@ esp_err_t ble_init(const char *device_name) {
 
     ble_npl_event_init(&s_initial_ev, send_initials_cb, NULL);
     ports_set_event_cb(on_ports_event);
+#if CONFIG_APP_BLE_DEBUG
+    s_debug_last[0] = '\0';
+    led_set_observer(debug_on_led_change);   // armed transitions arrive via led.c, not refresh_led
+#endif
 #if CONFIG_APP_BLE_LOGS
     debug_log_set_sink(logs_notify_sink);   // capture ring is already up from app_main; just wire delivery
 #endif

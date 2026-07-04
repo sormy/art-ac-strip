@@ -31,6 +31,7 @@ static void set_time_ms(uint32_t ms) { g_stub_esp_timer_us = (int64_t)ms * 1000;
 
 static void reset_world(void) {
     g_stub_xtaskcreate_fail = 0;
+    button_inject_hold(0);   // clear any injected hold from a previous test
     g_last_gesture = BTN_NONE;
     g_gesture_calls = 0;
     g_armed_pairing_seen = 0;
@@ -80,8 +81,19 @@ static void test_press_emits_press_start_to_disarm(void) {
     TT_ASSERT_EQ(g_last_gesture, BTN_PRESS_START);   // lets app.c clear a stale armed indicator
 }
 
+static void test_injected_hold_drives_real_gesture_sm(void) {
+    reset_world();
+    button_inject_hold(2500);                                  // no gpio involved
+    set_time_ms(0);    stub_run_last_task_iterations(2);       // debounced press via injection
+    set_time_ms(2000); stub_run_last_task_iterations(1);
+    TT_ASSERT_EQ(g_last_gesture, BTN_ARMED_PAIRING);           // crosses the pairing threshold live
+    set_time_ms(2600); stub_run_last_task_iterations(2);       // injection expired → release
+    TT_ASSERT_EQ(g_last_gesture, BTN_PAIRING);
+}
+
 TT_MAIN(
     TT_RUN(test_init_fails_when_task_create_fails);
+    TT_RUN(test_injected_hold_drives_real_gesture_sm);
     TT_RUN(test_press_emits_press_start_to_disarm);
     TT_RUN(test_quick_tap_emits_short_press);
     TT_RUN(test_medium_hold_arms_then_release_emits_pairing);

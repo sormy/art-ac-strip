@@ -31,11 +31,12 @@ the characteristics apart):
 | `enroll`          | 07   | write               | open+hmac secret enrollment (window only) |
 | `info`            | 08   | read                | contract version + outlet count           |
 | `logs`            | 09   | notify              | live log stream (debug builds)            |
+| `debug`           | 0A   | write, notify       | test hooks: state + drive (debug builds)  |
 | DIS serial #      | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                     |
 | DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
-`counter`/`enroll` exist only in the `open+hmac` build; `logs` only when `CONFIG_APP_BLE_LOGS` is
-set (on in the debug profile, off in release).
+`counter`/`enroll` exist only in the `open+hmac` build; `logs` (`CONFIG_APP_BLE_LOGS`) and `debug`
+(`CONFIG_APP_BLE_DEBUG`) only in the debug profile — both compiled out of release.
 
 **Access by mode.** Who may do what to each characteristic. "bond" = needs the persistent bonded
 (encrypted) link; "open" = no auth; "—" = operation unsupported.
@@ -48,6 +49,7 @@ set (on in the debug profile, off in release).
 | `info`                     | bond | —     | —      |
 | `ota_ctrl`, `ota_data`     | —    | bond  | —      |
 | `logs` (debug)             | —    | —     | open   |
+| `debug` (debug)            | —    | open  | open   |
 | DIS serial, DIS fw rev     | open | —     | —      |
 
 `open+hmac` — reads and notify are open; only writes are authenticated (HMAC). `open` is identical
@@ -61,6 +63,7 @@ but writes are unsigned (bench-only):
 | `counter`                  | open | —       | —      |
 | `enroll`                   | —    | window² | —      |
 | `logs` (debug)             | —    | —       | open   |
+| `debug` (debug)            | —    | open    | open   |
 | DIS serial, DIS fw rev     | open | —       | —      |
 
 ¹ HMAC-signed in `open+hmac`, unsigned in `open`. ² accepted only while the pairing window is open.
@@ -263,6 +266,63 @@ cracking the enclosure open. Diagnostic only, not part of the control contract.
 **Open by design, even in `bonded`.** `logs` is the one notify an unbonded peer may subscribe to —
 so you can connect _without_ bonding and watch the pairing handshake unfold (the carve-out is in the
 subscribe gate, not a leak). It exposes only log text, never outlet state or control.
+
+## `debug` (test hooks, debug builds)
+
+A headless instrumentation channel so the integration suite can **drive** the strip (inject a button
+press, force a reboot) and **watch** it (LED + bond state) without a finger on the button or a power
+switch. It's a focused twin of `logs`: the same **free-text UTF-8, notify-only** observe path — but
+carrying a structured state line instead of log text — plus a **write** to drive the strip. No read:
+a subscriber gets the current snapshot on subscribe (like `logs` flushes its backlog), then one per
+change. Present only with `CONFIG_APP_BLE_DEBUG` (debug profile); **compiled out of release entirely**,
+never advertised.
+
+> **This is a backdoor, on purpose.** Open + unencrypted, and its writes can open the pairing window
+> or factory-reset the strip. Safe only because it doesn't exist in a release image. Never ship it.
+> Like `logs`, it's open in every mode it's built into so a test can drive an _unbonded_ strip through
+> bonding.
+
+### Notify — state line
+
+A single space-separated `key=value` snapshot of the strip's observable state, pushed on subscribe and
+again on every change (not per blink/fade frame) — each a full snapshot:
+
+    led=BREATHE window=open bonds=1 conns=1
+
+| key      | values                                                                                  |
+| -------- | --------------------------------------------------------------------------------------- |
+| `led`    | `OFF` `SOLID` `BLINK_SLOW` `BLINK_FAST` `BREATHE` `DOUBLE_BLINK` — the resolved indicator (fault > OTA > pairing > connected > idle) |
+| `window` | `open` / `closed` — pairing window                                                      |
+| `bonds`  | count of stored bonds (0..N)                                                             |
+| `conns`  | current connection count                                                                |
+
+`led` is high-level on purpose — a raw duty stream would be a notify storm under `BREATHE`, and a test
+asserts _meaning_. New keys can be appended without breaking parsers. So a test opens the window and
+asserts `window=open led=BREATHE`; bonds and asserts `bonds=1`; reboots and asserts `bonds` held.
+
+### Write — command line
+
+A verb and its args, space-separated:
+
+| command       | effect                                                       |
+| ------------- | ------------------------------------------------------------ |
+| `button <ms>` | inject a button hold of `<ms>` ms through the real gesture SM |
+| `reboot`      | `esp_restart()` — imitate a power cycle                      |
+
+```
+button 1000    # hold 1 s  → opens the pairing window (if ≥ pairing threshold)
+button 60000   # hold 60 s → factory reset (≥ factory threshold)
+reboot         # power-cycle imitation
+```
+
+- **`button`** plays the hold out over **real time** through the actual gesture state machine, so the
+  LED steps through its armed states as each threshold passes (watch them on this char's notify). The
+  write returns at once; the hold runs asynchronously.
+- **`reboot`** restarts now (the link drops). Bonds and committed NVS survive — testing bond
+  persistence across "power loss"; anything still inside the last-state debounce window is lost, as a
+  real cut would.
+
+Unknown verb, unparseable args, or `button` outside 1–60000 ms → `WRITE_REQ_REJECTED` (0xFC).
 
 ## Connection limits
 
