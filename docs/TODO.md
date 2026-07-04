@@ -89,9 +89,14 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   without a re-pair** (2026-07-04). The definitive signal is a reconnect after an RPA rotation logging
   `enc_change bonded=1` with no fresh pairing. Caveat kept: a bonded **public** Mac re-pairing on
   reconnect is NOT an RPA problem — re-diagnose from the connect logs.
-- [?] **Re-verify pairing-window closure under a concurrent connection.** With one host holding an
-  active link, confirm closing the window (timeout / new bond / button) behaves correctly — no mis-close
-  or leak.
+- [ ] **REGRESSION (observed 2026-07-04): a fresh pairing after factory reset does NOT close the
+  window.** It stays breathing after a genuinely new bond. The window shuts only when `store_write`
+  persists a `sec` entry — `close_pairing_window("paired")` at `ble.c:1051-1054`, gated on
+  `s_bond_persisted`; on a post-reset fresh pair that persist isn't shutting it. Check: does the fresh
+  pair actually persist `OUR_SEC`/`PEER_SEC` (vs the client RESTORING with a kept LTK → no sec write →
+  no close), and is the persist skipped/failing? `test_new_bond_closes_pairing_window` covers the direct
+  persist→close, so the gap is in the real pairing/restore sequence it doesn't model. Also re-verify
+  closure under a concurrent connection (timeout / new bond / button) — no mis-close or leak.
 - [?] **Pairing window no longer closes on a bonded reconnect — only a NEW bond closes it.** Root: a
   bonded peer re-pairing fires `REPEAT_PAIRING` (delete-peer + RETRY inside the window) → `PARING_COMPLETE
   status=0` → `close_pairing_window`, so an open window shut on any re-pair (LED jumped breathe→solid on a
