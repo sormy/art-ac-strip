@@ -59,9 +59,9 @@ there's **no dongle, no custom radio, no bridge** to buy — Home Assistant, a M
 all drive the same GATT API out of the box. The link is encrypted and authenticated on top (bonding,
 or signed commands — [`docs/SECURITY.md`](docs/SECURITY.md)), so "direct" doesn't mean "wide open."
 
-The one honest cost is **range**: BLE is a room, not a farm. When a grow spans more than one BLE hop,
-drop an ESPHome BLE proxy in each zone and you've bought back the reach — on your terms, not a
-vendor's.
+The one honest cost is **range**: BLE is a room, not a farm. Big grow? Put a cheap always-on central
+— a spare ESP32, a Pi — in each zone, driving the strips in its own room over the same GATT API. You
+scale by adding radios you own, not by routing through someone else's.
 
 ## What to buy
 
