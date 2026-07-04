@@ -145,7 +145,7 @@ There's no golden bullet — pick by how you'll actually use the strip:
   replay counter. No bond, no per-connection session, so the secret rides each command across any
   adapter or proxy. Authenticates _who_ may switch your outlets; doesn't hide traffic (status is in
   the advert anyway).
-- **Bench / fully trusted — `open`.** No keys, no enrollment, any BLE central writes three bytes —
+- **Bench / fully trusted — `open`.** No keys, no enrollment, any BLE central writes two bytes —
   the cleanest possible protocol. Fine on a trusted network; don't ship your house on it.
 
 The full reasoning and threat model are in [`docs/SECURITY.md`](docs/SECURITY.md).
