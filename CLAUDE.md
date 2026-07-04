@@ -6,10 +6,10 @@ ruleset, everywhere.
 ## Write
 
 - Less code is better — drop dead code, refactor relentlessly, no cleverness without justification.
-- Communicate via names, not comments — name constants, no magic numbers. Default to zero comments; add
-  one only when the WHY is non-obvious, and keep it shorter than the code it explains — no section
-  dividers, no `Note:`/`Why:` framers, no paragraphs. Rationale, history, and alternatives go in commits,
-  PRs, or `docs/*.md`.
+- Communicate via names, not comments — name constants, no magic numbers. Comments carry liability —
+  they drift from the code, they distract — so add one only where it matters: the non-obvious WHY,
+  never the what, and shorter than the code it explains. No section dividers, no `Note:`/`Why:` framers,
+  no paragraphs. Rationale, history, and alternatives go in commits, PRs, or `docs/*.md`.
 - Clean, concise, content-first prose everywhere — logs, docs, tables, commits, chat. No verbose filler
   or purple "poems"; a joke that genuinely lands is fine, manufactured flourish is not.
 - Log by what a level means, not by volume: error = something unexpected, a marker to come look; warn =
@@ -23,7 +23,8 @@ ruleset, everywhere.
 
 - One responsibility per module or function; each owns its own task, wiring stays at the top. Reach for
   OOP — a struct/class owning its state and the functions over it (like `ports_sm`) — when they share
-  state. Merge rather than over-split.
+  state. Merge rather than over-split — favor deep, general-purpose modules over many shallow ones
+  (Ousterhout).
 - Write modules to lift cleanly into a sibling project — keep them generic and dependency-light so a
   layer like bonding-auth copies over as-is, as long as staying generic doesn't bloat them. Exception:
   small standalone scripts, where atomic and dependency-free wins.
