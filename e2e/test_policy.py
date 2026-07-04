@@ -35,7 +35,7 @@ async def test_system_policy_out_of_range_rejected(strip):
         await strip.client.write_gatt_char(proto.CHR_POLICY, bad, response=True)
 
 
-@pytest.mark.destructive
+@pytest.mark.slow
 async def test_policy_persists_across_reboot(strip, strip_addr):
     _, n = await strip.read_info()
     want = _policy(n, _P.ON, [_P.LAST] * n)
@@ -46,7 +46,6 @@ async def test_policy_persists_across_reboot(strip, strip_addr):
         assert await s2.read_policy() == want
 
 
-@pytest.mark.destructive
 @pytest.mark.slow
 async def test_system_on_boots_inherit_ports_on(strip, strip_addr):
     _, n = await strip.read_info()
@@ -54,7 +53,6 @@ async def test_system_on_boots_inherit_ports_on(strip, strip_addr):
     assert await reboot_and_read_status(strip, strip_addr) == (1 << n) - 1   # all inherit ON → all on
 
 
-@pytest.mark.destructive
 @pytest.mark.slow
 async def test_system_off_boots_inherit_ports_off(strip, strip_addr):
     _, n = await strip.read_info()
@@ -62,7 +60,6 @@ async def test_system_off_boots_inherit_ports_off(strip, strip_addr):
     assert await reboot_and_read_status(strip, strip_addr) == 0
 
 
-@pytest.mark.destructive
 @pytest.mark.slow
 async def test_per_port_override_wins_over_system(strip, strip_addr):
     _, n = await strip.read_info()
@@ -70,7 +67,6 @@ async def test_per_port_override_wins_over_system(strip, strip_addr):
     assert await reboot_and_read_status(strip, strip_addr) == 0b1
 
 
-@pytest.mark.destructive
 @pytest.mark.slow
 async def test_last_state_restores_across_reboot(strip, strip_addr):
     _, n = await strip.read_info()

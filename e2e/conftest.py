@@ -36,7 +36,7 @@ def pytest_configure(config: pytest.Config) -> None:
         "bonded": "requires a bonded-mode build",
         "hmac": "requires an open+hmac build",
         "open": "requires an open build",
-        "destructive": "factory-resets or reboots the strip; needs --destructive",
+        "destructive": "wipes/creates bonds or factory-resets (NOT mere reboot); needs --destructive",
         "slow": "seconds-long (button holds, OTA)",
     }.items():
         config.addinivalue_line("markers", f"{name}: {desc}")
