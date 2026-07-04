@@ -120,7 +120,9 @@ void led_set_observer(void (*cb)(led_pattern_t)) { s_observer = cb; }
 void led_pattern_tick(void) {
     if (s_pattern != s_applied) {
         s_applied = s_pattern;
-        s_tick = 0;
+        // Breathe eases DOWN from full-on: seed the phase at its peak so a switch from SOLID doesn't
+        // flash to black (breathe_brightness(0)==0) before ramping up.
+        s_tick = (s_applied == LED_BREATHE) ? BREATHE_HALF_TICKS : 0;
         s_last_brightness = -1;   // re-apply on a pattern switch even if the value coincides
     }
     uint8_t brightness;

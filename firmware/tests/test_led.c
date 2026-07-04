@@ -206,13 +206,13 @@ static void test_fast_blink_on_then_off(void) {
     TT_ASSERT_EQ(DUTY, 0);
 }
 
-static void test_breathe_ramps_up_from_zero(void) {
+static void test_breathe_starts_full_and_eases_down(void) {
     reset_world();
     led_set_pairing(true);               // window open → breathe
     led_pattern_tick();
-    TT_ASSERT_EQ(DUTY, 0);
+    TT_ASSERT_EQ(DUTY, DUTY_FULL);       // enters at peak — no flash-to-black on the switch from SOLID
     tick_n(50);
-    TT_ASSERT(DUTY > 0);
+    TT_ASSERT(DUTY < DUTY_FULL);         // easing down from full, not ramping up from zero
 }
 
 static void test_double_blink_on_gap_on_rest(void) {
@@ -264,7 +264,7 @@ TT_MAIN(
     TT_RUN(test_solid_is_full);
     TT_RUN(test_slow_blink_on_then_off);
     TT_RUN(test_fast_blink_on_then_off);
-    TT_RUN(test_breathe_ramps_up_from_zero);
+    TT_RUN(test_breathe_starts_full_and_eases_down);
     TT_RUN(test_double_blink_on_gap_on_rest);
     TT_RUN(test_pattern_switch_restarts_phase);
     TT_RUN(test_tick_survives_ledc_error);
