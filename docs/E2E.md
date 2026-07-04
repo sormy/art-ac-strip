@@ -99,12 +99,6 @@ enrolled in the window; monotonic counter for replay protection.
 - [ ] **Counter resync** — after a strip reboot, client reads the counter, resyncs, control works **[auto]**
 - [ ] **Roams** — control works via an ESPHome proxy and whichever adapter HA picks
 
-HA integration specifics:
-
-- [ ] **Reconfigure re-enrolls the key** — factory-reset the strip (wipes the key table) → control
-      fails → **⋮ → Reconfigure**, open window, submit → re-enrolls the stored key with **no key
-      prompt**; control works; device, entities, automations kept
-
 ### `bonded`
 
 Encrypted link; control gated by the button window. OTA is gated like any control (open the window).
@@ -125,25 +119,70 @@ Encrypted link; control gated by the button window. OTA is gated like any contro
       arrives (no re-subscribe) **[auto]**
 - [ ] **No NVS churn on reconnect** — a bonded reconnect restores CCCDs without re-writing the
       unchanged ones to flash (regression `store_entry_unchanged`) **[auto]**
-- [ ] **Remove device clears bond** — remove the device in HA → host bond gone (re-add is clean, no
-      `make unbond`)
 - [ ] **Window timeout** — open window, wait 60 s without pairing → LED off, no bond
 - [ ] **Cancel** — open window, short-press button → window closes, no bond
 - [ ] **Second device** — open window again, pair device B → A and B both control (max 6)
 - [ ] **OTA gated** — unbonded + window shut → OTA refused; bonded or window open → OTA works
 
-HA integration specifics:
+## Home Assistant integration
 
-- [ ] **Detect doesn't wedge** — add an unbonded strip → routes to the Bond dialog with no stalled
-      read; a later `defaults` read still works (no `org.bluez.Error.InProgress`)
-- [ ] **Already-bonded skips pairing** — re-add a strip the host still holds a bond for → straight to
-      added, no Bond dialog
-- [ ] **Reconfigure re-bonds** — factory-reset the strip, **⋮ → Reconfigure**, open window → re-bonds
-      in place; device, entities, automations kept
-- [ ] **Reconfigure adds an adapter** — move strip near a second adapter, Reconfigure → both bonded,
-      either controls (roaming)
-- [ ] **Selects populate** — after bonding, the power-on selects fill in (encrypted `defaults` read
-      lands), and refresh on a poll
+The custom component (`hass/`). Run against a real HA instance with a Bluetooth adapter or ESPHome
+proxy in range; the mode is detected from the strip, never chosen in the UI. The component has its own
+unit suite (`hass/tests/`) — these are the on-hardware flow checks that unit tests can't reach.
+
+### Add a device
+
+- [ ] **Auto-discovery** — power a strip on in range → HA surfaces it under *Settings → Devices* to add
+- [ ] **Manual add** — *Add integration → art-ac-strip* → discovered strips list; pick one
+- [ ] **No devices** — none in range → "No art-ac-strip found nearby"
+- [ ] **Already configured** — add a strip that's already set up → aborted, no duplicate
+- [ ] **Can't connect** — strip out of range at submit → "Couldn't connect", retryable
+
+Routing is per detected mode:
+
+- [ ] **open** — confirm → added straight away, no key or bond prompt
+- [ ] **open+hmac, enroll** — key screen, submit **blank** → HA enrolls a fresh random key (button
+      held) → control works
+- [ ] **open+hmac, custom key** — key screen, paste a 64-hex key already enrolled via the CLI →
+      stored as-is, no enroll → control works
+- [ ] **open+hmac, bad key** — paste non-hex / wrong-length → "must be 64 hex…", re-prompt
+- [ ] **open+hmac, enroll fails** — submit blank with the window shut → "Couldn't enroll", re-prompt
+- [ ] **open+hmac, table full** — enroll when the strip's 6-key table is full → "key table is full"
+- [ ] **bonded, auto-bond** — bond dialog (hold button) → HA pairs via a Just-Works agent in one
+      submit, no OS prompt → entities appear
+- [ ] **bonded, already bonded** — re-add a strip the host still holds a bond for → added directly,
+      no bond dialog
+- [ ] **bonded, bond fails** — submit the bond dialog with the LED dark → "Couldn't bond", re-prompt
+- [ ] **Detect doesn't wedge** — adding an unbonded bonding-strip routes to the bond dialog off the
+      advert alone (no encrypted read on an unbonded link → no `org.bluez.Error.InProgress`)
+
+### Entities (all modes)
+
+- [ ] **Outlet switches** — one per outlet; toggle in the UI → relay follows; an external flip → the
+      switch reflects it
+- [ ] **Switch unavailable until known** — before the first state lands, switches show *unavailable*,
+      not a false Off
+- [ ] **System power-on select** — Off / On / Last state → writes the system policy
+- [ ] **Per-outlet power-on select** — Off / On / Last state / Inherit → writes that outlet's policy
+- [ ] **Selects populate** — after setup the selects fill from the strip (encrypted `defaults`
+      subscribe lands) and refresh when changed elsewhere
+
+### Reconfigure & re-auth
+
+- [ ] **hmac reconfigure** — **⋮ → Reconfigure** → key screen pre-filled with the current key; submit
+      keeps it, blank enrolls a new one (button held); device, entities, automations kept
+- [ ] **hmac re-auth** — control fails for a wrong/missing key → HA raises a re-auth prompt → enter
+      the enrolled hex key → stored, control resumes (fixes HA's copy; no strip window needed)
+- [ ] **bonded reconfigure** — **⋮ → Reconfigure** → re-bond dialog clears the stale host bond and
+      re-pairs in place; use after a factory reset, or to bond a second adapter for roaming
+- [ ] **open reconfigure** — **⋮ → Reconfigure** → "Nothing to reconfigure" (no credential to re-establish)
+- [ ] **Reflashed to another mode** — reconfigure detects the *live* mode, not the stored one (a strip
+      reflashed bonded→hmac routes to the key screen)
+
+### Remove
+
+- [ ] **Remove device** — delete the integration → entities gone; on BlueZ the host bond is cleared
+      too, so a re-add pairs clean (no leftover bond, no `make unbond`)
 
 ## Known limitations (expected, not failures)
 
