@@ -183,7 +183,7 @@ def decode_policy(buf: bytes, port_count: int) -> PowerOnPolicy:
 def decode_adv_status(manufacturer_data: dict[int, bytes]) -> int | None:
     """Outlet bitmask from advertising manufacturer data, or None if absent.
 
-    Layout: byte 0 = security mode (1 = bonded), bytes 1.. = status bitmask (ceil(N/8) B, LE),
+    Layout: byte 0 = settings (bit 0 = bonded), bytes 1.. = status bitmask (ceil(N/8) B, LE),
     present only for strips that advertise it (≤16 outlets, CONFIG_APP_ADV_STATUS_BYTE).
     """
     data = manufacturer_data.get(ADV_COMPANY_ID)
@@ -193,9 +193,9 @@ def decode_adv_status(manufacturer_data: dict[int, bytes]) -> int | None:
 
 
 def decode_adv_bonding(manufacturer_data: dict[int, bytes]) -> bool:
-    """True if the advert's mode byte marks bonded firmware."""
+    """True if the advert's settings byte (bit 0) marks bonded firmware."""
     data = manufacturer_data.get(ADV_COMPANY_ID)
-    return bool(data and data[0])
+    return bool(data and data[0] & 1)
 
 
 def encode_ota_begin(total_size: int) -> bytes:

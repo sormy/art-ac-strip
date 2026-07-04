@@ -701,10 +701,12 @@ static void signal_fault(void) {
     refresh_led();
 }
 
+// Advert settings byte (mfg[2]): bit 0 = bonding required, remaining bits reserved. A passive scanner
+// reads bit 0 to avoid touching an encrypted characteristic before the bond completes (BlueZ #21 hang).
 #if CONFIG_APP_BLE_SECURITY_BONDED
-#define ADV_SECURITY_BONDING 1   // mfg byte 0: a control client must bond (Home Assistant detects this)
+#define ADV_SETTINGS_BYTE 0x01   // bit 0 set: a control client must bond first
 #else
-#define ADV_SECURITY_BONDING 0   // open / open+hmac-cmd — hmac is detected from the counter characteristic
+#define ADV_SETTINGS_BYTE 0x00   // open / open+hmac-cmd — hmac is inferred from the counter characteristic
 #endif
 
 // Status rides the advert only while it fits the 31-byte budget: at >16 ports its ceil(N/8) mask needs
@@ -718,11 +720,11 @@ static void signal_fault(void) {
 #define ADV_STATUS_IN_ADVERT 0
 #endif
 
-// Manufacturer data: 0xFFFF (no-company test id) ‖ security-mode byte ‖ optional status mask (ceil(N/8)
-// LE, ≤16 ports). The mode byte lets passive scanners route bonding vs open without ever touching the
-// strip. Name + mfg fit the 31-byte primary advert (flags 3 + name 21 + mfg 6..7), for any port count.
+// Manufacturer data: 0xFFFF (no-company test id) ‖ settings byte (bit 0 = bonded) ‖ optional status
+// mask (ceil(N/8) LE, ≤16 ports). Bit 0 lets passive scanners route bonding vs open without ever
+// touching the strip. Name + mfg fit the 31-byte primary advert (flags 3 + name 21 + mfg 6..7).
 static int set_primary_adv_fields(void) {
-    uint8_t mfg[3 + BLE_PROTO_STATUS_LEN] = { 0xFF, 0xFF, ADV_SECURITY_BONDING };
+    uint8_t mfg[3 + BLE_PROTO_STATUS_LEN] = { 0xFF, 0xFF, ADV_SETTINGS_BYTE };
     uint8_t mfg_len = 3;
 #if ADV_STATUS_IN_ADVERT
     mfg_len += (uint8_t)ble_proto_encode_status(&mfg[3], s_status_mask);

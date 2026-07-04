@@ -1,7 +1,7 @@
 # art-ac-strip BLE interface
 
 > Everything the strip does, it does over one small Bluetooth service. No cloud, no Wi-Fi, no app —
-> just a handful of characteristics and the three bytes that flip a relay.
+> just a handful of characteristics and the two bytes that flip a relay.
 
 The outlet count **N** is set at build time (`CONFIG_APP_PORTS_COUNT`, default 6) and reported on the
 wire by [`info`](#info); clients read it at connect and size fields off it, so one CLI/integration
@@ -16,7 +16,7 @@ BT MAC, lowercase hex), which doubles as the DIS Serial Number (`0x180A` → `0x
 
 The name rides the **primary advertisement** next to the manufacturer data, so **passive** scanners
 (Home Assistant, ESPHome proxies) find the strip by name with no scan-request round-trip. Budget:
-flags 3 + name 21 + mfg 6 = 30, a byte to spare (mfg = `FF FF` + mode + one status byte). Above 8
+flags 3 + name 21 + mfg 6 = 30, a byte to spare (mfg = `FF FF` + settings + one status byte). Above 8
 outlets the status mask grows and eventually leaves the advert — see [Outlet count & scaling](#outlet-count--scaling).
 
 ## Services and characteristics
@@ -71,9 +71,11 @@ but writes are unsigned (bench-only):
 
 ¹ HMAC-signed in `open+hmac-cmd`, unsigned in `open`. ² accepted only while the pairing window is open.
 
-So an unbonded peer on a `bonded` strip learns only serial/version (those were never secret) and, in
-debug builds, can tail the `logs` notify — but can never read, switch, or even _watch_ an outlet.
-See [Security](#security-and-pairing).
+So on a **release** `bonded` strip an unbonded peer learns only serial/version (never secret) and can
+never read, switch, or even _watch_ an outlet. **Debug builds are a different story: the `debug`
+characteristic is an open backdoor** — it streams live state and injects button holds/reboots, so an
+unbonded peer can watch the strip and even open the pairing window to bond itself. That's insecure by
+design and safe only because `debug`/`logs` are compiled out of release. See [Security](#security-and-pairing).
 
 ## `info`
 
@@ -81,44 +83,6 @@ Two bytes, read-only: `version | port_count` — `01 06` on a stock 6-outlet str
 `uint8` (1..255). Read it first: N sizes the `status` and `power_on_policy` payloads. The version byte
 is `1`; centrals can ignore it until a v2 contract diverges. Read post-connect (post-bond in `bonded`);
 it never changes, so there's no notify.
-
-## Outlet count & scaling
-
-The sections above describe the common strip — **≤8 outlets, a one-byte status mask**. Beyond that,
-`port_count` is a `uint8`, so the protocol spans **1..255 outlets** and the payload widths grow with N:
-
-| field                          | width             | notes                                              |
-| ------------------------------ | ----------------- | -------------------------------------------------- |
-| `status` (read/notify/advert)  | `ceil(N/8)` B LE  | 1 B ≤8, 2 B 9–16, … 32 B for 255                   |
-| `power_on_policy`              | `1 + ceil(N/4)` B | 2 bits/outlet                                      |
-| `ALL_MASK` write               | fixed 2 B         | bulk mask reaches 16 outlets; use `PORT_*` above   |
-| port index (`PORT_*`)          | 1 B               | 0..254 (`0xFF` never a valid index)                |
-
-**Tiers** (by `CONFIG_APP_PORTS_COUNT`):
-
-| outlets | status | advert carries status?                    |
-| ------- | ------ | ----------------------------------------- |
-| 1–8     | 1 B    | yes — **default: 6 of 8**                 |
-| 9–16    | 2 B    | yes (advert budget full)                  |
-| 17–255  | 3–32 B | **no** — state comes over the connection  |
-
-- **Advert (≤16 outlets):** the mask still fits the 31-byte advert, so passive scanners track state.
-  Above 16 it's auto-dropped and the client reads state over the connection — it trusts advert status
-  only when the advert carries enough bytes for N.
-- **Bulk `ALL_MASK` (≤16 outlets):** the fixed 3-byte command frame holds a 16-bit mask. For more
-  outlets, switch them with `PORT_*` ops (the index reaches 255); bulk-set stays 16-bit.
-- **`0xFF` is safe everywhere:** port indices top out at `0xFE`, `port_count = 0xFF` is a valid count,
-  and the advert's `0xFFFF` company ID is a fixed prefix (the client's `manufacturer_data` key) — an
-  all-on status of `FF FF` never collides with it.
-
-**Config knobs:** `CONFIG_APP_PORTS_COUNT` sets N (and the status/policy widths).
-`CONFIG_APP_ADV_STATUS_BYTE` puts status in the advert — auto-disabled above 16 outlets.
-
-**One firmware build per outlet count; the CLI and Home Assistant auto-adjust** — they read N from
-`info` at connect and need no rebuild. Firmware-side limits gate growth: the port mask is `uint16_t`
-today, so builds above 16 fail to compile until it's widened toward the 255 ceiling, and driving more
-than the board's ~8 GPIOs needs a relay expander — a **one-time firmware change**; the protocol and
-both clients are already universal.
 
 ## `ports`
 
@@ -141,30 +105,32 @@ advert, so a passive scanner tracks it without connecting.
 > BlueZ/Linux (`ReadValue` retries pairing forever — BlueZ #21). This strip never exposes that
 > combination, so read freely; just never read an encrypted char before the link is bonded.
 
-### Write — command (3 bytes)
+### Write — command (2 bytes)
 
-`op | a | b`. Names read as **scope + action**: `PORT_*` hit one outlet (`a` = index), `ALL_*` hit
-every outlet. `ALL_MASK` is the only one carrying data — `a ‖ b` is a 16-bit LE mask, so a single
-3-byte command sets every outlet.
+`op | arg`: a one-byte opcode and a one-byte argument. Names read as **scope + action**: `PORT_*` hit
+one outlet (`arg` = index), `ALL_*` hit every outlet. `ALL_MASK` carries the outlet bitmask in `arg`;
+the other ops ignore it.
 
-| op   | name        | a           | b           | effect                        |
-| ---- | ----------- | ----------- | ----------- | ----------------------------- |
-| 0x01 | ALL_MASK    | mask low 8  | mask high 8 | set all outlets from the mask |
-| 0x02 | PORT_ON     | port 0..N-1 | —           | turn one outlet on            |
-| 0x03 | PORT_OFF    | port 0..N-1 | —           | turn one outlet off           |
-| 0x04 | PORT_TOGGLE | port 0..N-1 | —           | flip one outlet               |
-| 0x05 | ALL_ON      | —           | —           | all on                        |
-| 0x06 | ALL_OFF     | —           | —           | all off                       |
+| op   | name        | arg         | effect                        |
+| ---- | ----------- | ----------- | ----------------------------- |
+| 0x01 | ALL_MASK    | outlet mask | set all outlets from the mask |
+| 0x02 | PORT_ON     | port 0..N-1 | turn one outlet on            |
+| 0x03 | PORT_OFF    | port 0..N-1 | turn one outlet off           |
+| 0x04 | PORT_TOGGLE | port 0..N-1 | flip one outlet               |
+| 0x05 | ALL_ON      | —           | all on                        |
+| 0x06 | ALL_OFF     | —           | all off                       |
 
 ```
-02 03 00   # outlet 3 on
-04 00 00   # toggle outlet 0
-01 05 00   # mask 0x0005 → outlets 0 and 2 on, rest off
-06 00 00   # all off
+02 03   # outlet 3 on
+04 00   # toggle outlet 0
+01 05   # mask 0x05 → outlets 0 and 2 on, rest off
+06 00   # all off
 ```
 
-In `open+hmac-cmd` these three bytes are the inner command of a [signed write](#openhmac-cmd-signed-writes);
-otherwise they go bare.
+The `arg` grows with the outlet count (`ceil(N/8)` bytes), so the command is `1 + ceil(N/8)` bytes —
+2 for the default ≤8-outlet strip; [Outlet count & scaling](#outlet-count--scaling) covers wider ones.
+In `open+hmac-cmd` the command is the inner payload of a [signed write](#openhmac-cmd-signed-writes);
+otherwise it goes bare.
 
 The parser is a pedant — a bad command is rejected whole, never clamped, never half-applied:
 
@@ -208,19 +174,22 @@ the flash, so a hard power cut can lose up to that last window.
 
 ## Advertising manufacturer data
 
-`FF FF <mode> [<status>]`:
+`FF FF <settings> [<status>]`:
 
-| Field      | Meaning                                                          |
-| ---------- | ---------------------------------------------------------------- |
-| `FF FF`    | `0xFFFF` "no registered company" test ID (we never paid the SIG) |
-| `<mode>`   | `1` = `bonded`, `0` = open / open+hmac-cmd. Always present.          |
-| `<status>` | one-byte LE outlet bitmask, same as the `ports` read             |
+| Field        | Meaning                                              |
+| ------------ | ---------------------------------------------------- |
+| `FF FF`      | `0xFFFF`, the SIG's "no company assigned" test ID    |
+| `<settings>` | settings byte, always present — **bit 0 = bonded**   |
+| `<status>`   | one-byte LE outlet bitmask, same as the `ports` read |
 
-The **mode** byte lets a passive scanner route bonding-vs-open _without connecting_ (no unbonded
-encrypted read to wedge). hmac isn't flagged — it's inferred from the `counter` characteristic at
-discovery. The status byte appears only with `CONFIG_APP_ADV_STATUS_BYTE` (default), refreshed on every
-change — outlet state is public by design. (Above 8 outlets the status widens; above 16 it leaves the
-advert entirely — see [Outlet count & scaling](#outlet-count--scaling).)
+The **settings** byte's bit 0 lets a passive scanner see the strip needs bonding _without connecting_,
+so a client never touches an encrypted characteristic before the bond completes (that combination hangs
+`ReadValue` on BlueZ/Linux — [#21](https://github.com/bluez/bluez/issues/21)). The remaining bits are
+reserved. hmac isn't flagged — it's inferred from the `counter` characteristic at discovery. The status
+byte appears only with `CONFIG_APP_ADV_STATUS_BYTE` — on by default because it delivers outlet-change
+notifications passively, with no persistent connection. It's a convenience/privacy trade the operator
+owns: turn it off and outlet state stays off the air, read only over a connection. (Above 8 outlets the
+status widens; above 16 it leaves the advert entirely — see [Outlet count & scaling](#outlet-count--scaling).)
 
 ## Security and pairing
 
@@ -332,12 +301,15 @@ again on every change (not per blink/fade frame) — each a full snapshot:
 
     led=BREATHE window=open bonds=1 conns=1
 
-| key      | values                                                                                  |
-| -------- | --------------------------------------------------------------------------------------- |
-| `led`    | `OFF` `SOLID` `BLINK_SLOW` `BLINK_FAST` `BREATHE` `DOUBLE_BLINK` — the resolved indicator (fault > OTA > pairing > connected > idle) |
-| `window` | `open` / `closed` — pairing window                                                      |
-| `bonds`  | count of stored bonds (0..N)                                                             |
-| `conns`  | current connection count                                                                |
+| key      | values                             |
+| -------- | ---------------------------------- |
+| `led`    | one of the LED patterns (below)    |
+| `window` | `open` / `closed` — pairing window |
+| `bonds`  | count of stored bonds (0..N)       |
+| `conns`  | current connection count           |
+
+`led` is one of `OFF` `SOLID` `BLINK_SLOW` `BLINK_FAST` `BREATHE` `DOUBLE_BLINK` — the resolved indicator
+by priority (fault > OTA > pairing > connected > idle).
 
 `led` is high-level on purpose — a raw duty stream would be a notify storm under `BREATHE`, and a test
 asserts _meaning_. New keys can be appended without breaking parsers. So a test opens the window and
@@ -347,10 +319,10 @@ asserts `window=open led=BREATHE`; bonds and asserts `bonds=1`; reboots and asse
 
 A verb and its args, space-separated:
 
-| command       | effect                                                       |
-| ------------- | ------------------------------------------------------------ |
-| `button <ms>` | inject a button hold of `<ms>` ms through the real gesture SM |
-| `reboot`      | `esp_restart()` — imitate a power cycle                      |
+| command       | effect                                          |
+| ------------- | ----------------------------------------------- |
+| `button <ms>` | inject an `<ms>`-ms hold via the real gesture SM |
+| `reboot`      | `esp_restart()` — imitate a power cycle         |
 
 ```
 button 1000    # hold 1 s  → opens the pairing window (if ≥ pairing threshold)
@@ -379,3 +351,41 @@ link, sustained connection-squatting from close range is a DoS the strip doesn't
 Outlet _n_ (0..N-1) maps to a GPIO via `RELAY_GPIO[]` in `main/relay.c` (pins in
 [`HARDWARE.md`](HARDWARE.md)); a `_Static_assert` checks the array lists ≥ N pins. Rewiring a board
 revision? That table's the one place to fix it.
+
+## Outlet count & scaling
+
+Everything above describes the common strip — **≤8 outlets**, a one-byte status mask and a two-byte
+command. Beyond that, `port_count` is a `uint8`, so the protocol spans **1..255 outlets** and the
+widths grow with N:
+
+| field                         | width             | notes                               |
+| ----------------------------- | ----------------- | ----------------------------------- |
+| `status` (read/notify/advert) | `ceil(N/8)` B LE  | 1 B ≤8, 2 B 9–16, … 32 B for 255    |
+| `ports` command               | `1 + ceil(N/8)` B | op + a mask/index argument          |
+| `power_on_policy`             | `1 + ceil(N/4)` B | 2 bits/outlet                       |
+| port index (`PORT_*`)         | 1 B               | 0..254 (`0xFF` never a valid index) |
+
+**Tiers** (by `CONFIG_APP_PORTS_COUNT`):
+
+| outlets | status | advert carries status?                   |
+| ------- | ------ | ---------------------------------------- |
+| 1–8     | 1 B    | yes — **default: 6 of 8**                |
+| 9–16    | 2 B    | yes (advert budget full)                 |
+| 17–255  | 3–32 B | **no** — state comes over the connection |
+
+The **advert** carries status only up to 16 outlets, where the mask still fits the 31-byte budget.
+Above 16 it's auto-dropped and the client reads state over the connection — a client trusts advert
+status only when the advert carries enough bytes for N. On the connection, `status` and `ALL_MASK` both
+scale to N (a 32-byte mask at 255); nothing is capped at 16 there.
+
+`0xFF` is safe everywhere: port indices top out at `0xFE`, `port_count = 0xFF` is a valid count, and the
+advert's `0xFFFF` company ID is a fixed prefix (the client's `manufacturer_data` key) — an all-on status
+of `FF FF` never collides with it.
+
+**Config knobs:** `CONFIG_APP_PORTS_COUNT` sets N and every width above; `CONFIG_APP_ADV_STATUS_BYTE`
+puts status in the advert (auto-disabled above 16 outlets).
+
+**One firmware build per outlet count; the CLI and Home Assistant auto-adjust** — they read N from
+`info` at connect and need no rebuild. The only remaining firmware limit is hardware: `pins.h` must map
+N relay GPIOs (a `_Static_assert` enforces it), and driving more than the board's ~8 outlets needs a
+relay expander — a **one-time firmware change**. The protocol and both clients are already universal.

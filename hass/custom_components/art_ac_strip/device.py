@@ -50,9 +50,9 @@ from .pairing_agent import just_works_agent
 _LOGGER = logging.getLogger(__name__)
 
 def advert_requires_bonding(manufacturer_data: dict[int, bytes]) -> bool:
-    """Manufacturer-data byte 0 is the security-mode flag: 1 = bonded firmware."""
+    """Manufacturer-data byte 0 is the settings byte; bit 0 set = bonded firmware."""
     data = manufacturer_data.get(ADV_COMPANY_ID)
-    return bool(data and data[0])
+    return bool(data and data[0] & 1)
 
 
 def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:
@@ -151,7 +151,7 @@ class StripDevice:
     def update_advertisement(
         self, ble_device: BLEDevice, manufacturer_data: dict[int, bytes]
     ) -> None:
-        """Refresh the BLE handle and state from an advert: byte 0 = security mode, bytes 1.. = ceil(N/8) status."""
+        """Refresh the BLE handle and state from an advert: byte 0 = settings, bytes 1.. = ceil(N/8) status."""
         self._ble_device = ble_device
         data = manufacturer_data.get(ADV_COMPANY_ID)
         _LOGGER.debug("%s: advert rx — mfg=%s", self.address, data.hex() if data else "none")
