@@ -255,7 +255,7 @@ The items below are the gaps found, most-severe first.
   `notify_subscribers` + its `portMUX`) — genuinely independent, owns its own lock, and would be
   unit-testable in isolation (today only reachable through the full `test_ble`). Extract to e.g.
   `ble_conn.c`; leave the rest.
-- [ ] **(By design, not a bug) Just Works = first-pairer-wins in the window.** No MITM protection:
+- [x] **(By design, not a bug) Just Works = first-pairer-wins in the window.** No MITM protection:
   whoever completes pairing first during the open window wins the bond, incl. an attacker who
   connects during your 60 s. Fundamental to a no-display device; the short button-gated window is
   the mitigation. No action — recorded so it isn't re-discovered as a bug.
@@ -549,5 +549,7 @@ the rest was pure split-machinery and is dropped.
   (2) Coded PHY is low-throughput (S=8 ≈ 125 kbps) — do NOT run OTA on it; negotiate back to 1M/2M for
   the transfer. (3) the 31-byte legacy advert budget in `BLE.md` no longer applies to the ext-adv
   instance. Decide whether the range is worth losing passive-scanner compatibility before building it.
-- [ ] **Watchdog** — reboot the firmware if it stops responding.
+- [x] **Watchdog** — reboot the firmware if it stops responding. Release enables `CONFIG_ESP_TASK_WDT_PANIC`
+  so the (already-running) task WDT reboots on a hung task instead of only logging. Catches idle-task
+  CPU starvation, not a task blocked on a lock — a health-fed WDT would be the follow-up for that.
 - [ ] **10 kΩ relay pull-downs** — boot-flicker mod; doc'd in HARDWARE.md.

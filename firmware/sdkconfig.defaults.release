@@ -16,4 +16,7 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=n
 
 CONFIG_APP_BOOT_DELAY_MS=0
 
+# Field auto-recovery: reboot on a hung task. IDF's default (PANIC off) only logs — no reboot.
+CONFIG_ESP_TASK_WDT_PANIC=y
+
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
