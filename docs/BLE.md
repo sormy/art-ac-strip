@@ -27,15 +27,15 @@ the characteristics apart):
 | `power_on_policy` | 03   | read, write, notify | per-port + system power-on policy         |
 | `ota_ctrl`        | 04   | write               | firmware-update control                   |
 | `ota_data`        | 05   | write               | firmware image bytes                      |
-| `counter`         | 06   | read                | open+hmac replay counter                  |
-| `enroll`          | 07   | write               | open+hmac secret enrollment (window only) |
+| `counter`         | 06   | read                | open+hmac-cmd replay counter                  |
+| `enroll`          | 07   | write               | open+hmac-cmd secret enrollment (window only) |
 | `info`            | 08   | read                | contract version + outlet count           |
 | `logs`            | 09   | notify              | live log stream (debug builds)            |
 | `debug`           | 0A   | write, notify       | test hooks: state + drive (debug builds)  |
 | DIS serial #      | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                     |
 | DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
-`counter`/`enroll` exist only in the `open+hmac` build; `logs` (`CONFIG_APP_BLE_LOGS`) and `debug`
+`counter`/`enroll` exist only in the `open+hmac-cmd` build; `logs` (`CONFIG_APP_BLE_LOGS`) and `debug`
 (`CONFIG_APP_BLE_DEBUG`) only in the debug profile — both compiled out of release.
 
 **Access by mode.** Who may do what to each characteristic. "bond" = needs the persistent bonded
@@ -52,7 +52,7 @@ the characteristics apart):
 | `debug` (debug)            | —    | open  | open   |
 | DIS serial, DIS fw rev     | open | —     | —      |
 
-`open+hmac` — reads and notify are open; only writes are authenticated (HMAC). `open` is identical
+`open+hmac-cmd` — reads and notify are open; only writes are authenticated (HMAC). `open` is identical
 but writes are unsigned (bench-only):
 
 | Characteristic             | Read | Write   | Notify |
@@ -66,7 +66,7 @@ but writes are unsigned (bench-only):
 | `debug` (debug)            | —    | open    | open   |
 | DIS serial, DIS fw rev     | open | —       | —      |
 
-¹ HMAC-signed in `open+hmac`, unsigned in `open`. ² accepted only while the pairing window is open.
+¹ HMAC-signed in `open+hmac-cmd`, unsigned in `open`. ² accepted only while the pairing window is open.
 
 So an unbonded peer on a `bonded` strip learns only serial/version (those were never secret) and, in
 debug builds, can tail the `logs` notify — but can never read, switch, or even _watch_ an outlet.
@@ -121,7 +121,7 @@ every outlet. `ALL_MASK` is the only one carrying data — `a ‖ b` is a 16-bit
 06 00 00   # all off
 ```
 
-In `open+hmac` these three bytes are the inner command of a [signed write](#openhmac-signed-writes);
+In `open+hmac-cmd` these three bytes are the inner command of a [signed write](#openhmac-cmd-signed-writes);
 otherwise they go bare.
 
 The parser is a pedant — a bad command is rejected whole, never clamped, never half-applied:
@@ -171,7 +171,7 @@ the flash, so a hard power cut can lose up to that last window.
 | Field      | Meaning                                                          |
 | ---------- | ---------------------------------------------------------------- |
 | `FF FF`    | `0xFFFF` "no registered company" test ID (we never paid the SIG) |
-| `<mode>`   | `1` = `bonded`, `0` = open / open+hmac. Always present.          |
+| `<mode>`   | `1` = `bonded`, `0` = open / open+hmac-cmd. Always present.          |
 | `<status>` | 16-bit LE outlet bitmask, same as the `ports` read               |
 
 The **mode** byte lets a passive scanner route bonding-vs-open _without connecting_ (no unbonded
@@ -181,7 +181,7 @@ every change — outlet state is public by design.
 
 ## Security and pairing
 
-Default mode is `bonded`. For `open` / `open+hmac` and the full threat model, see
+Default mode is `bonded`. For `open` / `open+hmac-cmd` and the full threat model, see
 [`SECURITY.md`](SECURITY.md).
 
 Pairing is **Just Works** (no screen, no keypad → no passkey; LE Secure Connections, no MITM). Bonds
@@ -197,13 +197,13 @@ persist in NVS, so a paired client comes home without knocking twice.
   of anyone.
 
 `open` drops encryption entirely (anyone in range can switch outlets) — bench-only. Add
-`CONFIG_APP_BLE_HMAC_AUTH=y` for `open+hmac`.
+`CONFIG_APP_BLE_HMAC_AUTH=y` for `open+hmac-cmd`.
 
-### open+hmac signed writes
+### open+hmac-cmd signed writes
 
 **The one un-simple corner, forced by the proxy topology.** Bonds are per-adapter and don't roam:
 bonded mode would mean carrying the strip to each Home Assistant adapter to pair it, and ESPHome
-proxies may not persist bonds at all. So open+hmac drops bonding for a plaintext link that roams
+proxies may not persist bonds at all. So open+hmac-cmd drops bonding for a plaintext link that roams
 anywhere, signing each _write_ with an HMAC (replay counter, secret table, a tag per command). Each
 write stands alone — no handshake, no session state — so it survives HA's pooling and proxy hops.
 Reads stay open; only `ports` / `power_on_policy` / `ota_*` writes are signed:
@@ -252,7 +252,7 @@ untouched.
 BEGIN(total) → ota_data × N → END → REBOOT
 ```
 
-In `open+hmac` every OTA write is signed too; the counter keeps climbing across the stream. A failed
+In `open+hmac-cmd` every OTA write is signed too; the counter keeps climbing across the stream. A failed
 transfer only touches the inactive slot — the running firmware sails on. The version you're running
 is at DIS Firmware Revision (`0x2A26`).
 

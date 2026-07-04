@@ -110,7 +110,7 @@ Which step you need depends on the firmware's security mode (see [`../docs/SECUR
 - **`bonded`** (default): the OS handles it. Medium-hold the button (LED breathes), run any
   command, and the OS pairs + bonds; later runs reconnect on their own.
 - **`open`**: nothing — anyone can control.
-- **`open+hmac`**: enroll a secret once, then every command authenticates with it automatically:
+- **`open+hmac-cmd`**: enroll a secret once, then every command authenticates with it automatically:
 
   ```sh
   # medium-hold the button first (LED breathes), then:

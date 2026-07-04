@@ -57,7 +57,7 @@ def advert_requires_bonding(manufacturer_data: dict[int, bytes]) -> bool:
 
 
 def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:
-    """Wrap a control command in its open+hmac envelope: command ‖ counter ‖ tag."""
+    """Wrap a control command in its open+hmac-cmd envelope: command ‖ counter ‖ tag."""
     body = command + counter.to_bytes(COUNTER_LEN, "little")
     return body + hmac.new(secret, body, hashlib.sha256).digest()[:AUTH_TAG_LEN]
 
@@ -79,7 +79,7 @@ class StripDevice:
         self._ble_device = ble_device
         self.name = name
         self.address = ble_device.address
-        self._secret = secret   # open+hmac signing key; None for bonding/open strips
+        self._secret = secret   # open+hmac-cmd signing key; None for bonding/open strips
         self.mask: int | None = None
         self.policy: PowerOnPolicy | None = None
         self.advert_has_status: bool | None = None   # None: no advert yet; True/False: adverts carry status (False = ADV_STATUS_BYTE=n)
@@ -89,7 +89,7 @@ class StripDevice:
         self._connect_lock = asyncio.Lock()     # serialises connection setup
         self._client: BleakClientWithServiceCache | None = None
         self._disconnect_timer: asyncio.TimerHandle | None = None
-        self._is_hmac = False   # strip exposes the counter characteristic (open+hmac)
+        self._is_hmac = False   # strip exposes the counter characteristic (open+hmac-cmd)
         self._signing = False   # _is_hmac AND we hold the key → sign control writes
         self._counter = 0       # next counter to sign with; read from the strip per connection
         self._policy_subscribed = False       # CHR_POLICY notify active on the held connection
@@ -191,7 +191,7 @@ class StripDevice:
                 raw = await client.read_gatt_char(CHR_COUNTER)
                 self._counter = int.from_bytes(bytes(raw), "little") + 1
             self._client = client
-            mode = "open+hmac signing" if self._signing else "open+hmac (no key)" if self._is_hmac else "open/bonded"
+            mode = "open+hmac-cmd signing" if self._signing else "open+hmac-cmd (no key)" if self._is_hmac else "open/bonded"
             _LOGGER.info("%s: connected [%s]", self.address, mode)
             return client
 
@@ -267,7 +267,7 @@ class StripDevice:
             raise last
 
     def _signed(self, command: bytes) -> bytes:
-        """Wrap a control command for open+hmac, or pass it through. Raises if a key is needed."""
+        """Wrap a control command for open+hmac-cmd, or pass it through. Raises if a key is needed."""
         if self._is_hmac and self._secret is None:
             raise ConfigEntryAuthFailed(
                 "art-ac-strip needs an HMAC key — reconfigure the integration and enter it"
@@ -285,7 +285,7 @@ class StripDevice:
         """'hmac' if the counter characteristic is present, else 'open'.
 
         Bonding is detected from the advert's mode byte, not here — so this only ever runs against an
-        open/open+hmac strip, and never reads or writes (just discovery), so it can't touch an
+        open/open+hmac-cmd strip, and never reads or writes (just discovery), so it can't touch an
         encrypted characteristic on an unbonded link.
         """
         async with self._operation_lock:

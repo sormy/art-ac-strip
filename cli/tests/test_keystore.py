@@ -1,4 +1,4 @@
-"""Tests for the open+hmac secret keystore."""
+"""Tests for the open+hmac-cmd secret keystore."""
 import importlib
 
 import pytest

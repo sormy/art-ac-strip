@@ -11,12 +11,12 @@ strip only stages/boots inside END after validating the whole image — so a fai
 touches the running firmware and retrying is always safe.
 
 Its one job is to write the update, not to police the contract (that's the CLI's job). It signs its
-writes only when the strip speaks open+hmac (exposes a counter characteristic) AND you supply the key
+writes only when the strip speaks open+hmac-cmd (exposes a counter characteristic) AND you supply the key
 — `--key HEX` or a gitignored `firmware/.ota-key`; otherwise writes go bare (open, or an
 already-bonded encrypted link — pair once first with your OS/HA/CLI). The counter probe only picks the
 write format; it never refuses on the mode it sees — point it wrong and the strip's own rejection
 surfaces through the normal retry. When a key is given and the strip is in pairing mode, the key is
-offered to enrollment first, so a fresh or factory-reset open+hmac strip can be brought up over the
+offered to enrollment first, so a fresh or factory-reset open+hmac-cmd strip can be brought up over the
 air. Wire format mirrors docs/BLE.md; kept self-contained so the firmware repo ships its own updater
 after the monorepo split.
 

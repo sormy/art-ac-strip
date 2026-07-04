@@ -18,14 +18,14 @@ over BLE.
     the setup flow (the integration bonds natively — no `bluetoothctl`, no `make bond`). The bond
     stays on one controller and can't roam, so for a strip that moves between adapters/proxies, bond
     each — read [Bonding](#bonding-bonded--the-default).
-  - **`open+hmac`** — opt-in: plaintext link gated by an HMAC key, so **no bonding** and it roams
+  - **`open+hmac-cmd`** — opt-in: plaintext link gated by an HMAC key, so **no bonding** and it roams
     freely across adapters and ESPHome proxies. Enroll a key once with the CLI, paste it at setup.
   - **`open`** — no auth, no key; anyone in range can switch outlets. Bench/trusted only. Just add
     it.
 
-## Setting the key (`open+hmac`)
+## Setting the key (`open+hmac-cmd`)
 
-An `open+hmac` strip won't switch outlets until it knows a shared secret. Enroll one with the CLI
+An `open+hmac-cmd` strip won't switch outlets until it knows a shared secret. Enroll one with the CLI
 (hold the strip's button so the LED breathes, then `art-ac-strip enroll`), and paste the **same
 hex** into the **Key** field when you add the integration. That's it — no `make bond`, no
 `bluetoothctl`.
@@ -35,7 +35,7 @@ If you add the integration without the key (or with a stale one), control fails 
 
 ## Bonding (`bonded` — the default)
 
-> The default firmware. (Built `open+hmac` or `open` instead? Use the key / just-add notes above and
+> The default firmware. (Built `open+hmac-cmd` or `open` instead? Use the key / just-add notes above and
 > skip this section.)
 
 Adding a `bonded` strip shows a **Bond** dialog. Hold the strip's button ~2 s (LED breathes, opens
@@ -53,7 +53,7 @@ Roaming across controllers:
   bonded, control fails. To make roaming work, bond **every** controller that can reach the strip:
   move the strip near each one, **⋮ → Reconfigure**, repeat. Once all are bonded, any of them takes
   over seamlessly.
-- (`open+hmac` needs none of this — the key rides each command, so it roams across every adapter and
+- (`open+hmac-cmd` needs none of this — the key rides each command, so it roams across every adapter and
   proxy after a single enrollment.)
 
 **Re-pairing in place** — **⋮ → Reconfigure**, hold the strip's button until the LED breathes, then
@@ -62,7 +62,7 @@ automations — and never re-asks for the key. When you need it:
 
 - **bonding** — after a factory reset, or to bond another adapter for roaming (above). Clears the
   stale host bond and re-pairs.
-- **open+hmac** — only after a factory reset (which wipes the strip's key table); re-enrolls the key
+- **open+hmac-cmd** — only after a factory reset (which wipes the strip's key table); re-enrolls the key
   the integration already holds. Not needed for roaming — it roams without bonding.
 
 (Removing and re-adding the device also works.)
@@ -177,7 +177,7 @@ What you'll see (all `debug`, except failures which are `warning`):
 
 - **Setup** — `detected mode <m>`, `already bonded, skipping pairing`, `bonded`, `key enrolled`,
   `reconfigure detected mode …` / `re-bonded` / `re-enrolled key`.
-- **Runtime** — `connecting` → `connected [open+hmac signing | open+hmac (no key) | open/bonded]`,
+- **Runtime** — `connecting` → `connected [open+hmac-cmd signing | open+hmac-cmd (no key) | open/bonded]`,
   `writing ports …`, `disconnected`, `op timed out (n/3)`.
 - **Background state** — `power-on defaults loaded` (selects populate, logged once), and
   `status poll failing (no advert)` (logged once per outage, not every tick).
@@ -190,9 +190,9 @@ ssh root@homeassistant 'ha core logs -f' | grep -iE 'art_ac_strip|d05e|bleak|InP
 
 Common failures:
 
-- `insufficient authentication` on a write — `open+hmac` strip with a missing/wrong key. HA should
+- `insufficient authentication` on a write — `open+hmac-cmd` strip with a missing/wrong key. HA should
   prompt to re-authenticate; enter the enrolled key (see
-  [Setting the key](#setting-the-key-openhmac)). On a `bonded` strip it instead means no bond —
+  [Setting the key](#setting-the-key-openhmac-cmd)). On a `bonded` strip it instead means no bond —
   re-add the integration to bond.
 - `TimeoutError` / `could not connect` — out of range, or the host's adapter is busy. Move closer,
   or check no other client holds the connection.

@@ -146,7 +146,7 @@ class Strip:
     def __init__(self, client: BleakClient) -> None:
         self._c = client
         self.debug = DebugChannel(client)
-        self.counter = 0   # next replay counter to sign with (open+hmac)
+        self.counter = 0   # next replay counter to sign with (open+hmac-cmd)
 
     async def start_logs(self) -> LogSink:
         sink = LogSink(self._c)
@@ -186,7 +186,7 @@ class Strip:
 
         await self._c.start_notify(proto.CHR_PORTS, on)
 
-    # ---- open+hmac -----------------------------------------------------------
+    # ---- open+hmac-cmd -----------------------------------------------------------
 
     async def read_counter(self) -> int:
         return proto.decode_counter(bytes(await self._c.read_gatt_char(proto.CHR_COUNTER)))
@@ -264,7 +264,7 @@ async def detect_mode(address: str) -> str:
     """'bonded' | 'hmac' | 'open', so the suite gates on the *actual* firmware, not a flag.
 
     Bonded firmware sets the advert mode byte to 1 (no connection needed). Otherwise connect (open
-    link) and look for the `counter` char that only the open+hmac build exposes. Run before any test
+    link) and look for the `counter` char that only the open+hmac-cmd build exposes. Run before any test
     connection is held, so the adapter is free to hear the advert.
     """
     adv = await _advert(address)

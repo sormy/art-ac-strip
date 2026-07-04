@@ -18,7 +18,7 @@ radio. Two layers:
 - Open window = hold the button ~2 s (LED breathes). Factory reset = hold ~10 s. Reset =
   power-cycle.
 - Flash the mode under test: default `bonded`, or
-  `EXTRA_SDKCFG=sdkconfig.openhmac` / `sdkconfig.open`.
+  `EXTRA_SDKCFG=sdkconfig.openhmac-cmd` / `sdkconfig.open`.
 - Run **Functional** plus the **one** security section for the mode you flashed.
 
 ## Functional (any mode)
@@ -82,7 +82,7 @@ No auth; intentionally wide open. Bench / trusted environments only.
 - [ ] **Through a proxy** — works via an ESPHome Bluetooth proxy
 - [ ] **Roams / reconnects** — works across adapters and after reboot, no re-pair (nothing stored) **[auto]**
 
-### `open+hmac` (opt-in)
+### `open+hmac-cmd` (opt-in)
 
 Open reads; control writes carry `command ‖ counter ‖ HMAC-SHA256(key, command‖counter)`; keys
 enrolled in the window; monotonic counter for replay protection.
@@ -141,13 +141,13 @@ unit suite (`hass/tests/`) — these are the on-hardware flow checks that unit t
 Routing is per detected mode:
 
 - [ ] **open** — confirm → added straight away, no key or bond prompt
-- [ ] **open+hmac, enroll** — key screen, submit **blank** → HA enrolls a fresh random key (button
+- [ ] **open+hmac-cmd, enroll** — key screen, submit **blank** → HA enrolls a fresh random key (button
       held) → control works
-- [ ] **open+hmac, custom key** — key screen, paste a 64-hex key already enrolled via the CLI →
+- [ ] **open+hmac-cmd, custom key** — key screen, paste a 64-hex key already enrolled via the CLI →
       stored as-is, no enroll → control works
-- [ ] **open+hmac, bad key** — paste non-hex / wrong-length → "must be 64 hex…", re-prompt
-- [ ] **open+hmac, enroll fails** — submit blank with the window shut → "Couldn't enroll", re-prompt
-- [ ] **open+hmac, table full** — enroll when the strip's 6-key table is full → "key table is full"
+- [ ] **open+hmac-cmd, bad key** — paste non-hex / wrong-length → "must be 64 hex…", re-prompt
+- [ ] **open+hmac-cmd, enroll fails** — submit blank with the window shut → "Couldn't enroll", re-prompt
+- [ ] **open+hmac-cmd, table full** — enroll when the strip's 6-key table is full → "key table is full"
 - [ ] **bonded, auto-bond** — bond dialog (hold button) → HA pairs via a Just-Works agent in one
       submit, no OS prompt → entities appear
 - [ ] **bonded, already bonded** — re-add a strip the host still holds a bond for → added directly,

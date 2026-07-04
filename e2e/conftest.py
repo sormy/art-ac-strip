@@ -34,7 +34,7 @@ def pytest_configure(config: pytest.Config) -> None:
         "extended": "lifecycle: window, reboot persistence, notify",
         "regression": "one test per shipped bug — must never come back",
         "bonded": "requires a bonded-mode build",
-        "hmac": "requires an open+hmac build",
+        "hmac": "requires an open+hmac-cmd build",
         "open": "requires an open build",
         "destructive": "wipes/creates bonds or factory-resets (NOT mere reboot); needs --destructive",
         "slow": "seconds-long (button holds, OTA)",
@@ -117,7 +117,7 @@ async def bonded_strip(request: pytest.FixtureRequest, strip_addr: str):
 
 @pytest_asyncio.fixture
 async def enrolled_strip(request: pytest.FixtureRequest, strip_addr: str):
-    """An open+hmac strip with SECRET enrolled and the counter synced. Destructive (persists a secret).
+    """An open+hmac-cmd strip with SECRET enrolled and the counter synced. Destructive (persists a secret).
 
     Re-enrolling the same key is a firmware no-op, so re-runs don't grow the table.
     """

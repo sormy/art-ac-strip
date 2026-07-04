@@ -32,7 +32,7 @@ INFO_LEN   = 2
 STATUS_LEN = 2
 POLICY_LEN = 1 + (PORTS_COUNT + 3) // 4
 
-# open+hmac signed writes: command ‖ counter(8 B LE) ‖ HMAC-SHA256(secret, command‖counter)[:16].
+# open+hmac-cmd signed writes: command ‖ counter(8 B LE) ‖ HMAC-SHA256(secret, command‖counter)[:16].
 AUTH_SECRET_LEN = 32
 AUTH_TAG_LEN = 16
 COUNTER_LEN = 8

@@ -95,7 +95,7 @@ Boxed strip → couch-controlled outlets, five steps:
 3. **Pair it** — the default firmware is `bonded`: hold the button till the LED breathes
    (don't oversell it to a factory reset), then let your OS or Home Assistant bond. No key, no enroll.
 
-   (Built `open+hmac` instead? Hold the button and hand it a secret — `cd cli && make sync` then
+   (Built `open+hmac-cmd` instead? Hold the button and hand it a secret — `cd cli && make sync` then
    `uv run art-ac-strip enroll` generates a key and saves it locally. See
    [`docs/SECURITY.md`](docs/SECURITY.md).)
 
@@ -122,7 +122,7 @@ Boxed strip → couch-controlled outlets, five steps:
   with an inheritable global default for the indecisive.
 - **Open BLE protocol** — fully documented GATT, no reverse-engineering required. Any BLE central
   can drive it; see [`docs/BLE.md`](docs/BLE.md).
-- **Three security modes** — `bonded` (the default: encrypted link, strongest), `open+hmac`
+- **Three security modes** — `bonded` (the default: encrypted link, strongest), `open+hmac-cmd`
   (signed, replay-protected commands over a no-bond link that roams), or wide-`open` for the bench.
   Details and the threat model in [`docs/SECURITY.md`](docs/SECURITY.md).
 - **Python CLI** — reference client: scan, switch, set defaults, push OTA updates.
@@ -138,7 +138,7 @@ There's no golden bullet — pick by how you'll actually use the strip:
   bonds natively — no out-of-band dance). The one limit: a bond lives on the one controller that
   paired and can't roam, so if the strip moves between adapters or ESPHome proxies, bond each one
   (**Reconfigure** in HA).
-- **Need it to roam — `open+hmac`.** Plaintext link, but every control write is signed with HMAC + a
+- **Need it to roam — `open+hmac-cmd`.** Plaintext link, but every control write is signed with HMAC + a
   replay counter. No bond, no per-connection session, so the secret rides each command across any
   adapter or proxy. Authenticates _who_ may switch your outlets; doesn't hide traffic (status is in
   the advert anyway).

@@ -201,13 +201,13 @@ The items below are the gaps found, most-severe first.
   `set_subscription` drops it. Because the client's CCCD is already set it never re-subscribes →
   live `ports`/`policy` change-notifies never reach that peer for the whole session (read-first
   masks only the *initial* value, not later changes). Fix with the subscribe-ordering race above.
-- [x] **(Bug, `open+hmac` only) Stack-overflow risk on the NimBLE host task — FIXED 2026-07-04.** The
+- [x] **(Bug, `open+hmac-cmd` only) Stack-overflow risk on the NimBLE host task — FIXED 2026-07-04.** The
   `ota_data` write path held two fixed ~½ KB buffers *simultaneously* on the 4 KB host stack —
   `ota_data_access` `buf[512+overhead]` and, via `UNWRAP`→`auth_check`, `msg[512+8]` — plus mbedtls
   HMAC state, frames deep in NimBLE's ATT server. Both moved to `static` (ATT callbacks are serialized
   on the host task, so one shared scratch buffer each is safe), dropping ~1 KB of stack pressure; the
   `buf` move also helps the `bonded` build. Host tests pass. **Confirm headroom:** `uxTaskGetStackHighWaterMark`
-  on a bench `open+hmac` OTA.
+  on a bench `open+hmac-cmd` OTA.
 - [x] **(BUILT 2026-07-04 to the BLE.md spec — see the backlog item.) `debug` char specced but
   unbuilt.** `docs/BLE.md` fully documents slot `0A`
   + `CONFIG_APP_BLE_DEBUG` (notify state line + write-to-drive), but neither the characteristic nor
@@ -292,7 +292,7 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 - [ ] **Repoint GitHub links** to `sormy/art-ac-strip`/`-cli`/`-hass`; manifest links move to `-hass`.
 - [?] **Standalone OTA pusher in the firmware repo (2026-07-04).** `firmware/tools/ota.py` — a
   self-contained PEP 723 script (`uv run --script`, inline `bleak` dep, no pyproject/venv, zero CLI
-  import) driving BEGIN/DATA/END/REBOOT with the same 10× retry + open+hmac signing + reboot-confirm
+  import) driving BEGIN/DATA/END/REBOOT with the same 10× retry + open+hmac-cmd signing + reboot-confirm
   as the CLI. `make ota` now calls it (`ADDRESS=`, `KEY=`); the `../cli` dependency is gone. Kept
   non-assertive (its job is to write, not police the contract): it signs only when the strip speaks
   hmac (exposes the counter char) AND a key is supplied (`KEY=` or a gitignored `firmware/.ota-key`) —
@@ -372,11 +372,12 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   hardware and iterate (authored blind — never executed against a strip). Independent of the CLI — its
   own `wire.py` re-implements the BLE.md contract (black-box second implementation).
 - [ ] **(Low priority) `open+hmac-conn` — connection-level (session) auth to lean the read/write protocol.**
-  Naming (agreed 2026-07-04): today's per-command mode becomes **`open+hmac-cmd`** and this session-auth
-  mode is **`open+hmac-conn`** — same `open+hmac-` family (plaintext link + enrolled-secret table), split
-  by what's authenticated (each command vs the connection). Rename of the shipping mode
-  (`sdkconfig.openhmac`, the `"hmac"` mode string in e2e/CLI/HASS detection, docs) rides in with THIS CR,
-  not before. Goal: authenticate **once per connection** via a challenge-response handshake, then trust the
+  Naming: today's per-command mode is **`open+hmac-cmd`** (renamed 2026-07-04 across docs/strings/comments +
+  `sdkconfig.openhmac-cmd`) and this session-auth mode will be **`open+hmac-conn`** — same `open+hmac-`
+  family (plaintext link + enrolled-secret table), split by what's authenticated (each command vs the
+  connection). The internal short `"hmac"` detection string stayed (it's a valid-identifier code + a pytest
+  marker); THIS CR extends detection to tell `-conn` apart. Goal: authenticate **once per connection** via a
+  challenge-response handshake, then trust the
   connection for its lifetime, so `ports`/`policy`/`ota_*` writes go back to **bare bytes** (no
   per-message `counter(8)‖tag(16)` wrap) and OTA chunks lose the +24 B/chunk overhead — "all the
   fuckery in one place." Reuse the `enroll` window + secret table as-is (shared secret, roams across
@@ -401,7 +402,7 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   - **Complexity relocated, not removed.** Wins: kills the persisted replay counter (NVS churn + the
     post-reboot resync dance both gone), shrinks the write path, drops `unwrap_signed`/`auth_check`
     from the hot path, speeds OTA. Cost: per-connection session state + handshake + client re-auth.
-  - **Scope:** replaces the `open+hmac` mode only; keep `bonded` for the encrypted use case. Update
+  - **Scope:** replaces the `open+hmac-cmd` mode only; keep `bonded` for the encrypted use case. Update
     `BLE.md` (drop the signed-write/counter sections, add the handshake) + `SECURITY.md` threat table.
   - **Open decision:** keep reads open (state is public/advertised → passive scanning still works) vs
     gate reads behind auth too (uniform, but HA must connect+auth just to read).

@@ -17,7 +17,7 @@ from bleak.exc import BleakError, BleakGATTProtocolError, BleakGATTProtocolError
 from . import protocol as proto
 
 # A refused access surfaces here: an unbonded link on a bonded strip (reads and writes are both
-# bonded), or a missing/wrong secret on open+hmac. CoreBluetooth reports the firmware's
+# bonded), or a missing/wrong secret on open+hmac-cmd. CoreBluetooth reports the firmware's
 # INSUFFICIENT_AUTHEN as one of these.
 _PAIRING_ERROR_CODES = frozenset({
     BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION,
@@ -67,7 +67,7 @@ class StripClient:
     ) -> None:
         self._c = client
         self.disconnected = disconnected   # set when the peripheral drops the link
-        self._secret = secret              # set → sign control writes (open+hmac); None → write bare
+        self._secret = secret              # set → sign control writes (open+hmac-cmd); None → write bare
         self._counter = counter            # next counter to sign with (read from the strip at connect)
 
     @property
@@ -95,7 +95,7 @@ class StripClient:
         image = Path(path).read_bytes()
         total = len(image)
         await self._write_cmd(proto.CHR_OTA_CTRL, proto.encode_ota_begin(total))
-        # Leave room for the signed envelope (counter + tag) within the MTU when open+hmac.
+        # Leave room for the signed envelope (counter + tag) within the MTU when open+hmac-cmd.
         overhead = (proto.COUNTER_LEN + proto.AUTH_TAG_LEN) if self._secret is not None else 0
         chunk = max(20, (self._c.mtu_size or 23) - 3 - overhead)
         sent = 0
@@ -128,7 +128,7 @@ class StripClient:
             raise
 
     async def _write_cmd(self, char: str, command: bytes) -> None:
-        """Write a control command, wrapped in its open+hmac envelope when signing.
+        """Write a control command, wrapped in its open+hmac-cmd envelope when signing.
 
         On a counter rejection (the strip rebooted, or another client advanced it) resync from the
         strip and retry once — the signed envelope is replay-protected, so a retry is safe. A real auth
@@ -146,7 +146,7 @@ class StripClient:
     async def ensure_controllable(self) -> None:
         """Verify this link may control the strip before relying on it, with no side effect: rewrite the
         current mask (the firmware drives no relays when the mask is unchanged). A bonded strip refuses the
-        read too; open+hmac refuses the signed write — both raise NotAuthorized."""
+        read too; open+hmac-cmd refuses the signed write — both raise NotAuthorized."""
         try:
             mask = await self.read_status()
         except Exception as e:                       # noqa: BLE001 — bonded reads are refused too
@@ -235,7 +235,7 @@ class StripClient:
 
 
 class AuthRequired(RuntimeError):
-    """Strip is open+hmac but we hold no secret — fail fast instead of a cryptic ATT error."""
+    """Strip is open+hmac-cmd but we hold no secret — fail fast instead of a cryptic ATT error."""
 
 
 @contextlib.asynccontextmanager
@@ -247,7 +247,7 @@ async def connect(
     client = BleakClient(address, disconnected_callback=lambda _c: loop.call_soon_threadsafe(disconnected.set))
     await client.connect()
     try:
-        # open+hmac strips expose the counter characteristic; sign control writes against it.
+        # open+hmac-cmd strips expose the counter characteristic; sign control writes against it.
         sign_secret: bytes | None = None
         counter = 0
         if client.services.get_characteristic(proto.CHR_COUNTER) is not None:

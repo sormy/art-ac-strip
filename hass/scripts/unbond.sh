@@ -3,7 +3,7 @@
 # adapter. Run ON the Home Assistant host (`make unbond`). Use this when a stale bond
 # or cached pairing state makes the strip drop mid-discovery ("failed to discover
 # services, device disconnected") and you want to start clean — e.g. before reflashing
-# open+hmac, or to re-bond from scratch.
+# open+hmac-cmd, or to re-bond from scratch.
 #
 # Like bond.sh, HA's scanner holds the adapter, so we stop HA core first, then remove.
 #
@@ -42,4 +42,4 @@ if bluetoothctl info "$MAC" 2>/dev/null | grep -q "Device $MAC"; then
   bluetoothctl info "$MAC" >&2 || true
   exit 1
 fi
-echo "Removed $MAC ✓  (clean slate; re-bond with 'make bond' or reflash open+hmac)"
+echo "Removed $MAC ✓  (clean slate; re-bond with 'make bond' or reflash open+hmac-cmd)"

@@ -24,9 +24,9 @@
         }
       },
       "reauth_confirm": {
-        "description": "Enter the strip's open+hmac key — the hex key you enrolled with the CLI.",
+        "description": "Enter the strip's open+hmac-cmd key — the hex key you enrolled with the CLI.",
         "data": {
-          "key": "open+hmac key (hex)"
+          "key": "open+hmac-cmd key (hex)"
         }
       },
       "reconfigure_bond": {

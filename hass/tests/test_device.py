@@ -23,7 +23,7 @@ class FakeClient:
         self,
         status: int,
         policy: bytes = bytes(3),
-        counter: int | None = None,     # set → strip exposes CHR_COUNTER (open+hmac), at this value
+        counter: int | None = None,     # set → strip exposes CHR_COUNTER (open+hmac-cmd), at this value
         has_ports: bool = True,         # cleared → simulate incomplete GATT discovery
     ) -> None:
         self._status = status

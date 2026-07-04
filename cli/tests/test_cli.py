@@ -352,7 +352,7 @@ def test_ui_refuses_to_start_when_not_authorized(strip, monkeypatch, capsys) -> 
     assert "control refused" in capsys.readouterr().err
 
 
-# ---- open+hmac: secret resolution + enroll ---------------------------------
+# ---- open+hmac-cmd: secret resolution + enroll ---------------------------------
 
 def _args(**kw):
     return argparse.Namespace(**kw)

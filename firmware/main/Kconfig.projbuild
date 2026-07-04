@@ -85,7 +85,7 @@ choice APP_BLE_SECURITY
         bool "Open (no encryption)"
         help
             Plaintext link, fully open by default — anyone in range can switch your
-            outlets (bench/trusted only). Add APP_BLE_HMAC_AUTH to get open+hmac:
+            outlets (bench/trusted only). Add APP_BLE_HMAC_AUTH to get open+hmac-cmd:
             still unencrypted, but every control write is signed — the host-friendly
             middle ground that roams freely.
 endchoice
@@ -97,7 +97,7 @@ config APP_BLE_HMAC_AUTH
     help
         Off by default — opt in. Keeps the plaintext (host-friendly) link, but gates
         control writes behind a per-message HMAC signature against a secret enrolled
-        during the pairing window. The "open+hmac" mode: a no-bond link that roams
+        during the pairing window. The "open+hmac-cmd" mode: a no-bond link that roams
         freely yet still authenticates who may switch. See docs/SECURITY.md.
 
 config APP_BLE_HMAC_EVICT_OLDEST

@@ -10,7 +10,7 @@ import sys
 from . import ble_client, keystore, protocol as proto, tui
 from .protocol import PortPowerOnPolicy
 
-# Commands that only read (status is the default) — they don't need the open+hmac handshake.
+# Commands that only read (status is the default) — they don't need the open+hmac-cmd handshake.
 _READONLY = frozenset({"status", "version", "hold", "logs"})
 
 # The system policy is what an INHERIT port resolves to, so it can't itself be INHERIT.
@@ -45,7 +45,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("-t", "--scan-timeout", type=float, default=5.0,
                    help="scan window in seconds (default: 5)")
     p.add_argument("-k", "--key",
-                   help="open+hmac secret as hex (else $ART_AC_STRIP_KEY, else the saved one)")
+                   help="open+hmac-cmd secret as hex (else $ART_AC_STRIP_KEY, else the saved one)")
     sub = p.add_subparsers(dest="cmd")
 
     sub.add_parser("scan",   help="list strips + advertised status (no connect)")
@@ -66,7 +66,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                     help="power-on behaviour ('system' follows the system policy)")
     sp = sub.add_parser("system-policy", help="set the system policy that 'system' outlets follow")
     sp.add_argument("policy", choices=list(SYSTEM_POLICY), help="system power-on behaviour")
-    sub.add_parser("enroll", help="enroll an open+hmac secret (hold the button first); saves it locally")
+    sub.add_parser("enroll", help="enroll an open+hmac-cmd secret (hold the button first); saves it locally")
     sub.add_parser("version", help="print the running firmware version")
     sub.add_parser("hold", help="connect and keep the link open (Ctrl-C to release); no reads/writes")
     sub.add_parser("logs", help="stream the firmware log over BLE (debug builds; Ctrl-C to stop)")
@@ -120,7 +120,7 @@ async def _dispatch(args: argparse.Namespace) -> int:
         secret = _resolve_secret(args, address)              # None on bonding/open strips
         if cmd == "ota":
             return await _ota(address, args.file, secret)    # owns its own connect + retry loop
-        # control commands require auth on an open+hmac strip; reads don't.
+        # control commands require auth on an open+hmac-cmd strip; reads don't.
         async with ble_client.connect(address, secret, require_auth=cmd not in _READONLY) as strip:
             if cmd == "version":
                 print(await strip.read_version())

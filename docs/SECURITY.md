@@ -8,17 +8,17 @@ _who may look_. The `open` modes leave reads (device info, status, notifications
 range; `bonded` encrypts the link and hides them all — a passive scanner sees only the advertisement
 (name plus an optional status byte you can disable).
 
-`bonded` is the **default** (build flag `APP_BLE_SECURITY`); `open` and `open+hmac` are
+`bonded` is the **default** (build flag `APP_BLE_SECURITY`); `open` and `open+hmac-cmd` are
 opt-in. The trade in one table:
 
 | Mode               | Link      | Control gated by               | Roams? | Confidential? | Reach for it when                      |
 | ------------------ | --------- | ------------------------------ | ------ | ------------- | -------------------------------------- |
 | `bonded`           | encrypted | holding a BLE bond             | No¹    | **Yes**       | most secure; one fixed controller      |
-| `open+hmac`        | plaintext | a signed, replay-proof command | Yes    | No            | it must roam across adapters / proxies |
+| `open+hmac-cmd`        | plaintext | a signed, replay-proof command | Yes    | No            | it must roam across adapters / proxies |
 | `open`             | plaintext | nothing — anyone in range      | Yes    | No            | bench / everything in range is trusted |
 
 ¹ A bond lives on the one controller that paired, so it can't follow the strip across adapters; bond
-each reachable controller to cover roaming. `open+hmac` carries its secret per-command, so it roams
+each reachable controller to cover roaming. `open+hmac-cmd` carries its secret per-command, so it roams
 for free.
 
 Credentials are admitted only during a **button-gated enrollment window**: no button, no new
@@ -56,7 +56,7 @@ Why bonding is the hard mode — anywhere, not just under Home Assistant:
   an encrypted characteristic over an unbonded link; and whether a returning peer *restores* or
   *re-pairs* depends on which side remembers what.
 
-And if this mode gives you grief — don't grind on it: `open+hmac` exists for exactly this reason.
+And if this mode gives you grief — don't grind on it: `open+hmac-cmd` exists for exactly this reason.
 
 ## `open`
 
@@ -67,7 +67,7 @@ everything in range is trusted. Plenty of real non-lock gadgets ship exactly lik
 Bot/Curtain/Plug Mini, many cheap plugs) — but "others do it" isn't a safety argument. Don't ship
 your house on it.
 
-## `open+hmac` (opt-in)
+## `open+hmac-cmd` (opt-in)
 
 > The room is open — look all you like. But every _order_ must be signed in your own hand, and the
 > bouncer keeps a tally, so he won't act on the same note twice.
@@ -96,5 +96,5 @@ command, not _what_ it was, which for an outlet is fine.
 
 ---
 
-So: `bonded` is strongest and the only confidential mode, but it rides one controller; `open+hmac`
+So: `bonded` is strongest and the only confidential mode, but it rides one controller; `open+hmac-cmd`
 signs every command and roams freely; `open` trusts the whole room. Pick your trade.

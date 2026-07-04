@@ -703,7 +703,7 @@ static void signal_fault(void) {
 #if CONFIG_APP_BLE_SECURITY_BONDED
 #define ADV_SECURITY_BONDING 1   // mfg byte 0: a control client must bond (Home Assistant detects this)
 #else
-#define ADV_SECURITY_BONDING 0   // open / open+hmac — hmac is detected from the counter characteristic
+#define ADV_SECURITY_BONDING 0   // open / open+hmac-cmd — hmac is detected from the counter characteristic
 #endif
 
 // Manufacturer data: 0xFFFF (no-company test id) ‖ security-mode byte ‖ optional 2-byte status mask

@@ -25,7 +25,7 @@ class FakeClient:
         self.disconnect_calls = 0
         self.disconnect_raises = False
         self.fail_reboot_write = False
-        self.has_counter_char = False   # open+hmac strips expose CHR_COUNTER
+        self.has_counter_char = False   # open+hmac-cmd strips expose CHR_COUNTER
         self.refuse_writes = False      # strip rejects control: ATT Insufficient Authentication
         self.refuse_reads = False       # bonded strip rejects unbonded reads too
 
@@ -378,7 +378,7 @@ async def test_connect_writes_bare_when_no_counter_char(monkeypatch) -> None:
 async def test_connect_require_auth_without_secret_raises(monkeypatch) -> None:
     created: dict = {}
     _patch_client(monkeypatch, created, has_counter_char=True)
-    with pytest.raises(ble_client.AuthRequired):        # open+hmac strip, no key, control op → fail fast
+    with pytest.raises(ble_client.AuthRequired):        # open+hmac-cmd strip, no key, control op → fail fast
         async with ble_client.connect("AA", None, require_auth=True):
             pass
 

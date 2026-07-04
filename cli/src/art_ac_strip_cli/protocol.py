@@ -20,21 +20,21 @@ CHR_PORTS       = "d05e0002-d055-4d05-e000-d055e6d055e6"
 CHR_POLICY      = "d05e0003-d055-4d05-e000-d055e6d055e6"   # power-on policy (read/write/notify)
 CHR_OTA_CTRL    = "d05e0004-d055-4d05-e000-d055e6d055e6"
 CHR_OTA_DATA    = "d05e0005-d055-4d05-e000-d055e6d055e6"
-CHR_COUNTER     = "d05e0006-d055-4d05-e000-d055e6d055e6"   # open+hmac: read replay counter
-CHR_ENROLL      = "d05e0007-d055-4d05-e000-d055e6d055e6"   # open+hmac: write secret (window only)
+CHR_COUNTER     = "d05e0006-d055-4d05-e000-d055e6d055e6"   # open+hmac-cmd: read replay counter
+CHR_ENROLL      = "d05e0007-d055-4d05-e000-d055e6d055e6"   # open+hmac-cmd: write secret (window only)
 CHR_INFO        = "d05e0008-d055-4d05-e000-d055e6d055e6"   # read: [version][port_count]
 CHR_LOGS        = "d05e0009-d055-4d05-e000-d055e6d055e6"   # notify: log stream (CONFIG_APP_BLE_LOGS)
 CHR_DIS_SERIAL  = "00002a25-0000-1000-8000-00805f9b34fb"
 CHR_FW_REVISION = "00002a26-0000-1000-8000-00805f9b34fb"
 
-# open+hmac signed writes (mirrors firmware/main/auth.{h,c}).
+# open+hmac-cmd signed writes (mirrors firmware/main/auth.{h,c}).
 AUTH_SECRET_LEN = 32
 AUTH_TAG_LEN    = 16   # truncated HMAC-SHA256
 COUNTER_LEN     = 8    # u64 little-endian
 
 
 def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:
-    """Wrap a control command in its open+hmac envelope: command ‖ counter ‖ tag."""
+    """Wrap a control command in its open+hmac-cmd envelope: command ‖ counter ‖ tag."""
     body = command + counter.to_bytes(COUNTER_LEN, "little")
     tag = hmac.new(secret, body, hashlib.sha256).digest()[:AUTH_TAG_LEN]
     return body + tag

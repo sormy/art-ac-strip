@@ -8,7 +8,7 @@
 
 esp_err_t ble_init(const char *device_name);
 
-// Both bonding and open+hmac enrol a credential (a bond / a secret) during a button-gated
+// Both bonding and open+hmac-cmd enrol a credential (a bond / a secret) during a button-gated
 // window; pure open has nothing to enrol, so the whole window is compiled out.
 #if CONFIG_APP_BLE_SECURITY_BONDED || CONFIG_APP_BLE_HMAC_AUTH
 #define APP_BLE_ENROLLMENT_WINDOW 1

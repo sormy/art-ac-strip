@@ -28,7 +28,7 @@ regression: ## the shipped-bug catalog
 bonded: ## bonded-only (destructive; pairs and factory-resets)
 	$(PYTEST) -m bonded --destructive $(ADDR)
 
-hmac: ## open+hmac-only
+hmac: ## open+hmac-cmd only
 	$(PYTEST) -m hmac $(ADDR)
 
 test: ## default run — all tests except the destructive ones (they skip; use `all`)

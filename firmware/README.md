@@ -15,7 +15,7 @@ stock Tuya CB2S Wi-Fi module. Local BLE control, no Wi-Fi/cloud. Protocol:
   policy.
 - **Advertised status byte** — scanners see outlet state without connecting
   (`CONFIG_APP_ADV_STATUS_BYTE`).
-- **Three security modes** — `bonded` (default: encrypted link, the strongest), `open+hmac`
+- **Three security modes** — `bonded` (default: encrypted link, the strongest), `open+hmac-cmd`
   (plaintext but control writes signed with HMAC + a replay counter, no bond — roams freely), or
   `open`. Secrets/bonds are admitted only in a button-opened enrollment window. Up to
   `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` clients (default 5).
@@ -76,21 +76,21 @@ different mode with `EXTRA_SDKCFG=` — no need to edit the committed defaults. 
 
 ```sh
 make release flash                                                            # bonded (default)
-make release flash EXTRA_SDKCFG=sdkconfig.openhmac BUILD_DIR=.build/openhmac  # open+hmac (signed, roams)
+make release flash EXTRA_SDKCFG=sdkconfig.openhmac-cmd BUILD_DIR=.build/openhmac-cmd  # open+hmac-cmd (signed, roams)
 make release flash EXTRA_SDKCFG=sdkconfig.open     BUILD_DIR=.build/open      # open, no auth
 ```
 
 `make menuconfig` is the interactive alternative (it edits the build dir's `sdkconfig`, not the
 defaults). To push a non-default mode over BLE, give `ota` the same `EXTRA_SDKCFG=` — it builds release
 into its own per-mode dir, so no `BUILD_DIR` needed. `bonded` pushes over the already-bonded link
-(pair once first); `open+hmac` signs each write with the enrolled key, taken from `KEY=<64 hex>` or a
+(pair once first); `open+hmac-cmd` signs each write with the enrolled key, taken from `KEY=<64 hex>` or a
 gitignored `.ota-key` file (`echo <hex> > firmware/.ota-key` once, then plain `make ota`). Hold the
 button while it pushes and the key is enrolled first, so a fresh or factory-reset strip comes up over
 the air:
 
 ```sh
-make ota                                            # bonded image (or open+hmac via firmware/.ota-key)
-make ota EXTRA_SDKCFG=sdkconfig.openhmac KEY=<hex>  # open+hmac, key inline instead of the file
+make ota                                            # bonded image (or open+hmac-cmd via firmware/.ota-key)
+make ota EXTRA_SDKCFG=sdkconfig.openhmac-cmd KEY=<hex>  # open+hmac-cmd, key inline instead of the file
 ```
 
 The pusher is `tools/ota.py` — a self-contained `uv run --script` (its own `bleak`, no CLI, no

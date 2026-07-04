@@ -31,7 +31,7 @@ _LOGGER = logging.getLogger(__name__)
 
 
 def _valid_key(value: str) -> str:
-    """Empty (bonding/open strip) or a 32-byte hex open+hmac secret — anything else is a typo."""
+    """Empty (bonding/open strip) or a 32-byte hex open+hmac-cmd secret — anything else is a typo."""
     value = (value or "").strip()
     if not value:
         return ""
@@ -63,7 +63,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_reauth_confirm(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Re-prompt for the open+hmac key and store it on the existing entry."""
+        """Re-prompt for the open+hmac-cmd key and store it on the existing entry."""
         entry = self._get_reauth_entry()
         errors: dict[str, str] = {}
         if user_input is not None:
@@ -139,7 +139,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         """Branch on firmware mode. Returns a result, or None (errors set) to re-show.
 
         Bonding comes from the advert's mode byte — no connect, so we never read/write an unbonded
-        encrypted link. Only open/open+hmac reach the connect (discovery, no read) to tell them apart.
+        encrypted link. Only open/open+hmac-cmd reach the connect (discovery, no read) to tell them apart.
         """
         assert self._info is not None
         address = self._info.address
@@ -246,7 +246,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
     async def async_step_key(
         self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
-        """Set the open+hmac key — shared by setup and reconfigure (incl. a bonding→hmac reflash).
+        """Set the open+hmac-cmd key — shared by setup and reconfigure (incl. a bonding→hmac reflash).
 
         Repair pre-fills the current key (submit to keep it, edit to change); setup starts blank.
         Blank enrolls a fresh key. A pasted key at setup is stored as-is (assumed already enrolled,

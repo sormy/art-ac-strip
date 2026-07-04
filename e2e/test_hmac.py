@@ -1,4 +1,4 @@
-"""open+hmac — signed control, enrollment window, replay + counter, key persistence.
+"""open+hmac-cmd — signed control, enrollment window, replay + counter, key persistence.
 
 Auto-skips unless the flashed firmware exposes the counter char (detected as `hmac`). Reads are open
 (no key needed) so the non-mutating checks use the plain `strip`; anything that enrolls a key is

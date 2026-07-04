@@ -5,7 +5,7 @@
 
 #define MAX_ENTRIES 16
 #define MAX_KEY     16
-#define MAX_VAL     256   // fits the open+hmac secret table blob (6 × 32 B)
+#define MAX_VAL     256   // fits the open+hmac-cmd secret table blob (6 × 32 B)
 
 typedef struct {
     int     used;

@@ -1,4 +1,4 @@
-"""Per-strip open+hmac secrets, stashed in ~/.config/art-ac-strip/secrets.json.
+"""Per-strip open+hmac-cmd secrets, stashed in ~/.config/art-ac-strip/secrets.json.
 
 The strip's bouncer wants a secret; this is where the CLI keeps its copy so you
 don't retype 64 hex chars every time you flip a light.

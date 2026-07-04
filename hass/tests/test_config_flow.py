@@ -161,7 +161,7 @@ async def test_discovery_aborts_if_configured(hass: HomeAssistant, enable_blueto
 
 
 
-# ---- open+hmac key dialog (paste or enroll inline) --------------------------
+# ---- open+hmac-cmd key dialog (paste or enroll inline) --------------------------
 
 async def test_hmac_paste_key_creates_entry(hass: HomeAssistant, enable_bluetooth) -> None:
     result = await _discover(hass, mode="hmac")
