@@ -10,6 +10,7 @@ E2E-specific.
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from bleak import BleakClient, BleakScanner
@@ -134,6 +135,24 @@ class Strip:
             cb(proto.decode_status(bytes(data)))
 
         await self._c.start_notify(proto.CHR_PORTS, on)
+
+
+@asynccontextmanager
+async def connect(address: str):
+    """A connected Strip with the debug channel live. Used by fixtures and by reboot-reconnect steps."""
+    device = await find(address)
+    async with BleakClient(device) as client:
+        s = Strip(client)
+        await s.debug.start()
+        yield s
+
+
+async def reboot_and_read_status(strip: "Strip", address: str, settle: float = 6.0) -> int:
+    """Power-cycle via the debug char, reconnect, and return the status mask the strip booted into."""
+    await strip.debug.reboot()
+    await asyncio.sleep(settle)   # let it restart, apply power-on policy, and re-advertise
+    async with connect(address) as s2:
+        return await s2.read_status()
 
 
 async def find(address: str, timeout: float = 15.0) -> BLEDevice:

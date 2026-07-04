@@ -68,18 +68,9 @@ async def test_unbonded_read_denied(unbonded_strip):
         await unbonded_strip.client.read_gatt_char(proto.CHR_PORTS)
 
 
-# 0663604 — esp_ota_begin's upfront full erase starved the radio and dropped EVERY link. An OTA must
-# now complete WITH a second connection held throughout (the headline symptom).
-@pytest.mark.slow
-@pytest.mark.destructive
-async def test_ota_does_not_drop_a_second_connection(strip, strip_addr):
-    dropped = asyncio.Event()
-
-    device = await find(strip_addr)
-    async with BleakClient(device, disconnected_callback=lambda _c: dropped.set()) as watcher:
-        s_watch = Strip(watcher)
-        await s_watch.debug.start()
-        pytest.skip("push a real image via `art-ac-strip update` here; then assert not dropped.is_set()")
+# OTA regressions (0663604 erase-storm, mid-flash safety) are NOT here — automating them needs a real
+# ~1 MB image, a second adapter, and watching the flash, which BLE-from-one-host can't do. They stay
+# in docs/E2E.md as manual checks.
 
 
 # fd644b9 (log framing) — truncated/over-long lines used to emit a NUL and drop their newline; the

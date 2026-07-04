@@ -8,14 +8,12 @@ destructive tests (factory reset, reboot) skip unless --destructive is given.
 from __future__ import annotations
 
 import os
-from contextlib import asynccontextmanager
 
 import pytest
 import pytest_asyncio
-from bleak import BleakClient
 
 import hostbt
-from harness import Strip, find
+from harness import connect
 
 MODES = ("open", "hmac", "bonded")
 
@@ -65,15 +63,6 @@ def strip_mode(request: pytest.FixtureRequest) -> str:
     return request.config.getoption("--strip-mode")
 
 
-@asynccontextmanager
-async def _connect(addr: str):
-    device = await find(addr)
-    async with BleakClient(device) as client:
-        s = Strip(client)
-        await s.debug.start()
-        yield s
-
-
 @pytest_asyncio.fixture
 async def strip(strip_addr: str):
     """A freshly-connected strip with the debug channel live. Fresh per test for isolation.
@@ -81,7 +70,7 @@ async def strip(strip_addr: str):
     On a `bonded` build this assumes a bond already exists for this host (bond once, or run a
     `--destructive` bonding test first); `bonded_strip` establishes one from scratch.
     """
-    async with _connect(strip_addr) as s:
+    async with connect(strip_addr) as s:
         yield s
 
 
@@ -91,7 +80,7 @@ async def unbonded_strip(request: pytest.FixtureRequest, strip_addr: str):
     if not request.config.getoption("--destructive"):
         pytest.skip("forgets the host bond — pass --destructive")
     await hostbt.forget(strip_addr)
-    async with _connect(strip_addr) as s:
+    async with connect(strip_addr) as s:
         yield s
 
 
@@ -104,7 +93,7 @@ async def bonded_strip(request: pytest.FixtureRequest, strip_addr: str):
     if not request.config.getoption("--destructive"):
         pytest.skip("creates a bond — pass --destructive")
     await hostbt.forget(strip_addr)
-    async with _connect(strip_addr) as s:
+    async with connect(strip_addr) as s:
         await hostbt.pair_in_window(s)
         yield s
     await hostbt.forget(strip_addr)

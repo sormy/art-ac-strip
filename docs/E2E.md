@@ -44,22 +44,26 @@ radio. Two layers:
 Per-port: Off / On / Last state / Inherit; system default: Off / On / Last state ("Inherit" follows
 it). Changes take effect on the **next** power-up.
 
-- [ ] **System On** — system = On, port = Inherit → reset → port powers up **On**
-- [ ] **System Off** — system = Off, port = Inherit → reset → port powers up **Off**
+- [ ] **System On** — system = On, port = Inherit → reset → port powers up **On** **[auto]**
+- [ ] **System Off** — system = Off, port = Inherit → reset → port powers up **Off** **[auto]**
 - [ ] **Per-port override** — system = Off, port = On → reset → port powers up **On** (own policy
-      wins)
-- [ ] **Last state** — port = Last state; on → reset → on; off → reset → off
-- [ ] **Policies persist** — set policies, reset → read back unchanged **[auto: --destructive]**
-- [ ] **Glitch-free boot** — outlets start Off on power-up, then settle to policy (no spurious On)
+      wins) **[auto]**
+- [ ] **Last state** — port = Last state; on → reset → on; off → reset → off **[auto]**
+- [ ] **Policies persist** — set policies, reset → read back unchanged **[auto]**
+- [ ] **Glitch-free boot** — outlets start Off on power-up, then settle to policy (no spurious On) —
+      **manual only** (the sub-second transient is gone by the time BLE reconnects)
 
-### OTA
+### OTA — manual only
+
+Not automatable from the E2E suite (needs a real ~1 MB image, a second adapter, and watching the
+flash). Run these by hand for a release; push with `art-ac-strip update <ADDR> <image.bin>`.
 
 - [ ] **OTA works** — push an image → validates, reboots into the new firmware
 - [ ] **State survives OTA** — outlet policies and last state intact after the update
 - [ ] **OTA safety** — interrupt the transfer mid-way → strip stays on the **old** image (not
       bricked)
 - [ ] **OTA holds other links** — push an image while a second client stays connected → the second
-      link survives the flash (the erase-starves-radio regression) **[auto: needs a real image + --destructive]**
+      link survives the flash (regression `0663604`: the upfront-erase radio-starvation storm)
 
 ### Misc
 
