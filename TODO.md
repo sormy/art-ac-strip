@@ -7,16 +7,18 @@ awaiting hardware/e2e confirmation** (each carries a **Confirm** note) · `[~]` 
 
 A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Coverage of the current `[?]`s:
 
-- **Covered** by `e2e/test_regression.py` (+ `test_bonded.py`) — a clean run closes these:
+- **Covered** by `e2e/test_regression.py` (+ `test_bonded.py`, `test_lifecycle.py`) — a clean run closes:
   `enc_change`-terminate & window-survives-reconnect (`test_window_survives_a_returning_bonded_client`,
   `test_reconnect_restores_does_not_repair`), NVS-churn (`test_reconnect_does_not_rewrite_unchanged_cccd`),
   track-on-first-sight / notify-silently-dead (`test_notify_alive_after_reconnect`), bonds-persist
-  (`test_new_bond_increments_from_zero`), log-framing (`test_log_stream_is_clean_lines`).
-- **Partial** — LED-priority: `test_armed_pairing_led_streams_before_release` sees the armed BREATHE, but
-  nothing asserts breathe/factory-blink *outranking* a live connection. Bonds-persist covers new-bond
-  0→1 but not the pool-overflow eviction (hard to force from one host).
-- **No e2e** — stale-armed-LED-at-press-start (no test); the **OTA** pusher (manual: real image + 2nd
-  adapter); **HASS** idle-disconnect (needs a HASS instance — the suite is bleak-direct).
+  (`test_new_bond_increments_from_zero`), log-framing (`test_log_stream_is_clean_lines`), and LED-priority
+  — breathe survives a mid-window connect (`test_window_survives_a_returning_bonded_client`) + factory-arm
+  slow-blink outranks a held link (`test_factory_arm_blinks_slow_while_connected`).
+- **Partial** — bonds-persist covers new-bond 0→1 but not the pool-overflow eviction (needs 7 bonded
+  peers — can't force from one host).
+- **No e2e** — stale-armed-LED-at-press-start (repro needs a factory-arm *without* the reset, which a
+  timed hold can't produce); the **OTA** pusher (manual: real image + 2nd adapter); **HASS**
+  idle-disconnect (needs a HASS instance — the suite is bleak-direct).
 
 ## Bugs to check (live hardware)
 

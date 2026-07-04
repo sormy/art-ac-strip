@@ -8,7 +8,7 @@ import asyncio
 
 import pytest
 
-from harness import PAIRING_HOLD_MS
+from harness import FACTORY_HOLD_MS, PAIRING_HOLD_MS
 
 pytestmark = pytest.mark.extended
 
@@ -25,6 +25,18 @@ async def test_armed_pairing_led_streams_before_release(strip):
     await strip.debug.wait(lambda s: s.window_open, timeout=8.0)
     # The armed-pairing BREATHE and the window-open BREATHE are both BREATHE; the point is it reached it.
     assert strip.debug.saw(lambda s: s.led == "BREATHE")
+
+
+@pytest.mark.destructive
+@pytest.mark.slow
+async def test_factory_arm_blinks_slow_while_connected(strip):
+    """The factory-armed slow blink must outrank the held link's SOLID (the LED priority chain).
+
+    Factory-resets the strip on release, so it's destructive; we only wait to *see* the armed blink,
+    which the injected hold reaches (~10 s) while still connected, before the reset drops the link.
+    """
+    await strip.debug.button(FACTORY_HOLD_MS)
+    await strip.debug.wait(lambda s: s.led == "BLINK_SLOW", timeout=12.0)
 
 
 async def test_window_closes_on_short_press(strip):

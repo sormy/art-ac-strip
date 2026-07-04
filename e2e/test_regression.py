@@ -47,6 +47,8 @@ async def test_window_survives_a_returning_bonded_client(bonded_strip, strip_add
         s2 = Strip(c)
         await s2.debug.start()
         await asyncio.sleep(1.0)
+        # The exact LED bug order: breathing first, THEN a connect event — it must not re-derive to SOLID.
+        assert bonded_strip.debug.latest.led == "BREATHE", "a mid-window connect clobbered the armed LED"
     assert bonded_strip.debug.latest.window_open, "a restore wrongly closed the window"
 
 
