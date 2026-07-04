@@ -9,6 +9,9 @@ dependencies = [
     "pytest-asyncio>=1.0",
 ]
 
+[tool.uv]
+package = false   # a suite of scripts, not a distributable — uv only manages the venv
+
 [tool.pytest.ini_options]
 testpaths = ["."]
 asyncio_mode = "auto"

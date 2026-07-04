@@ -8,24 +8,26 @@ so the suite opens the pairing window and power-cycles with no finger on the but
 ## Prerequisites
 
 - Strip flashed with the **debug profile** (`CONFIG_APP_BLE_DEBUG=y`; `make flash`).
-- A Linux host with a working BLE adapter (bonding tests need BlueZ).
-- `cd e2e && uv sync` (or `pip install -e .`) — installs `bleak` + `pytest-asyncio`.
+- A host with a working BLE adapter (bonding: macOS needs `blueutil`; Linux needs BlueZ + an agent).
+- `uv` installed. `uv run` (via `make`) creates the `.venv` on demand — no manual setup.
 
 ## Run
 
 ```bash
-export STRIP_ADDR=40:4C:CA:F4:E5:A2        # your strip's BLE address (scan to find it)
+cd e2e
+export STRIP_ADDR=40:4C:CA:F4:E5:A2   # your strip's BLE address (scan to find it)
 
-pytest e2e -m smoke                        # 1-minute liveness — always start here
-pytest e2e -m "main or extended"           # the core suite
-pytest e2e -m regression                   # the shipped-bug catalog
-pytest e2e                                  # everything applicable to the flashed mode
-
-pytest e2e --strip-mode open               # match the build (open | hmac | bonded, default bonded)
-pytest e2e --destructive                   # also run factory-reset / reboot tests
+make smoke        # 1-minute liveness — always start here
+make main         # core contract (control / state / policy)
+make regression   # the shipped-bug catalog
+make test         # everything applicable to the flashed firmware
+make destructive  # also the reboot / factory-reset tests
+make help         # all targets
 ```
 
-`--strip-addr` overrides `STRIP_ADDR`. No address → the suite skips (never fails blind).
+The firmware mode (open / hmac / bonded) is auto-detected, so bonded tests skip themselves on an open
+build — nothing to pass. No `STRIP_ADDR` → the suite skips (never fails blind). Raw pytest works too:
+`uv run pytest -m smoke`.
 
 ## Suites (pytest markers)
 
