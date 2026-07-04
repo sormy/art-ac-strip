@@ -16,7 +16,7 @@ Exposes the six outlets of an art-ac-strip as Home Assistant **switch** entities
 
 ## Requirements
 
-- Home Assistant 2026.1+ with the Bluetooth integration set up.
+- Home Assistant 2026.3+ with the Bluetooth integration set up.
 - One of the strip's security modes (see [docs/SECURITY.md](https://github.com/sormy/art-ac-strip/blob/main/docs/SECURITY.md)):
   - **`bonded`** — the firmware **default** and the strongest mode: a one-time bond, done right in
     the setup flow (the integration bonds natively — no `bluetoothctl`, no `make bond`). The bond
