@@ -65,6 +65,7 @@ class FakeClient:
         self.written: list[tuple[str, bytes]] = []
         self.disconnected = False
         self.is_connected = True              # held-connection model checks this on reuse
+        self.fail_connect = False             # when True, establish_connection raises (unreachable strip)
 
     class _Services:
         @staticmethod
@@ -126,6 +127,11 @@ async def setup_integration(
 @contextlib.contextmanager
 def patch_ble(client: FakeClient):
     """Keep BLE mocked for a whole test: device handle, advert, connection."""
+    async def _establish(*_a, **_k):
+        if client.fail_connect:
+            raise BleakError("connect refused (test)")
+        return client
+
     with (
         patch(
             "homeassistant.components.bluetooth.async_ble_device_from_address",
@@ -137,7 +143,7 @@ def patch_ble(client: FakeClient):
         ),
         patch(
             "custom_components.art_ac_strip.device.establish_connection",
-            AsyncMock(return_value=client),
+            AsyncMock(side_effect=_establish),
         ),
     ):
         yield client

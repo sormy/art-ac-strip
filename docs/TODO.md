@@ -464,8 +464,14 @@ the rest was pure split-machinery and is dropped.
   idle-timer arm, raw `advert rx`, status/policy transitions. Unit-tested (89 pass). **Confirm on HASS:**
   link drops ~30 s after the last op; a flip from another client still lands instantly via the changed
   advert; `advert rx` lines appear on every state change.
-- [ ] **HASS: eager-subscribe on connect — subscriptions ride every connection, polls only bridge the
-  gaps.** Design (2026-07-03): (1) whenever a link exists (command, poll), subscribe status + policy on
+- [x] **HASS: eager-subscribe on connect ("free train") — DONE 2026-07-04.** Any connection (command or
+  poll) now pulls + subscribes the otherwise-polled state — power-on policy always, port status for
+  advert-less builds — via `_refresh_polled_state(client)` called from `_execute` after a successful op,
+  so an external change lands the moment HA next touches the strip (e.g. a switch toggle), not at the
+  ≤300 s poll tick. Raw client reads/`start_notify` (not `async_load_*` — that would deadlock on the held
+  `_operation_lock`), only on a fresh link (subscriptions persist while held, so a reused link does no
+  extra I/O). Poll loops stay the idle-gap fallback; 89 tests + 95% gate hold. Original design (2026-07-03):
+  (1) whenever a link exists (command, poll), subscribe status + policy on
   it → other-client changes land instantly while it's held; the link lifecycle stays owned by the 30 s
   idle timer (notify does NOT pin it). (2) With no link and no adverts, pull on the existing cadences
   (policy 300 s; status only in `ADV_STATUS_BYTE=n` builds, where the pull cadence correctly keeps the

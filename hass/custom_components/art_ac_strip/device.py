@@ -249,6 +249,7 @@ class StripDevice:
                     async with asyncio.timeout(op_timeout):        # live-link op is quick; a stall = wedged
                         await action(client)
                     self._reset_disconnect_timer()
+                    await self._refresh_polled_state(client)       # free train: pull polled state on this link
                     return
                 except ConfigEntryAuthFailed:
                     raise                                 # a missing key won't fix itself by retrying
@@ -331,6 +332,13 @@ class StripDevice:
         """CHR_POLICY change notify (while the connection is held)."""
         self._set_policy(bytes(data))
 
+    async def _read_and_subscribe_policy(self, client: BleakClientWithServiceCache) -> None:
+        """Read the current policy and, if not already, subscribe for later changes on the held link."""
+        self._set_policy(bytes(await client.read_gatt_char(CHR_POLICY)))
+        if not self._policy_subscribed:
+            await client.start_notify(CHR_POLICY, self._on_policy_notify)
+            self._policy_subscribed = True
+
     async def async_load_policy(self) -> None:
         """Read the current power-on policy, then subscribe for later changes.
 
@@ -338,17 +346,18 @@ class StripDevice:
         restored-CCCD initial push is dropped before BlueZ arms its handler, and the peer's same-value
         StartNotify fires no fresh subscribe. The subscription only carries changes during the held link.
         """
-        async def action(client: BleakClientWithServiceCache) -> None:
-            self._set_policy(bytes(await client.read_gatt_char(CHR_POLICY)))
-            if not self._policy_subscribed:
-                await client.start_notify(CHR_POLICY, self._on_policy_notify)
-                self._policy_subscribed = True
-
-        await self._execute(action, op_timeout=READ_TIMEOUT)
+        await self._execute(self._read_and_subscribe_policy, op_timeout=READ_TIMEOUT)
 
     def _on_status_notify(self, _sender: object, data: bytearray) -> None:
         """CHR_PORTS change notify (the advert-off fallback, while the connection is held)."""
         self._set_mask(int.from_bytes(bytes(data), "little") & self._mask_all)
+
+    async def _read_and_subscribe_status(self, client: BleakClientWithServiceCache) -> None:
+        """Read port state and, if not already, subscribe for later changes on the held link."""
+        self._set_mask(int.from_bytes(bytes(await client.read_gatt_char(CHR_PORTS)), "little") & self._mask_all)
+        if not self._status_subscribed:
+            await client.start_notify(CHR_PORTS, self._on_status_notify)
+            self._status_subscribed = True
 
     async def async_load_status(self) -> None:
         """Read port state, then subscribe — the fallback when a build doesn't advertise the status byte.
@@ -356,14 +365,23 @@ class StripDevice:
         Same as the policy path: the initial value comes from a read (reliable on a bonded or open link);
         the subscription only carries later changes, for advert-off builds while the link is held.
         """
-        async def action(client: BleakClientWithServiceCache) -> None:
-            data = await client.read_gatt_char(CHR_PORTS)
-            self._set_mask(int.from_bytes(bytes(data), "little") & self._mask_all)
-            if not self._status_subscribed:
-                await client.start_notify(CHR_PORTS, self._on_status_notify)
-                self._status_subscribed = True
+        await self._execute(self._read_and_subscribe_status, op_timeout=READ_TIMEOUT)
 
-        await self._execute(action, op_timeout=READ_TIMEOUT)
+    async def _refresh_polled_state(self, client: BleakClientWithServiceCache) -> None:
+        """Free train: on a link we already have open (a command, or a poll), pull + subscribe the state
+        that's otherwise on a poll clock — power-on policy always, port status for advert-less builds — so
+        an external change lands now instead of at the next tick. Best-effort and only on a fresh link
+        (subscriptions persist while it's held), so a reused link does no extra I/O.
+        """
+        try:
+            if not self._policy_subscribed:
+                async with asyncio.timeout(READ_TIMEOUT):
+                    await self._read_and_subscribe_policy(client)
+            if self.advert_has_status is False and not self._status_subscribed:
+                async with asyncio.timeout(READ_TIMEOUT):
+                    await self._read_and_subscribe_status(client)
+        except Exception as e:  # noqa: BLE001 — opportunistic; the poll loops still bridge any gap
+            _LOGGER.debug("%s: opportunistic state refresh skipped: %r", self.address, e)
 
     async def _write_policy(self, system: int, per_port: list[int]) -> None:
         """Write power-on policies, bit-packed; apply the known result locally (the notify reconciles)."""
