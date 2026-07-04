@@ -246,15 +246,21 @@ The items below are the gaps found, most-severe first.
   benign, but it's the one place missing the cross-task discipline `ports.c` applies to the mask (its
   `s_mux`). A small lock or an atomic snapshot would align it. `s_last_state`/`s_system_policy` are
   fine (single-writer or scalar).
-- [ ] **(Code org) `ble.c` is a 1131-line monolith (~10 responsibilities, ~5× the next module).** GATT
-  access callbacks, connection registry, subscription/notify fan-out, advertising, GAP events,
-  pairing-window/bonding, security gating, HMAC unwrap, LED forwarding, host lifecycle — all in one
-  file. Per `firmware/CLAUDE.md` (merge-by-default) most of it is cohesive "BLE peripheral" glue and
-  fine as-is. The one clean extraction: the **connection + subscription registry**
-  (`s_conns`/`s_subscribed`/`s_conn_generation` + `store/clear/count`/`set_subscription`/`snapshot`/
-  `notify_subscribers` + its `portMUX`) — genuinely independent, owns its own lock, and would be
-  unit-testable in isolation (today only reachable through the full `test_ble`). Extract to e.g.
-  `ble_conn.c`; leave the rest.
+- [ ] **(Code org) Decompose the 1144-line `ble.c` monolith (~10 responsibilities, ~5× the next
+  module).** GATT access callbacks, connection registry, subscription/notify fan-out, advertising, GAP
+  events, pairing-window/bonding, security gating, HMAC unwrap, LED forwarding, host lifecycle — all in
+  one file. Two clean extractions, each independently unit-testable (today only reachable through the
+  full `test_ble`):
+  - **bonding/pairing** → its own module that lifts into any NimBLE stack (the module-independence rule):
+    the pairing window (`s_pairing_open`/`open`/`close_pairing_window`), bond gating
+    (`peer_is_bonded`/`REQUIRE_BONDED`), overflow eviction (`store_status_cb`), and
+    `enc_change`/`PARING_COMPLETE` handling. The `unwrap_signed` glue over `auth.c` moves with it or
+    sits beside it; `auth.c` itself is already standalone but ESP-IDF-bound (NVS/PSA/`esp_log` baked in,
+    not injected) — decouple those to make the HMAC signer truly drop-anywhere.
+  - **connection + subscription registry** → `ble_conn.c`: `s_conns`/`s_subscribed`/`s_conn_generation`
+    + `store`/`clear`/`count`/`set_subscription`/`snapshot`/`notify_subscribers` + its `portMUX`; owns
+    its own lock.
+  Leave the cohesive GATT-table / advertising / host-lifecycle glue in `ble.c` (merge-by-default).
 - [x] **(By design, not a bug) Just Works = first-pairer-wins in the window.** No MITM protection:
   whoever completes pairing first during the open window wins the bond, incl. an attacker who
   connects during your 60 s. Fundamental to a no-display device; the short button-gated window is
