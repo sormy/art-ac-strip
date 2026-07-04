@@ -8,7 +8,10 @@ so the suite opens the pairing window and power-cycles with no finger on the but
 ## Prerequisites
 
 - Strip flashed with the **debug profile** (`CONFIG_APP_BLE_DEBUG=y`; `make flash`).
-- A host with a working BLE adapter (bonding: macOS needs `blueutil`; Linux needs BlueZ + an agent).
+- A host with a working BLE adapter. Bonding (`--destructive`) needs the pair dialog auto-accepted:
+  - **macOS**: `brew install blueutil`, and grant **Accessibility** to the terminal/CI process
+    (System Settings → Privacy & Security → Accessibility) so the suite can click the pair dialog.
+  - **Linux**: `bluetoothctl` + a running NoInputNoOutput agent (no dialog).
 - `uv` installed. `uv run` (via `make`) creates the `.venv` on demand — no manual setup.
 
 ## Run
