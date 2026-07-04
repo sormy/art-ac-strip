@@ -284,30 +284,29 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 - [ ] **Forward-compat review** before freezing. Past 16 ⇒ expander + byte arrays + MTU; bump `info`
   version then.
 
-## 2. Split the monorepo — RECONSIDERED 2026-07-04: likely keep it
+## 2. Split the monorepo — CANCELLED 2026-07-04: keeping the monorepo
 
-The split's primary driver was VSCode Python-vs-C autocomplete scoping — now solved **without splitting**
-by a committed multi-root workspace (`.vscode` item below). HACS is the only genuine split-forcer, and it's
-a *distribution* problem (the integration must sit at a repo root), fixable with a generated `-hass` mirror
-rather than fragmenting dev — symlinks don't work
+Decided against the split. The primary driver (VSCode Python-vs-C autocomplete scoping) is solved by the
+committed multi-root workspace; HACS is a *distribution* problem handled by a generated `-hass` mirror
+(`hass/scripts/publish-mirror.sh`, ready), not a dev split — symlinks don't work
 ([HACS #3832](https://github.com/hacs/integration/issues/3832): the GitHub API serves a symlink as a text
-file of its target path). Splitting before the wire contract freezes also 3×'s every cross-cutting change
-(the `open+hmac`→`open+hmac-cmd` rename was one atomic commit; three repos = three coordinated PRs). Keep
-the monorepo; only `hass/` might ever move, for HACS, and even then as a mirror.
+file of its target). And splitting before the wire contract freezes would 3× every cross-cutting change
+(the `open+hmac`→`open+hmac-cmd` rename was one atomic commit; three repos = three coordinated PRs). What
+this section produced that we keep: the workspace, the mirror script, and the CLI-independent OTA pusher;
+the rest was pure split-machinery and is dropped.
 
-- [ ] **(Deferred / likely skip) Split into `art-ac-strip` / `-cli` / `-hass`** — if ever, only `-hass` for
-  HACS, and as a generated mirror, not a dev split. Mechanism READY 2026-07-04: `hass/scripts/publish-mirror.sh`
-  subtree-splits `hass/` to [`sormy/art-ac-strip-hass`](https://github.com/sormy/art-ac-strip-hass) root
-  (pure git, no `gh`). Verified the HACS config lands at that root: `hacs.json` (`content_in_root:false`) +
-  `manifest.json` (docs/issues point at the monorepo — correct) are fine as-is; the two monorepo-relative
-  links in `hass/README` were absolutized so they don't 404 in the mirror. Release = a GitHub Release on
-  the mirror (web UI / API) at `manifest.json`'s version; with none, HACS installs from the default branch.
+- [x] **(CANCELLED — keeping the monorepo) Split into `art-ac-strip` / `-cli` / `-hass`.** HACS is served
+  instead by a generated mirror — `hass/scripts/publish-mirror.sh` subtree-splits `hass/` to
+  [`sormy/art-ac-strip-hass`](https://github.com/sormy/art-ac-strip-hass) root (pure git, no `gh`); its HACS
+  config lands correctly there (`hacs.json` `content_in_root:false` + `manifest.json` docs/issues → the
+  monorepo; the two `hass/README` links absolutized so they don't 404). Nothing else needs its own repo.
 - [x] **Per-repo `.vscode/` — DONE 2026-07-04 via a multi-root workspace (no split).**
   `art-ac-strip.code-workspace` lists firmware/cli/hass/e2e as roots; firmware keeps its C/C++ tooling in
   `firmware/.vscode/`, each Python project pins its own `.venv` in its `.vscode/settings.json`. The old
   repo-root `.vscode/` (one CLI-only interpreter for the whole tree) is gone — that mixed config was the
   autocomplete problem.
-- [ ] **Repoint GitHub links** to `sormy/art-ac-strip`/`-cli`/`-hass`; manifest links move to `-hass`.
+- [x] **(CANCELLED — no split) Repoint GitHub links.** All links stay on the monorepo `sormy/art-ac-strip`;
+  the HA `manifest.json` already points there (docs/issues), which is also correct for the mirror.
 - [?] **Standalone OTA pusher in the firmware repo (2026-07-04).** `firmware/tools/ota.py` — a
   self-contained PEP 723 script (`uv run --script`, inline `bleak` dep, no pyproject/venv, zero CLI
   import) driving BEGIN/DATA/END/REBOOT with the same 10× retry + open+hmac-cmd signing + reboot-confirm
@@ -319,14 +318,18 @@ the monorepo; only `hass/` might ever move, for HACS, and even then as a mirror.
   (fresh/factory-reset hmac) comes up over the air. API
   verified against bleak 3.0.2. **Confirm on hardware:** a bench `make ota` completes end to end, and
   an in-pairing-mode hmac strip enrolls + flashes.
-- [ ] **Tag releases** — `-hass` v1.0.0 (HACS), `-cli` (PyPI), `art-ac-strip` (OTA images).
+- [ ] **Tag releases from the monorepo** — CLI to PyPI (from `cli/`), OTA images (from `firmware/`), and
+  HACS via the mirror + a GitHub Release at `manifest.json`'s version. No per-repo split needed.
 
-## 3. Refine docs
+## 3. Refine docs — CANCELLED 2026-07-04 (split-predicated; moot in the monorepo)
 
-- [ ] **Distribute `docs/`** — firmware repo is the hub (`BLE.md`/`HARDWARE.md`/`SECURITY.md`);
-  repo-specific bits live with their repo.
-- [ ] **Split `README.md`** into a front-door per repo.
-- [ ] **Distribute logos** into each repo.
+- [x] **(Moot — monorepo) Distribute `docs/`** — stays central at the repo root (its own workspace root);
+  nothing to distribute.
+- [x] **(Moot — monorepo) Split `README.md`** — already effectively done: each sub-project has its own
+  README, with the root `README.md` as the front door. The one front page that mattered (the HACS mirror's
+  `hass/README`) is handled — main-repo pointer + absolutized links.
+- [x] **(Moot — monorepo) Distribute logos** — one root `logo.png` serves the main README; the HACS mirror
+  takes its integration icon from `home-assistant/brands`, not its own repo.
 
 ## Backlog (after the wrap-up)
 
