@@ -24,6 +24,9 @@ ruleset, everywhere.
   over-split.
 - Reject input, don't clamp. Return errors, don't panic. No silent failures — propagate and terminate
   at the top; roll state back rather than report a lie.
+- Relax on inputs, strict on outputs — tolerate benign, forward-compatible input variation (ignore
+  trailing bytes or fields you don't need); emit canonical, fully-specified output. Form only: invalid
+  or out-of-range input still errors (above).
 - Unknown stays unknown — represent not-yet-known explicitly (e.g. `None`), never fabricate a default to
   paper over it. Fail loudly instead of guessing.
 - Never call an external subsystem (the BLE stack, IO) while holding a module lock: collect under the
