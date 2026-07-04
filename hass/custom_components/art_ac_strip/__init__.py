@@ -79,12 +79,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> boo
 
 
 async def _poll_policy(device: StripDevice) -> None:
-    """Keep the power-on selects populated, self-healing on failure.
+    """Keep the power-on selects fresh — the idle-gap fallback beneath the free train.
 
-    `async_load_policy` SUBSCRIBES (no read) — the strip pushes the current value on subscribe and
-    every change after, so this never reads an encrypted char on an unbonded link (which would wedge
-    it). Retry fast until the first push lands (selects light up), then relax — the subscription keeps
-    them fresh; the poll just re-establishes it after an idle disconnect.
+    `async_load_policy` READS the current value (reliable on a bonded/open link) and subscribes for
+    changes while the link is held. Any command connection already refreshes policy on the way (the
+    free train), so this only bridges long idle stretches: it re-reads on its cadence when nothing
+    else has touched the strip (the held-link subscription dies at the 30 s idle disconnect). Retry
+    fast until the first read lands (selects light up), then relax.
     """
     was_loaded = False
     failing = False   # warn once per outage streak, not every tick
