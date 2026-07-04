@@ -224,7 +224,7 @@ async def test_hmac_full_table_shows_error(hass: HomeAssistant, enable_bluetooth
 
 
 async def test_user_flow_no_devices(hass: HomeAssistant, enable_bluetooth) -> None:
-    with patch("custom_components.art_ac_strip.config_flow.async_discovered_service_info", return_value=[]):
+    with patch("custom_components.art_ac_strip.config_flow.bluetooth.async_discovered_service_info", return_value=[]):
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "no_devices_found"
@@ -232,7 +232,7 @@ async def test_user_flow_no_devices(hass: HomeAssistant, enable_bluetooth) -> No
 
 async def test_user_flow_pick_open_adds(hass: HomeAssistant, enable_bluetooth) -> None:
     with patch(
-        "custom_components.art_ac_strip.config_flow.async_discovered_service_info",
+        "custom_components.art_ac_strip.config_flow.bluetooth.async_discovered_service_info",
         return_value=[service_info()],
     ):
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
@@ -455,7 +455,7 @@ async def test_form_schemas_are_json_serializable(hass: HomeAssistant, enable_bl
         voluptuous_serialize.convert(result["data_schema"], custom_serializer=cv.custom_serializer)
 
     with patch(
-        "custom_components.art_ac_strip.config_flow.async_discovered_service_info",
+        "custom_components.art_ac_strip.config_flow.bluetooth.async_discovered_service_info",
         return_value=[service_info()],
     ):
         ok(await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER}))

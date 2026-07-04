@@ -9,10 +9,7 @@ from typing import Any
 import voluptuous as vol
 
 from homeassistant.components import bluetooth
-from homeassistant.components.bluetooth import (
-    BluetoothServiceInfoBleak,
-    async_discovered_service_info,
-)
+from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
 from homeassistant.config_entries import SOURCE_RECONFIGURE, ConfigFlow, ConfigFlowResult
 from homeassistant.const import CONF_ADDRESS
 
@@ -119,7 +116,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
                 return routed
 
         current = self._async_current_ids()
-        for info in async_discovered_service_info(self.hass):
+        for info in bluetooth.async_discovered_service_info(self.hass):
             if info.address not in current and info.name.startswith(NAME_PREFIX):
                 self._discovered[info.address] = info
         if not self._discovered:
