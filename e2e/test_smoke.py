@@ -2,7 +2,7 @@
 
 import pytest
 
-from art_ac_strip_cli import protocol as proto
+import wire as proto
 
 pytestmark = pytest.mark.smoke
 
@@ -18,5 +18,5 @@ async def test_debug_channel_reports_state(strip):
 
 async def test_info_readable(strip):
     version, port_count = await strip.read_info()
-    assert version == 1                      # contract v1
+    assert version == proto.CONTRACT_VERSION
     assert port_count == proto.PORTS_COUNT

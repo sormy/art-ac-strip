@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from art_ac_strip_cli import protocol as proto
+import wire as proto
 from harness import Strip, find
 
 pytestmark = pytest.mark.extended

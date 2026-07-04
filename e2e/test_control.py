@@ -8,7 +8,7 @@ import asyncio
 import pytest
 from bleak.exc import BleakError
 
-from art_ac_strip_cli import protocol as proto
+import wire as proto
 
 pytestmark = pytest.mark.main
 

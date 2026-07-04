@@ -15,9 +15,9 @@ from dataclasses import dataclass
 from bleak import BleakClient, BleakScanner
 from bleak.backends.device import BLEDevice
 
-from art_ac_strip_cli import protocol as proto
+import wire as proto
 
-CHR_DEBUG = "d05e000a-d055-4d05-e000-d055e6d055e6"
+CHR_DEBUG = proto.CHR_DEBUG
 
 PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (10000)
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)

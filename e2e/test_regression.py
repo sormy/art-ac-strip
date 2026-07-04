@@ -11,7 +11,7 @@ import pytest
 from bleak import BleakClient
 from bleak.exc import BleakError
 
-from art_ac_strip_cli import protocol as proto
+import wire as proto
 from harness import Strip, find
 
 pytestmark = pytest.mark.regression
