@@ -176,7 +176,7 @@ async def test_set_port_writes_payload_and_holds_connection(dev, fake_connect) -
     fake_connect(0b000100)
     await dev.set_port(2, True)
     client = fake_connect.holder["client"]
-    assert client.written == [(const.CHR_PORTS, bytes([const.OP_PORT_ON, 2, 0]))]
+    assert client.written == [(const.CHR_PORTS, bytes([const.OP_PORT_ON, 2]))]
     assert not client.disconnected            # held for reuse, not dropped per command
     await dev.async_shutdown()                # released (and idle timer cancelled) on shutdown
     assert client.disconnected
@@ -185,25 +185,25 @@ async def test_set_port_writes_payload_and_holds_connection(dev, fake_connect) -
 async def test_set_port_off_payload(dev, fake_connect) -> None:
     fake_connect(0)
     await dev.set_port(5, False)
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_PORT_OFF, 5, 0])
+    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_PORT_OFF, 5])
 
 
 async def test_toggle_payload(dev, fake_connect) -> None:
     fake_connect(0b1)
     await dev.toggle(0)
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_PORT_TOGGLE, 0, 0])
+    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_PORT_TOGGLE, 0])
 
 
 async def test_all_on_payload(dev, fake_connect) -> None:
     fake_connect(0x3F)
     await dev.all_on()
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_ON, 0, 0])
+    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_ON, 0])
 
 
 async def test_all_off_payload(dev, fake_connect) -> None:
     fake_connect(0)
     await dev.all_off()
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_OFF, 0, 0])
+    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_OFF, 0])
 
 
 def test_port_count_unknown_until_set() -> None:
@@ -246,8 +246,9 @@ async def test_control_signs_command_against_counter(monkeypatch) -> None:
     client = FakeClient(0, counter=41)                          # strip's current replay counter
     patch_connect(monkeypatch, client)
     dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123", secret)
+    dev.port_count = 6
     await dev.set_port(0, True)
-    command = bytes([const.OP_PORT_ON, 0, 0])
+    command = bytes([const.OP_PORT_ON, 0])
     assert (const.CHR_PORTS, device.sign_command(secret, 42, command)) in client.written  # resumes at +1
 
 
@@ -255,6 +256,7 @@ async def test_control_without_key_fails_fast(monkeypatch) -> None:
     client = FakeClient(0, counter=0)                           # strip offers CHR_COUNTER...
     patch_connect(monkeypatch, client)
     dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")   # ...but we hold no key
+    dev.port_count = 6
     with pytest.raises(ConfigEntryAuthFailed):                  # readable, triggers reauth
         await dev.set_port(0, True)
     assert not any(uuid == const.CHR_PORTS for uuid, _ in client.written)

@@ -454,16 +454,21 @@ class StripDevice:
             return None
         return self.mask | (1 << port) if on else self.mask & ~(1 << port)
 
+    def _ports_cmd(self, op: int, value: int) -> bytes:
+        """op + a ceil(N/8)-byte LE argument (index in byte 0 for PORT_*, 0 for ALL_*)."""
+        assert self.port_count is not None
+        return bytes([op]) + value.to_bytes((self.port_count + 7) // 8, "little")
+
     async def set_port(self, port: int, on: bool) -> None:
         op = OP_PORT_ON if on else OP_PORT_OFF
-        await self._write_ports(bytes([op, port, 0]), self._with_bit(port, on))
+        await self._write_ports(self._ports_cmd(op, port), self._with_bit(port, on))
 
     async def toggle(self, port: int) -> None:
         flipped = None if self.mask is None else self.mask ^ (1 << port)
-        await self._write_ports(bytes([OP_PORT_TOGGLE, port, 0]), flipped)
+        await self._write_ports(self._ports_cmd(OP_PORT_TOGGLE, port), flipped)
 
     async def all_on(self) -> None:
-        await self._write_ports(bytes([OP_ALL_ON, 0, 0]), self._mask_all)
+        await self._write_ports(self._ports_cmd(OP_ALL_ON, 0), self._mask_all)
 
     async def all_off(self) -> None:
-        await self._write_ports(bytes([OP_ALL_OFF, 0, 0]), 0)
+        await self._write_ports(self._ports_cmd(OP_ALL_OFF, 0), 0)

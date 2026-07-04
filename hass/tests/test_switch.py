@@ -45,7 +45,7 @@ async def test_turn_on_writes_command(hass: HomeAssistant, mock_ble) -> None:
         {ATTR_ENTITY_ID: "switch.art_ac_strip_f4e5a2_outlet_3"},
         blocking=True,
     )
-    assert (CHR_PORTS, bytes([OP_PORT_ON, 2, 0])) in mock_ble.written
+    assert (CHR_PORTS, bytes([OP_PORT_ON, 2])) in mock_ble.written
 
 
 async def test_turn_off_writes_command(hass: HomeAssistant, mock_ble) -> None:
@@ -56,4 +56,4 @@ async def test_turn_off_writes_command(hass: HomeAssistant, mock_ble) -> None:
         {ATTR_ENTITY_ID: "switch.art_ac_strip_f4e5a2_outlet_1"},
         blocking=True,
     )
-    assert (CHR_PORTS, bytes([OP_PORT_OFF, 0, 0])) in mock_ble.written
+    assert (CHR_PORTS, bytes([OP_PORT_OFF, 0])) in mock_ble.written

@@ -75,24 +75,29 @@ def port_states(mask: int) -> list[bool]:
     return [bool(mask & (1 << i)) for i in range(PORTS_COUNT)]
 
 
+def _ports_cmd(op: int, value: int) -> bytes:
+    # op + a ceil(N/8)-byte LE argument: the mask for ALL_MASK, the index in byte 0 for PORT_*.
+    return bytes([op]) + value.to_bytes(STATUS_LEN, "little")
+
+
 def encode_set_port(port: int, on: bool) -> bytes:
-    return bytes([0x02 if on else 0x03, port, 0])
+    return _ports_cmd(0x02 if on else 0x03, port)
 
 
 def encode_toggle(port: int) -> bytes:
-    return bytes([0x04, port, 0])
+    return _ports_cmd(0x04, port)
 
 
 def encode_set_mask(mask: int) -> bytes:
-    return bytes([0x01, mask & 0xFF, (mask >> 8) & 0xFF])
+    return _ports_cmd(0x01, mask)
 
 
 def encode_all_on() -> bytes:
-    return bytes([0x05, 0, 0])
+    return _ports_cmd(0x05, 0)
 
 
 def encode_all_off() -> bytes:
-    return bytes([0x06, 0, 0])
+    return _ports_cmd(0x06, 0)
 
 
 def encode_policy(policy: PowerOnPolicy) -> bytes:

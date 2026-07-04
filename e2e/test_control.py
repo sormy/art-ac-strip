@@ -37,7 +37,8 @@ async def test_set_mask(strip):
     assert await strip.read_status() == mask
 
 
-@pytest.mark.parametrize("command", [b"\x02\x63\x00", b"\x01\x00\xff", b"\x09\x00\x00"])
+# 2-byte frame at N=6: out-of-range port (99), bad mask (bits above outlet 5 set), unknown op.
+@pytest.mark.parametrize("command", [b"\x02\x63", b"\x01\xff", b"\x09\x00"])
 async def test_invalid_rejected_no_change(strip, command):
     """Out-of-range port / bad-mask / unknown op → rejected whole, outlets untouched."""
     await strip.write_ports(proto.encode_all_off())

@@ -10,8 +10,9 @@ N = 6   # outlet count the wire codecs are exercised at (the stock strip)
 
 
 def test_encode_set_port_on_off() -> None:
-    assert p.encode_set_port(3, True, N) == bytes([0x02, 3, 0])    # PORT_ON
-    assert p.encode_set_port(3, False, N) == bytes([0x03, 3, 0])   # PORT_OFF
+    # ceil(N/8)=1 byte at N=6 → op + 1 index byte
+    assert p.encode_set_port(3, True, N) == bytes([0x02, 3])    # PORT_ON
+    assert p.encode_set_port(3, False, N) == bytes([0x03, 3])   # PORT_OFF
 
 
 @pytest.mark.parametrize("port", [-1, 6, 99])
@@ -21,14 +22,14 @@ def test_encode_set_port_rejects_bad_port(port: int) -> None:
 
 
 def test_encode_toggle() -> None:
-    assert p.encode_toggle(5, N) == bytes([0x04, 5, 0])   # PORT_TOGGLE
+    assert p.encode_toggle(5, N) == bytes([0x04, 5])   # PORT_TOGGLE
     with pytest.raises(ValueError):
         p.encode_toggle(6, N)
 
 
 def test_encode_set_mask() -> None:
-    assert p.encode_set_mask(0x05, N) == bytes([0x01, 0x05, 0x00])   # mask_lo ‖ mask_hi
-    assert p.encode_set_mask(0x3F, N) == bytes([0x01, 0x3F, 0x00])   # all 6 outlets
+    assert p.encode_set_mask(0x05, N) == bytes([0x01, 0x05])   # 1 mask byte at N=6
+    assert p.encode_set_mask(0x3F, N) == bytes([0x01, 0x3F])   # all 6 outlets
 
 
 @pytest.mark.parametrize("mask", [0x40, 0x80, 0xFF])
@@ -37,16 +38,16 @@ def test_encode_set_mask_rejects_bits_above_count(mask: int) -> None:
         p.encode_set_mask(mask, N)
 
 
-def test_encode_set_mask_frame_caps_at_16() -> None:
-    # The fixed 16-bit command frame bounds the bulk mask even on a wider strip.
-    assert p.encode_set_mask(0xFFFF, 32) == bytes([0x01, 0xFF, 0xFF])
+def test_encode_set_mask_reaches_all_outlets() -> None:
+    # The mask is ceil(N/8) bytes, so it reaches every outlet on a wide strip — no 16-bit cap.
+    assert p.encode_set_mask((1 << 20) - 1, 20) == bytes([0x01]) + ((1 << 20) - 1).to_bytes(3, "little")
     with pytest.raises(ValueError):
-        p.encode_set_mask(0x10000, 32)   # bit 16 doesn't fit the 2-byte frame
+        p.encode_set_mask(1 << 20, 20)   # bit 20 is above outlet 19
 
 
 def test_encode_all_on_off() -> None:
-    assert p.encode_all_on() == bytes([0x05, 0, 0])
-    assert p.encode_all_off() == bytes([0x06, 0, 0])
+    assert p.encode_all_on(N) == bytes([0x05, 0])
+    assert p.encode_all_off(N) == bytes([0x06, 0])
 
 
 def test_decode_status_is_length_driven() -> None:

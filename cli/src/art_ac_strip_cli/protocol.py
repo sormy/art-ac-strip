@@ -114,33 +114,34 @@ def decode_info(buf: bytes) -> tuple[int, int]:
     return buf[0], buf[1]
 
 
+def _ports_cmd(op: PortOp, value: int, port_count: int) -> bytes:
+    """op + a ceil(N/8)-byte LE argument: the mask for ALL_MASK, the index in byte 0 for PORT_*."""
+    return bytes([op]) + value.to_bytes(status_len(port_count), "little")
+
+
 def encode_set_port(port: int, on: bool, port_count: int) -> bytes:
     _check_port(port, port_count)
-    return bytes([PortOp.PORT_ON if on else PortOp.PORT_OFF, port, 0])
+    return _ports_cmd(PortOp.PORT_ON if on else PortOp.PORT_OFF, port, port_count)
 
 
 def encode_toggle(port: int, port_count: int) -> bytes:
     _check_port(port, port_count)
-    return bytes([PortOp.PORT_TOGGLE, port, 0])
+    return _ports_cmd(PortOp.PORT_TOGGLE, port, port_count)
 
 
 def encode_set_mask(mask: int, port_count: int) -> bytes:
-    """ALL_MASK carries the mask as 16-bit LE (mask_lo ‖ mask_hi) — the firmware's fixed command frame.
-
-    That frame caps bulk-mask writes at 16 outlets; drive higher outlets with per-port ops.
-    """
-    limit = min(port_count, ADV_STATUS_MAX)
-    if mask >> limit:
-        raise ValueError(f"mask 0x{mask:x} sets bits above outlet {limit - 1}")
-    return bytes([PortOp.ALL_MASK, mask & 0xFF, (mask >> 8) & 0xFF])
+    """ALL_MASK carries the mask as a ceil(N/8)-byte LE bitmask — reaches every outlet, 1..255."""
+    if mask >> port_count:
+        raise ValueError(f"mask 0x{mask:x} sets bits above outlet {port_count - 1}")
+    return _ports_cmd(PortOp.ALL_MASK, mask, port_count)
 
 
-def encode_all_on() -> bytes:
-    return bytes([PortOp.ALL_ON, 0, 0])
+def encode_all_on(port_count: int) -> bytes:
+    return _ports_cmd(PortOp.ALL_ON, 0, port_count)
 
 
-def encode_all_off() -> bytes:
-    return bytes([PortOp.ALL_OFF, 0, 0])
+def encode_all_off(port_count: int) -> bytes:
+    return _ports_cmd(PortOp.ALL_OFF, 0, port_count)
 
 
 def decode_status(buf: bytes) -> int:
