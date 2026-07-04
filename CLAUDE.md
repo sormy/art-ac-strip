@@ -36,6 +36,8 @@ ruleset, everywhere.
   lock, act after releasing it.
 - Type-safe Python — no `Any`, untyped dicts, or `hasattr` escape hatches; pyright (strict on source) +
   ruff clean. `make` in `cli/` or `hass/` builds, lints, type-checks, and tests.
+- Imports grouped stdlib → third-party → first-party and sorted (ruff enforces). Relative imports within
+  a package are fine.
 
 ## Test
 
