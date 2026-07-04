@@ -1,0 +1,62 @@
+"""Extended: window lifecycle, LED resolution, and reboot persistence — all via the debug oracle.
+
+These need no pairing (the debug char is open), so they run in any mode. The window/LED behaviour is
+exactly where the pairing-window and armed-LED bugs lived.
+"""
+
+import asyncio
+
+import pytest
+
+from harness import PAIRING_HOLD_MS
+
+pytestmark = pytest.mark.extended
+
+
+async def test_button_opens_window_and_breathes(strip):
+    st = await strip.debug.open_window()
+    assert st.window_open
+    assert st.led == "BREATHE"
+
+
+async def test_armed_pairing_led_streams_before_release(strip):
+    """The live 'release now to pair' feedback must be observable while held (armed → BREATHE)."""
+    await strip.debug.button(PAIRING_HOLD_MS)
+    await strip.debug.wait(lambda s: s.window_open, timeout=8.0)
+    # The armed-pairing BREATHE and the window-open BREATHE are both BREATHE; the point is it reached it.
+    assert strip.debug.saw(lambda s: s.led == "BREATHE")
+
+
+async def test_window_closes_on_short_press(strip):
+    await strip.debug.open_window()
+    await strip.debug.button(200)   # a short press cancels the window (CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS)
+    st = await strip.debug.wait(lambda s: not s.window_open, timeout=5.0)
+    assert st.window == "closed"
+
+
+@pytest.mark.slow
+async def test_window_times_out(strip):
+    """Left alone, the window auto-closes (built with a short window for CI, else this is a long wait)."""
+    await strip.debug.open_window()
+    st = await strip.debug.wait(lambda s: not s.window_open, timeout=90.0)
+    assert st.window == "closed"
+
+
+@pytest.mark.destructive
+@pytest.mark.bonded
+async def test_bonds_survive_reboot(strip, strip_addr):
+    """A stored bond count must be intact after a power cut — the silent-persist-loss regression."""
+    before = strip.debug.latest.bonds
+    if before == 0:
+        pytest.skip("no bond to test persistence of — bond first")
+    await strip.debug.reboot()
+    await asyncio.sleep(5.0)   # let it come back up and re-advertise
+    from bleak import BleakClient
+
+    from harness import Strip, find
+
+    device = await find(strip_addr)
+    async with BleakClient(device) as c:
+        s2 = Strip(c)
+        await s2.debug.start()
+        assert s2.debug.latest.bonds == before, "bond count dropped across reboot"

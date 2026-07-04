@@ -1,6 +1,16 @@
-# End-to-end test checklists
+# End-to-end testing
 
-Manual, real-hardware checks (SMP bonding, NVS, the button, OTA — not coverable by unit tests).
+Real-hardware checks that unit tests can't cover: SMP bonding, NVS persistence, the button, OTA, the
+radio. Two layers:
+
+1. **Automated suite** (`cli/e2e/`, pytest over BLE) — the primary layer. Drives a live strip and
+   asserts the contract, using the debug characteristic (slot `0A`, debug builds) as the oracle:
+   it streams the strip's state and takes `button <ms>` / `reboot` writes, so the harness opens the
+   pairing window and power-cycles headlessly. See `cli/e2e/README.md` to run. Suites: `smoke`,
+   `main`, `extended`, `regression` (one test per shipped bug).
+2. **Manual checklist** (below) — what still needs a human: audible relay clicks, the physical button
+   feel, roaming a strip between adapters, the Home Assistant config-flow UI, and a real OTA image.
+   Items the automated suite now covers are tagged **[auto]**; run the rest by hand for a release.
 
 ## Setup
 
@@ -15,15 +25,16 @@ Manual, real-hardware checks (SMP bonding, NVS, the button, OTA — not coverabl
 
 ### Control
 
-- [ ] **Flip** — on / off / toggle each outlet → relay clicks, `status` reflects it
-- [ ] **All on / all off** — bulk commands flip every outlet
-- [ ] **Set mask** — set all outlets to a bitmask in one command
-- [ ] **Invalid rejected** — out-of-range port or bad mask → rejected, no outlet changes
+- [ ] **Flip** — on / off / toggle each outlet → relay **clicks** (audible; the suite can't hear it),
+      `status` reflects it **[auto: status half]**
+- [ ] **All on / all off** — bulk commands flip every outlet **[auto]**
+- [ ] **Set mask** — set all outlets to a bitmask in one command **[auto]**
+- [ ] **Invalid rejected** — out-of-range port or bad mask → rejected, no outlet changes **[auto]**
 
 ### State reporting
 
 - [ ] **Advertised status** — relay state reads from the advert with no connection (scan only)
-- [ ] **Notify** — subscribe, then flip from CLI / HA / button → a notification arrives
+- [ ] **Notify** — subscribe, then flip from CLI / HA / button → a notification arrives **[auto]**
 - [ ] **External change** — flip from client A → client B and the advert reflect it
 - [ ] **Private status (`CONFIG_APP_ADV_STATUS_BYTE=n`)** — no status in the advert; CLI `status`
       reads it, `subscribe` streams it, and HA still tracks switches (pull within ~10 s)
@@ -38,7 +49,7 @@ it). Changes take effect on the **next** power-up.
 - [ ] **Per-port override** — system = Off, port = On → reset → port powers up **On** (own policy
       wins)
 - [ ] **Last state** — port = Last state; on → reset → on; off → reset → off
-- [ ] **Policies persist** — set policies, reset → read back unchanged
+- [ ] **Policies persist** — set policies, reset → read back unchanged **[auto: --destructive]**
 - [ ] **Glitch-free boot** — outlets start Off on power-up, then settle to policy (no spurious On)
 
 ### OTA
@@ -47,6 +58,8 @@ it). Changes take effect on the **next** power-up.
 - [ ] **State survives OTA** — outlet policies and last state intact after the update
 - [ ] **OTA safety** — interrupt the transfer mid-way → strip stays on the **old** image (not
       bricked)
+- [ ] **OTA holds other links** — push an image while a second client stays connected → the second
+      link survives the flash (the erase-starves-radio regression) **[auto: needs a real image + --destructive]**
 
 ### Misc
 
@@ -97,6 +110,11 @@ Encrypted link; control gated by the button window. OTA is gated like any contro
       clean
 - [ ] **No re-prompt** — bonded, rerun the client → connects silently
 - [ ] **Power-cycle retains bonds** — power-cycle the strip → reconnects, no re-pair, control works
+      **[auto: bonds count survives `reboot`, --destructive]**
+- [ ] **Window survives a returning client** — open window, reconnect an already-bonded client →
+      window stays open (only a NEW bond closes it) **[auto]**
+- [ ] **Notify alive after reconnect** — bonded client reconnects, flip from elsewhere → notify still
+      arrives (no re-subscribe) **[auto]**
 - [ ] **Remove device clears bond** — remove the device in HA → host bond gone (re-add is clean, no
       `make unbond`)
 - [ ] **Window timeout** — open window, wait 60 s without pairing → LED off, no bond
