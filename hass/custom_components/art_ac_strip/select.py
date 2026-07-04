@@ -6,6 +6,8 @@ outlets set to "System" follow. Changes affect the next power-up only.
 
 from __future__ import annotations
 
+import logging
+
 from homeassistant.components.select import SelectEntity
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
@@ -13,6 +15,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from . import StripConfigEntry
 from .const import PORT_POLICY_OPTIONS, SYSTEM_POLICY_OPTIONS
 from .device import StripDevice
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
@@ -72,6 +76,7 @@ class PortPolicySelect(_PolicySelect):
         return policy.per_port[self._port]
 
     async def async_select_option(self, option: str) -> None:
+        _LOGGER.info("%s: set outlet %d power-on → %s", self._device.address, self._port + 1, option)
         await self._device.set_port_policy(self._port, self._options[option])
 
 
@@ -87,4 +92,5 @@ class SystemPolicySelect(_PolicySelect):
         return None if self._device.policy is None else self._device.policy.system
 
     async def async_select_option(self, option: str) -> None:
+        _LOGGER.info("%s: set system power-on → %s", self._device.address, option)
         await self._device.set_system_policy(self._options[option])

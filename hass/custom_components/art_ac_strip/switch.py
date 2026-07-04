@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from homeassistant.components.switch import SwitchEntity
@@ -10,6 +11,8 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import StripConfigEntry
 from .device import StripDevice
+
+_LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(
@@ -44,9 +47,11 @@ class OutletSwitch(SwitchEntity):
         return self._device.mask is not None
 
     async def async_turn_on(self, **kwargs: Any) -> None:
+        _LOGGER.info("%s: turn on outlet %d", self._device.address, self._port + 1)
         await self._device.set_port(self._port, True)
 
     async def async_turn_off(self, **kwargs: Any) -> None:
+        _LOGGER.info("%s: turn off outlet %d", self._device.address, self._port + 1)
         await self._device.set_port(self._port, False)
 
     async def async_added_to_hass(self) -> None:

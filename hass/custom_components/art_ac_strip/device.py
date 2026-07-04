@@ -264,6 +264,7 @@ class StripDevice:
                     _LOGGER.debug("%s: op failed (%d/%d): %r", self.address, attempt + 1, MAX_ATTEMPTS, e)
                     await self._async_disconnect()
             assert last is not None
+            _LOGGER.warning("%s: operation failed after %d attempts: %r", self.address, MAX_ATTEMPTS, last)
             raise last
 
     def _signed(self, command: bytes) -> bytes:
@@ -288,6 +289,7 @@ class StripDevice:
         open/open+hmac-cmd strip, and never reads or writes (just discovery), so it can't touch an
         encrypted characteristic on an unbonded link.
         """
+        _LOGGER.debug("%s: probing firmware mode", self.address)
         async with self._operation_lock:
             try:
                 async with asyncio.timeout(CONNECT_TIMEOUT):   # never hang the config flow on connect
@@ -303,6 +305,7 @@ class StripDevice:
         agent on the system bus, connect, then pair (which also trusts the device). Needs the
         strip's button window open. Local BlueZ only — bonds don't roam ESPHome proxies.
         """
+        _LOGGER.info("%s: bonding (Just-Works) — button window must be open", self.address)
         async with self._operation_lock:
             try:
                 async with asyncio.timeout(BOND_TIMEOUT):   # never hang the config flow on a stalled pair
@@ -321,6 +324,7 @@ class StripDevice:
         The confirmed write is its own proof: an ACK means the strip stored the secret (and the
         firmware closes the window). Raises on failure so the caller never commits a key it didn't take.
         """
+        _LOGGER.debug("%s: enrolling secret (button window must be open)", self.address)
         await self._execute(lambda c: c.write_gatt_char(CHR_ENROLL, secret, response=True))
 
     def _on_policy_notify(self, _sender: object, data: bytearray) -> None:
@@ -363,6 +367,7 @@ class StripDevice:
 
     async def _write_policy(self, system: int, per_port: list[int]) -> None:
         """Write power-on policies, bit-packed; apply the known result locally (the notify reconciles)."""
+        _LOGGER.debug("%s: writing policy system=%d per_port=%s", self.address, system, per_port)
         packed = bytearray(1 + (self.port_count + 3) // 4)
         packed[0] = system
         for i, p in enumerate(per_port):

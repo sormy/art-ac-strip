@@ -1,4 +1,4 @@
-# Hardware E2E suite
+# art-ac-strip — Hardware E2E suite
 
 Drives a **real strip over BLE** and asserts the contract live — the checks unit tests can't cover
 (SMP, NVS persistence, the button, the radio under OTA). The strip's `debug` characteristic (slot

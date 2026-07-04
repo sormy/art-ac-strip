@@ -1,4 +1,4 @@
-# art-ac-strip firmware
+# art-ac-strip - Firmware
 
 ESP-IDF v6.0 firmware for a 6-outlet smart AC strip on a **Seeed XIAO ESP32-C3**, replacing the
 stock Tuya CB2S Wi-Fi module. Local BLE control, no Wi-Fi/cloud. Protocol:

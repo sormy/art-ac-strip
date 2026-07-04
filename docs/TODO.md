@@ -500,8 +500,12 @@ the monorepo; only `hass/` might ever move, for HACS, and even then as a mirror.
   3. **Detect early to avoid triggering it:** advert mode-byte says bonded but the link won't encrypt / the
      read times out → skip the read, `RemoveDevice` + raise a reauth/repair issue (re-pair via the window).
      Cancel any in-flight read before unbond.
-- [ ] **Reevaluate HASS log levels** (currently off) — `DEBUG` noisy-only, `INFO` trace, `WARN`/`ERROR`
-  by severity, per `firmware/CLAUDE.md`.
+- [x] **HASS logging — descriptive + level-correct, DONE 2026-07-04.** Every action logs, traceable at
+  INFO: setup/unload/remove, connect/disconnect, switch on/off, policy changes, bond, enroll, and each
+  config-flow entry (discovery/manual/reconfigure/reauth) + outcome. WARNING for expected-recoverable
+  (retry-exhausted, bond/detect/enroll failed, poll outage); DEBUG for noisy low-level (advert rx,
+  state transitions, connecting, per-attempt retries, wire bytes). `switch.py`/`select.py` had zero logs
+  — added. No secrets logged. 89 tests pass, coverage gate (95%) holds.
 - [ ] **Extract power-on-policy logic** out of `switch.py`/`select.py` into `power_on_policy.py` (HA
   mandates those filenames — leave them thin shims).
 - [x] **RPA (resolvable private address) support — implemented, CONFIRMED on iOS (2026-07-03): nRF

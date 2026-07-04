@@ -1,4 +1,4 @@
-# art-ac-strip-cli
+# art-ac-strip — CLI
 
 A small command-line tool for the [art-ac-strip](../firmware) BLE smart power strip. Scans for the
 strip, shows its 6 outlets and their state + power-on defaults, and lets you switch outlets or change

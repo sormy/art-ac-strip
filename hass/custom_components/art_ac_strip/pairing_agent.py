@@ -160,7 +160,7 @@ async def remove_bond(address: str) -> None:
                 a_intro = await bus.introspect(_BLUEZ, adapter)
                 a = bus.get_proxy_object(_BLUEZ, adapter, a_intro).get_interface(_ADAPTER_IFACE)
                 await a.call_remove_device(path)
-                _LOGGER.debug("removed BlueZ bond for %s on %s", target, adapter)
+                _LOGGER.info("removed BlueZ bond for %s on %s", target, adapter)
     except Exception as e:  # noqa: BLE001 — best-effort; never block device removal
         _LOGGER.debug("remove_bond(%s) failed: %r", target, e)
     finally:

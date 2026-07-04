@@ -58,6 +58,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
         """Triggered when control fails for lack of a key (ConfigEntryAuthFailed)."""
+        _LOGGER.info("%s: reauth started — control failed for a key", entry_data.get(CONF_ADDRESS, "?"))
         return await self.async_step_reauth_confirm()
 
     async def async_step_reauth_confirm(
@@ -86,6 +87,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         self._abort_if_unique_id_configured()
         self._info = discovery_info
         self.context["title_placeholders"] = {"name": discovery_info.name}
+        _LOGGER.info("%s: discovered '%s' — starting setup", discovery_info.address, discovery_info.name)
         # Mode is known from the advert: a strip that needs bonding goes straight to the bond dialog
         # (one screen), everything else to the plain confirm (open adds; hmac connects → key screen).
         if advert_requires_bonding(discovery_info.manufacturer_data) and not await is_bonded(
@@ -118,6 +120,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         errors: dict[str, str] = {}
         if user_input is not None:
             self._info = self._discovered[user_input[CONF_ADDRESS]]
+            _LOGGER.info("%s: manual setup — selected '%s'", self._info.address, self._info.name)
             await self.async_set_unique_id(self._info.address, raise_on_progress=False)
             self._abort_if_unique_id_configured()
             routed = await self._detect(errors)
@@ -200,6 +203,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         entry = self._get_reconfigure_entry()
         address: str = entry.data[CONF_ADDRESS]
+        _LOGGER.info("%s: reconfigure started", address)
         info = bluetooth.async_last_service_info(self.hass, address, connectable=True)
         if info is not None and advert_requires_bonding(info.manufacturer_data):
             return await self.async_step_reconfigure_bond()   # advert says bonding — no connect/read

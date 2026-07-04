@@ -33,6 +33,10 @@ type StripConfigEntry = ConfigEntry[StripDevice]
 async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> bool:
     """Set up art-ac-strip from a config entry."""
     address: str = entry.data[CONF_ADDRESS]
+    _LOGGER.info(
+        "%s: setting up '%s' (port_count=%d, key=%s)", address, entry.title,
+        entry.data.get(CONF_PORT_COUNT, PORTS_COUNT), "yes" if entry.data.get(CONF_KEY) else "no",
+    )
     ble_device = bluetooth.async_ble_device_from_address(hass, address, connectable=True)
     if not ble_device:
         raise ConfigEntryNotReady(f"Could not find art-ac-strip with address {address}")
@@ -70,6 +74,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> boo
     entry.async_create_background_task(
         hass, _poll_status(device), "art_ac_strip_status"
     )
+    _LOGGER.info("%s: setup complete", address)
     return True
 
 
@@ -126,6 +131,7 @@ async def _poll_status(device: StripDevice) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: StripConfigEntry) -> bool:
     """Unload a config entry."""
+    _LOGGER.info("%s: unloading", entry.data[CONF_ADDRESS])
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         await entry.runtime_data.async_shutdown()   # drop the held BLE connection
@@ -134,4 +140,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: StripConfigEntry) -> bo
 
 async def async_remove_entry(hass: HomeAssistant, entry: StripConfigEntry) -> None:
     """On device removal, clear the host's BlueZ bond so removal leaves nothing stale behind."""
+    _LOGGER.info("%s: removed — clearing host bond", entry.data[CONF_ADDRESS])
     await remove_bond(entry.data[CONF_ADDRESS])   # best-effort; a no-op off BlueZ
