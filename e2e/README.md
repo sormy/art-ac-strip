@@ -5,15 +5,11 @@ Drives a **real strip over BLE** and asserts the contract live — the checks un
 `0A`, debug builds only) is the oracle: it streams a state line and takes `button`/`reboot` writes,
 so the suite opens the pairing window and power-cycles with no finger on the button.
 
-Standalone — no dependency on the CLI. `wire.py` re-implements the firmware contract independently
-(BLE.md is the spec), so the suite is a black-box second implementation: an encoder bug that matches
-between firmware and CLI can't hide from both.
-
 ## Prerequisites
 
 - Strip flashed with the **debug profile** (`CONFIG_APP_BLE_DEBUG=y`; `make flash`).
 - A Linux host with a working BLE adapter (bonding tests need BlueZ).
-- Its own env: `cd e2e && uv sync` (or `pip install -e .`) — installs `bleak` + `pytest-asyncio`.
+- `cd e2e && uv sync` (or `pip install -e .`) — installs `bleak` + `pytest-asyncio`.
 
 ## Run
 

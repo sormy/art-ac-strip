@@ -314,14 +314,15 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   consumes it (backlog item below). Original spec:
   simulate a button press (open the pairing window) + report LED state over notify. Lets the integration
   suite drive button-gated paths. Compile out of release.
-- [~] **End-to-end integration test suite — SCAFFOLDED 2026-07-04 (`cli/e2e/`).** pytest over BLE,
+- [~] **End-to-end integration test suite — SCAFFOLDED 2026-07-04 (`e2e/`).** pytest over BLE,
   debug char (slot 0A) as the oracle; harness + fixtures + mode/destructive gating; suites `smoke` /
   `main` / `extended` / `regression` (one test per shipped bug, each citing its commit). 23 tests
   collect clean; run on the bench with `STRIP_ADDR=… pytest e2e`. `docs/E2E.md` split into
   automated-vs-manual. **Remaining:** (1) wire the BlueZ Just-Works agent so the pair-a-fresh-client
   tests (`test_new_bond_increments_count`, hmac enroll) run unattended instead of `skip`; (2) the
   two-connection OTA test needs a real image + a second adapter/proxy; (3) run the whole thing on
-  hardware and iterate (authored blind — never executed against a strip). Reuses `art_ac_strip_cli.protocol`.
+  hardware and iterate (authored blind — never executed against a strip). Independent of the CLI — its
+  own `wire.py` re-implements the BLE.md contract (black-box second implementation).
 - [ ] **Replace `open+hmac` with connection-level (session) auth — lean the read/write protocol.**
   Goal: authenticate **once per connection** via a challenge-response handshake, then trust the
   connection for its lifetime, so `ports`/`policy`/`ota_*` writes go back to **bare bytes** (no

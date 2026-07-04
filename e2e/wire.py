@@ -1,9 +1,7 @@
-"""Independent wire-format for the E2E suite — deliberately NOT shared with the CLI.
+"""Wire format for the E2E suite (docs/BLE.md is the spec).
 
-The firmware contract (docs/BLE.md) is the spec. Re-implementing it here, rather than importing the
-CLI's `protocol`, makes the E2E suite a black-box second implementation: an encoder/decoder bug that
-happened to match between firmware and CLI can't hide from both. Keep this in step with BLE.md, not
-with the CLI.
+Re-implemented here rather than imported from the CLI on purpose: a second, independent encoder means
+a bug that happens to match between firmware and CLI still fails a test. Keep in step with BLE.md.
 """
 
 from __future__ import annotations

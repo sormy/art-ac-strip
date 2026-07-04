@@ -1,7 +1,7 @@
 [project]
 name = "art-ac-strip-e2e"
 version = "0.1.0"
-description = "Hardware-in-the-loop BLE test suite for the art-ac-strip firmware. Standalone — no CLI dependency."
+description = "Hardware-in-the-loop BLE test suite for the art-ac-strip firmware."
 requires-python = ">=3.11"
 dependencies = [
     "bleak>=0.22",
