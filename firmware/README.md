@@ -83,11 +83,14 @@ make release flash EXTRA_SDKCFG=sdkconfig.open     BUILD_DIR=.build/open      # 
 `make menuconfig` is the interactive alternative (it edits the build dir's `sdkconfig`, not the
 defaults). To push a non-default mode over BLE, give `ota` the same `EXTRA_SDKCFG=` — it builds release
 into its own per-mode dir, so no `BUILD_DIR` needed. `bonded` pushes over the already-bonded link
-(pair once first); `open+hmac` needs the enrolled key as `KEY=<64 hex>`:
+(pair once first); `open+hmac` signs each write with the enrolled key, taken from `KEY=<64 hex>` or a
+gitignored `.ota-key` file (`echo <hex> > firmware/.ota-key` once, then plain `make ota`). Hold the
+button while it pushes and the key is enrolled first, so a fresh or factory-reset strip comes up over
+the air:
 
 ```sh
-make ota                                            # OTA the default bonded image
-make ota EXTRA_SDKCFG=sdkconfig.openhmac KEY=<hex>  # OTA an open+hmac image (signed writes)
+make ota                                            # bonded image (or open+hmac via firmware/.ota-key)
+make ota EXTRA_SDKCFG=sdkconfig.openhmac KEY=<hex>  # open+hmac, key inline instead of the file
 ```
 
 The pusher is `tools/ota.py` — a self-contained `uv run --script` (its own `bleak`, no CLI, no

@@ -11,9 +11,11 @@ strip only stages/boots inside END after validating the whole image — so a fai
 touches the running firmware and retrying is always safe.
 
 Works in all three security modes: `open` (bare writes), `bonded` (over the already-bonded encrypted
-link — pair once first with your OS/HA/CLI), and `open+hmac` (pass `--key`; every OTA write is signed
-with the rolling counter). Wire format mirrors docs/BLE.md; kept self-contained so the firmware repo
-ships its own updater after the monorepo split.
+link — pair once first with your OS/HA/CLI), and `open+hmac` (every OTA write is signed with the
+rolling counter). The hmac key comes from `--key HEX` or a gitignored `firmware/.ota-key`; if the
+strip is in pairing mode (button held, window breathing) the key is enrolled first, so a fresh or
+factory-reset strip can be brought up over the air. Wire format mirrors docs/BLE.md; kept
+self-contained so the firmware repo ships its own updater after the monorepo split.
 
     uv run --script tools/ota.py <image.bin> [--address AA:BB:..] [--key HEX]
 """
@@ -36,10 +38,13 @@ _UUID = "d05e{:04x}-d055-4d05-e000-d055e6d055e6"
 CHR_OTA_CTRL = _UUID.format(0x0004)
 CHR_OTA_DATA = _UUID.format(0x0005)
 CHR_COUNTER = _UUID.format(0x0006)
+CHR_ENROLL = _UUID.format(0x0007)
 NAME_PREFIX = "art-ac-strip"
 
+KEY_FILE = Path(__file__).resolve().parent.parent / ".ota-key"   # firmware/.ota-key (gitignored)
+
 OP_BEGIN, OP_END, OP_REBOOT = 0x01, 0x02, 0x04
-COUNTER_LEN, AUTH_TAG_LEN = 8, 16
+SECRET_LEN, COUNTER_LEN, AUTH_TAG_LEN = 32, 8, 16
 
 ATTEMPTS = 10
 RETRY_SLEEP_SEC = 2.0
@@ -58,6 +63,37 @@ def _sign(secret: bytes, counter: int, command: bytes) -> bytes:
 def _is_auth_error(e: BaseException) -> bool:
     s = str(e).lower()
     return any(m in s for m in _AUTH_MARKERS)
+
+
+def _load_secret(key_arg: str | None) -> bytes | None:
+    """The open+hmac key from --key, else the gitignored firmware/.ota-key, else None (open/bonded)."""
+    hexkey, source = key_arg, "--key"
+    if not hexkey and KEY_FILE.is_file():
+        hexkey, source = KEY_FILE.read_text().strip(), str(KEY_FILE)
+    if not hexkey:
+        return None
+    try:
+        secret = bytes.fromhex(hexkey)
+    except ValueError:
+        raise SystemExit(f"error: key in {source} is not valid hex")
+    if len(secret) != SECRET_LEN:
+        raise SystemExit(f"error: key in {source} must be {SECRET_LEN} bytes "
+                         f"({SECRET_LEN * 2} hex chars), got {len(secret)}")
+    return secret
+
+
+async def _enroll_if_window_open(client: BleakClient, secret: bytes) -> None:
+    """Best-effort enroll so a strip you just put in pairing mode accepts this key before the OTA.
+
+    Sticks only while the enrollment window is open (re-enrolling a known key is a firmware no-op); with
+    the window shut the strip refuses and we proceed assuming the key is already enrolled — the signed
+    writes prove it either way.
+    """
+    try:
+        await client.write_gatt_char(CHR_ENROLL, secret, response=True)
+        print("  enrolled key (pairing window open)", file=sys.stderr)
+    except Exception:   # noqa: BLE001 — window shut → already-enrolled, or unreachable; OTA will surface it
+        pass
 
 
 class _Signer:
@@ -129,9 +165,11 @@ async def _push_once(address: str, image: bytes, secret: bytes | None,
     try:
         hmac_strip = client.services.get_characteristic(CHR_COUNTER) is not None
         if hmac_strip and secret is None:
-            raise NotAuthorized("this strip is open+hmac — pass --key HEX (the enrolled 32-byte secret)")
+            raise NotAuthorized(f"this strip is open+hmac — pass --key HEX or put the key in "
+                                f"{KEY_FILE.name} (the enrolled 32-byte secret)")
         counter = 0
         if hmac_strip and secret is not None:
+            await _enroll_if_window_open(client, secret)   # a strip in pairing mode gets the key; else no-op
             counter = int.from_bytes(bytes(await client.read_gatt_char(CHR_COUNTER)), "little") + 1
         signer = _Signer(client, secret if hmac_strip else None, counter)
         await _stream(signer, client, image, progress)
@@ -163,7 +201,7 @@ async def _resolve(address: str | None) -> str:
 
 async def _run(args: argparse.Namespace) -> int:
     image = Path(args.image).read_bytes()
-    secret = bytes.fromhex(args.key) if args.key else None
+    secret = _load_secret(args.key)
     address = await _resolve(args.address)
     print(f"updating {address} from {args.image} ({len(image)} bytes)…", file=sys.stderr)
 
@@ -199,7 +237,8 @@ def main() -> int:
     p = argparse.ArgumentParser(description="Push a firmware .bin to an art-ac-strip over BLE.")
     p.add_argument("image", help="firmware image (.bin)")
     p.add_argument("-a", "--address", help="strip BLE address (default: scan for the only one in range)")
-    p.add_argument("--key", help="open+hmac secret as 64 hex chars (omit for open / bonded)")
+    p.add_argument("--key", help="open+hmac secret as 64 hex chars "
+                                 "(default: read firmware/.ota-key; omit for open / bonded)")
     args = p.parse_args()
     if not Path(args.image).is_file():
         raise SystemExit(f"error: no such image: {args.image}")

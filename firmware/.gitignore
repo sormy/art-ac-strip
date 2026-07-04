@@ -5,3 +5,4 @@ sdkconfig
 sdkconfig.old
 .cache/
 __pycache__/
+.ota-key
