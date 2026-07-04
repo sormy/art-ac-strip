@@ -1,9 +1,11 @@
 """Config flow tests."""
 
+from typing import cast
+from unittest.mock import AsyncMock, patch
+
 import pytest
 import voluptuous as vol
 import voluptuous_serialize
-from unittest.mock import AsyncMock, patch
 
 from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER
 from homeassistant.const import CONF_ADDRESS
@@ -326,8 +328,11 @@ async def test_reconfigure_rebond_failure_shows_error(hass: HomeAssistant, enabl
 
 def _key_default(init) -> str:
     """The pre-filled value of the key field on a shown 'key' form."""
-    fields = voluptuous_serialize.convert(init["data_schema"], custom_serializer=cv.custom_serializer)
-    return next(f for f in fields if f["name"] == CONF_KEY).get("default", "")
+    fields = cast(
+        list[dict[str, object]],
+        voluptuous_serialize.convert(init["data_schema"], custom_serializer=cv.custom_serializer),
+    )
+    return str(next(f for f in fields if f["name"] == CONF_KEY).get("default", ""))
 
 
 async def test_reconfigure_hmac_prefills_and_keeps_key(hass: HomeAssistant, enable_bluetooth) -> None:

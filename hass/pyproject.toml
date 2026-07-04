@@ -34,13 +34,23 @@ prerelease = "allow"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "B"]
+select = ["E", "F", "W", "B", "I"]   # I = import sorting (stdlib → third-party → first-party)
 ignore = ["E501", "E701"]   # ruff format owns line length; E701 = intentional one-line dispatch
+
+[tool.ruff.lint.isort]
+combine-as-imports = true   # keep `from x import a, b as c` on one line
+# homeassistant.* and the HA test harness each get their own group (matches the code and HA core style).
+section-order = ["future", "standard-library", "third-party", "homeassistant", "first-party", "local-folder", "testing"]
+
+[tool.ruff.lint.isort.sections]
+homeassistant = ["homeassistant"]
+testing = ["pytest_homeassistant_custom_component"]
 
 [tool.pyright]
 typeCheckingMode = "strict"
-include = ["custom_components"]   # strict on our code; tests lean on ruff + the test run
-exclude = ["**/pairing_agent.py"]   # pure dbus-fast dynamic glue (D-Bus type-code annotations) — not statically checkable
+extraPaths = ["."]   # resolve the `tests.*` / `custom_components.*` absolute imports the test runner uses
+# Setting exclude replaces pyright's defaults, so the .venv/cache globs must be restated or it walks all of HA core.
+exclude = ["**/.*", "**/node_modules", "**/__pycache__", "**/pairing_agent.py"]   # pairing_agent = dbus-fast dynamic glue, not statically checkable
 # Relax only the reports that fire because a third-party lib ships no types / diverges from its own hints.
 reportMissingTypeStubs = false
 reportUnknownMemberType = false
@@ -48,6 +58,19 @@ reportUnknownArgumentType = false
 reportUnknownVariableType = false
 reportUnknownLambdaType = false
 reportIncompatibleVariableOverride = false   # HA entities override cached_property with @property (idiomatic)
+
+# Tests are checked too, but not held to source strictness: fixtures/fakes needn't be fully annotated,
+# they may poke module privates, and doubles stand in for real types. Real type-mismatch checks still apply.
+[[tool.pyright.executionEnvironments]]
+root = "tests"
+reportMissingParameterType = false
+reportUnknownParameterType = false
+reportMissingTypeArgument = false
+reportPrivateUsage = false
+reportArgumentType = false
+reportTypedDictNotRequiredAccess = false   # flow-result dicts mark keys NotRequired; a step's keys are known-present here
+reportOptionalMemberAccess = false   # asserting `.state` on a just-set entity (states.get() -> State | None)
+reportUnusedFunction = false   # autouse pytest fixtures look unused (framework calls them)
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

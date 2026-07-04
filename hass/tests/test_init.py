@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
+
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.core import HomeAssistant
 
@@ -46,6 +47,7 @@ async def test_unload(hass: HomeAssistant, mock_ble) -> None:
 async def test_poll_policy_heals_and_retries_on_failure() -> None:
     """A failed policy read is swallowed, the link is healed, and the loop retries sooner."""
     from bleak.exc import BleakError
+
     from custom_components.art_ac_strip import _poll_policy
     from custom_components.art_ac_strip.const import POLICY_RETRY_INTERVAL
 
@@ -111,6 +113,7 @@ async def test_poll_policy_populates_then_relaxes() -> None:
 async def test_poll_status_subscribes_when_adverts_lack_status() -> None:
     """A strip whose adverts carry no status (ADV_STATUS_BYTE=n) → subscribe over a link; heal + retry."""
     from bleak.exc import BleakError
+
     from custom_components.art_ac_strip import _poll_status
 
     class FakeDevice:
