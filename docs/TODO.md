@@ -246,25 +246,10 @@ The items below are the gaps found, most-severe first.
   benign, but it's the one place missing the cross-task discipline `ports.c` applies to the mask (its
   `s_mux`). A small lock or an atomic snapshot would align it. `s_last_state`/`s_system_policy` are
   fine (single-writer or scalar).
-- [ ] **(Code org) Decompose the 1144-line `ble.c` monolith (~10 responsibilities, ~5× the next
-  module).** GATT access callbacks, connection registry, subscription/notify fan-out, advertising, GAP
-  events, credential window, bonded gating, HMAC command auth, LED forwarding, host lifecycle — all in
-  one file. Extractions, each independently unit-testable (today only reachable through the full
-  `test_ble`):
-  - **connection + subscription registry** → `ble_conn.c`: `s_conns`/`s_subscribed`/`s_conn_generation`
-    + `store`/`clear`/`count`/`set_subscription`/`snapshot`/`notify_subscribers` + its `portMUX`; owns
-    its own lock. Cleanest — do first.
-  - **auth** — bonded and HMAC are build-exclusive modes over ONE shared button-gated credential window
-    (`s_pairing_open`/`open`/`close_pairing_window`; bonding bonds in it, HMAC enrolls in it —
-    `enroll_access` closes it, "one credential per window"). Factor the window out once, then:
-    - **bonded** → `bond.c`: gating (`peer_is_bonded`/`REQUIRE_BONDED`), overflow eviction
-      (`store_status_cb`), `enc_change`/`PARING_COMPLETE` handling.
-    - **HMAC** → finish `auth.c`: move the wire framing (`unwrap_signed`/`SIGNED_OVERHEAD`) in so it owns
-      "raw signed write → verified command"; the `counter`/`enroll` GATT handlers stay thin over it.
-      Then decouple `auth.c` from ESP-IDF (inject NVS/PSA/`esp_log`) so the signer is drop-anywhere.
-    Lifting `REQUIRE_BONDED` and `UNWRAP` out of the write callbacks together leaves one uniform
-    per-command auth seam.
-  Leave the cohesive GATT-table / advertising / host-lifecycle glue in `ble.c` (merge-by-default).
+- [ ] **(Code org) Decompose the 1144-line `ble.c` monolith** into `ble_conn` / `ble_pairing` /
+  `ble_bond_conn` / `ble_hmac_cmd` (absorbs `auth.{c,h}`) behind a `ble_auth.h` build-mode seam, leaving
+  `ble.c` as thin BLE wiring. Detailed plan, steps, and the seam design in
+  [BLE_REFACTOR.md](BLE_REFACTOR.md).
 - [x] **(By design, not a bug) Just Works = first-pairer-wins in the window.** No MITM protection:
   whoever completes pairing first during the open window wins the bond, incl. an attacker who
   connects during your 60 s. Fundamental to a no-display device; the short button-gated window is
