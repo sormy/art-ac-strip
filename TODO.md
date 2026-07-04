@@ -225,10 +225,10 @@ The items below are the gaps found, most-severe first.
   - `s_pairing_open` IS genuinely device-global and cross-task (button opens, host/timer close). Benign
     (single-word writes atomic; `close_pairing_window` idempotent). Strict multi-core rigor here is an
     atomic/barrier question, not per-conn. `sm_bonding` is NimBLE's own `ble_hs_cfg.sm_bonding`.
-- [ ] **(Minor) `logs` leaks peer MACs + connection lifecycle to unbonded peers.** The
-  deliberately-open `logs` notify streams `connected from <MAC>`, disconnect reasons, and command
-  traces to any unbonded subscriber. Debug-builds-only (compiled out of release), so acceptable —
-  recorded for awareness, not action.
+- [x] **(Not an issue, confirmed 2026-07-04) `logs` exposes peer MACs + lifecycle to unbonded peers —
+  by design, debug-only.** The `logs` char is gated behind `CONFIG_APP_BLE_LOGS` (off in release), so
+  a shipped strip has no `logs` characteristic at all — nothing leaks. In a debug build the open stream
+  is the deliberate diagnostic (watch the pairing handshake without bonding). No action.
 - [x] **(FIXED 2026-07-04) `auth.c: already_have()` now uses `const_time_eq`, not `memcmp`.** Enrollment leaked
   per-byte timing when comparing a new secret against stored ones — negligible (window-gated, and an
   attacker would already need the secret), but inconsistent with the constant-time tag check right
