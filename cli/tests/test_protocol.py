@@ -6,33 +6,42 @@ import pytest
 from art_ac_strip_cli import protocol as p
 from art_ac_strip_cli.protocol import PortPowerOnPolicy
 
+N = 6   # outlet count the wire codecs are exercised at (the stock strip)
+
 
 def test_encode_set_port_on_off() -> None:
-    assert p.encode_set_port(3, True) == bytes([0x02, 3, 0])    # PORT_ON
-    assert p.encode_set_port(3, False) == bytes([0x03, 3, 0])   # PORT_OFF
+    assert p.encode_set_port(3, True, N) == bytes([0x02, 3, 0])    # PORT_ON
+    assert p.encode_set_port(3, False, N) == bytes([0x03, 3, 0])   # PORT_OFF
 
 
 @pytest.mark.parametrize("port", [-1, 6, 99])
 def test_encode_set_port_rejects_bad_port(port: int) -> None:
     with pytest.raises(ValueError):
-        p.encode_set_port(port, True)
+        p.encode_set_port(port, True, N)
 
 
 def test_encode_toggle() -> None:
-    assert p.encode_toggle(5) == bytes([0x04, 5, 0])   # PORT_TOGGLE
+    assert p.encode_toggle(5, N) == bytes([0x04, 5, 0])   # PORT_TOGGLE
     with pytest.raises(ValueError):
-        p.encode_toggle(6)
+        p.encode_toggle(6, N)
 
 
 def test_encode_set_mask() -> None:
-    assert p.encode_set_mask(0x05) == bytes([0x01, 0x05, 0x00])   # mask_lo ‖ mask_hi
-    assert p.encode_set_mask(p.PORTS_MASK_ALL) == bytes([0x01, 0x3F, 0x00])
+    assert p.encode_set_mask(0x05, N) == bytes([0x01, 0x05, 0x00])   # mask_lo ‖ mask_hi
+    assert p.encode_set_mask(0x3F, N) == bytes([0x01, 0x3F, 0x00])   # all 6 outlets
 
 
 @pytest.mark.parametrize("mask", [0x40, 0x80, 0xFF])
-def test_encode_set_mask_rejects_high_bits(mask: int) -> None:
+def test_encode_set_mask_rejects_bits_above_count(mask: int) -> None:
     with pytest.raises(ValueError):
-        p.encode_set_mask(mask)
+        p.encode_set_mask(mask, N)
+
+
+def test_encode_set_mask_frame_caps_at_16() -> None:
+    # The fixed 16-bit command frame bounds the bulk mask even on a wider strip.
+    assert p.encode_set_mask(0xFFFF, 32) == bytes([0x01, 0xFF, 0xFF])
+    with pytest.raises(ValueError):
+        p.encode_set_mask(0x10000, 32)   # bit 16 doesn't fit the 2-byte frame
 
 
 def test_encode_all_on_off() -> None:
@@ -40,23 +49,25 @@ def test_encode_all_on_off() -> None:
     assert p.encode_all_off() == bytes([0x06, 0, 0])
 
 
-def test_decode_status_masks_high_bits() -> None:
-    assert p.decode_status(bytes([0xFF, 0xFF])) == 0x3F   # 16-bit LE, masked to N
-    assert p.decode_status(bytes([0x05, 0x00])) == 0x05
-
-
-@pytest.mark.parametrize("buf", [b"", b"\x00", b"\x00\x00\x00"])
-def test_decode_status_bad_length(buf: bytes) -> None:
-    with pytest.raises(p.ProtocolError):
-        p.decode_status(buf)
+def test_decode_status_is_length_driven() -> None:
+    assert p.decode_status(bytes([0x05])) == 0x05            # 1-byte status (≤8 outlets)
+    assert p.decode_status(bytes([0x00, 0x01])) == 0x100     # 2-byte status (9–16 outlets), LE
+    assert p.decode_status(bytes([0xFF, 0xFF, 0xFF, 0xFF])) == 0xFFFFFFFF   # wide strip
+    assert p.decode_status(b"") == 0
 
 
 def test_port_states() -> None:
-    assert p.port_states(0x05) == [True, False, True, False, False, False]
+    assert p.port_states(0x05, N) == [True, False, True, False, False, False]
+
+
+def test_status_and_policy_len() -> None:
+    assert [p.status_len(n) for n in (1, 8, 9, 16, 17, 255)] == [1, 1, 2, 2, 3, 32]
+    assert [p.policy_len(n) for n in (1, 4, 5, 6, 255)] == [2, 2, 3, 3, 65]
 
 
 def test_decode_info() -> None:
     assert p.decode_info(bytes([1, 6])) == (1, 6)
+    assert p.decode_info(bytes([1, 255])) == (1, 255)   # protocol max
     assert p.decode_info(bytes([1, 6, 99])) == (1, 6)   # lenient on trailing bytes
 
 
@@ -73,12 +84,13 @@ def test_policy_roundtrip() -> None:
     buf = p.encode_policy(policy)
     # system policy, then ports 0-3 (01,00,10,11)=0xE1, ports 4-5 (01,10)=0x09
     assert buf == bytes([2, 0xE1, 0x09])
-    assert p.decode_policy(buf) == policy
+    assert p.decode_policy(buf, N) == policy
 
 
-def test_encode_policy_rejects_wrong_count() -> None:
-    with pytest.raises(ValueError):
-        p.encode_policy(p.PowerOnPolicy([PortPowerOnPolicy.OFF] * 5, PortPowerOnPolicy.OFF))
+def test_encode_policy_sizes_off_the_count() -> None:
+    # A wider policy just makes a wider payload — no hardcoded outlet count.
+    buf = p.encode_policy(p.PowerOnPolicy([PortPowerOnPolicy.ON] * 20, PortPowerOnPolicy.OFF))
+    assert len(buf) == p.policy_len(20)   # 1 + ceil(20/4) = 6
 
 
 def test_encode_policy_rejects_inherit_as_system() -> None:
@@ -88,41 +100,36 @@ def test_encode_policy_rejects_inherit_as_system() -> None:
 
 def test_decode_policy_bad_length() -> None:
     with pytest.raises(p.ProtocolError):
-        p.decode_policy(bytes(p.POLICY_LEN - 1))
+        p.decode_policy(bytes(p.policy_len(N) - 1), N)
 
 
 def test_decode_policy_ignores_padding_bits() -> None:
     # ports 4,5 = 01,11; padding bits 4-7 of byte 2 must be ignored (N=6)
-    policy = p.decode_policy(bytes([0, 0x00, 0xFD]))
+    policy = p.decode_policy(bytes([0, 0x00, 0xFD]), N)
     assert policy.per_port[4] == PortPowerOnPolicy.ON
     assert policy.per_port[5] == PortPowerOnPolicy.INHERIT
 
 
 def test_decode_policy_rejects_inherit_as_system() -> None:
     with pytest.raises(p.ProtocolError):
-        p.decode_policy(bytes([3, 0, 0]))   # byte 0 = Inherit not a system policy
+        p.decode_policy(bytes([3, 0, 0]), N)   # byte 0 = Inherit not a system policy
 
 
 def test_decode_policy_rejects_out_of_range_byte() -> None:
     with pytest.raises(p.ProtocolError):
-        p.decode_policy(bytes([4, 0, 0]))   # 4 is not a valid policy value
+        p.decode_policy(bytes([4, 0, 0]), N)   # 4 is not a valid policy value
 
 
 def test_decode_adv_status_present() -> None:
-    # byte 0 = mode, bytes 1-2 = 16-bit LE status
-    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0x2A, 0x00])}) == 0x2A
-
-
-def test_decode_adv_status_masks_high_bits() -> None:
-    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0xFF, 0xFF])}) == 0x3F
+    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0x2A])}) == 0x2A          # 1-byte status
+    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0x00, 0x01])}) == 0x100   # 2-byte status, LE
 
 
 def test_decode_adv_status_absent() -> None:
     assert p.decode_adv_status({}) is None
     assert p.decode_adv_status({0x004C: bytes([1, 2, 3])}) is None
     assert p.decode_adv_status({p.ADV_COMPANY_ID: b""}) is None
-    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([1])}) is None        # mode byte only
-    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([0, 0x05])}) is None  # status truncated (need 2 B)
+    assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([1])}) is None   # mode byte only, no status
 
 
 def test_decode_adv_bonding() -> None:

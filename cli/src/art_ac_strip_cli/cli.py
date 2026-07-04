@@ -55,13 +55,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
                            ("off", "turn an outlet off"),
                            ("toggle", "flip an outlet")):
         sp = sub.add_parser(name, help=helptext)
-        sp.add_argument("port", type=int, help=f"outlet index 0..{proto.PORTS_COUNT - 1}")
+        sp.add_argument("port", type=int, help="outlet index (0-based)")
     sub.add_parser("all-on",  help="turn every outlet on")
     sub.add_parser("all-off", help="turn every outlet off")
     sp = sub.add_parser("mask", help="set all outlets from a bitmask (e.g. 0x05)")
-    sp.add_argument("mask", help="6-bit mask, decimal or 0x-hex")
+    sp.add_argument("mask", help="outlet bitmask, decimal or 0x-hex (bulk mask caps at 16 outlets)")
     sp = sub.add_parser("port-policy", help="set an outlet's power-on policy")
-    sp.add_argument("port", type=int, help=f"outlet index 0..{proto.PORTS_COUNT - 1}")
+    sp.add_argument("port", type=int, help="outlet index (0-based)")
     sp.add_argument("policy", choices=list(PORT_POLICY),
                     help="power-on behaviour ('system' follows the system policy)")
     sp = sub.add_parser("system-policy", help="set the system policy that 'system' outlets follow")
@@ -75,12 +75,12 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def render_status(serial: str, mask: int, policy: proto.PowerOnPolicy) -> str:
-    states = proto.port_states(mask)
-    header = f"{serial or 'art-ac-strip'}   {sum(states)}/{proto.PORTS_COUNT} outlets on"
+def render_status(serial: str, mask: int, policy: proto.PowerOnPolicy, port_count: int) -> str:
+    states = proto.port_states(mask, port_count)
+    header = f"{serial or 'art-ac-strip'}   {sum(states)}/{port_count} outlets on"
     rows = ["port  state  policy", "----  -----  ------"]
-    for i in range(proto.PORTS_COUNT):
-        rows.append(f"  {i}   {'ON ' if states[i] else 'off'}    {policy.per_port[i].name}")
+    for i in range(port_count):
+        rows.append(f"{i:>4}  {'ON ' if states[i] else 'off'}    {policy.per_port[i].name}")
     rows.append(f"system policy: {policy.system.name}")
     return "\n".join([header, *rows])
 
@@ -90,10 +90,11 @@ def render_scan(found: list[ble_client.Found]) -> str:
         return "no art-ac-strip devices found"
     rows = []
     for f in found:
+        # The advert carries no outlet count, so a no-connect scan reports the mask, not per-outlet bullets.
         if f.status_mask is None:
-            badge = "status: n/a"
+            badge = "status not advertised"   # >16 outlets or ADV_STATUS_BYTE=n — connect to read it
         else:
-            badge = "outlets " + "".join("●" if s else "○" for s in proto.port_states(f.status_mask))
+            badge = f"{bin(f.status_mask).count('1')} on (0x{f.status_mask:02x})"
         rows.append(f"{f.name}  @{f.address}   {badge}")
     return "\n".join(rows)
 
@@ -283,7 +284,7 @@ async def _show_status(strip: ble_client.StripClient) -> None:
         serial = await strip.read_serial()
     except Exception:                                        # noqa: BLE001 — DIS optional
         serial = ""
-    print(render_status(serial, await strip.read_status(), await strip.read_policy()))
+    print(render_status(serial, await strip.read_status(), await strip.read_policy(), strip.port_count))
 
 
 async def _pick_address(scan_timeout: float) -> str | None:

@@ -63,12 +63,13 @@ class StripClient:
 
     def __init__(
         self, client: BleakClient, disconnected: asyncio.Event,
-        secret: bytes | None = None, counter: int = 0,
+        secret: bytes | None = None, counter: int = 0, port_count: int = 0,
     ) -> None:
         self._c = client
         self.disconnected = disconnected   # set when the peripheral drops the link
         self._secret = secret              # set → sign control writes (open+hmac-cmd); None → write bare
         self._counter = counter            # next counter to sign with (read from the strip at connect)
+        self.port_count = port_count       # outlets, from the `info` char at connect — sizes the wire codecs
 
     @property
     def address(self) -> str:
@@ -169,19 +170,19 @@ class StripClient:
         return proto.decode_status(bytes(await self._c.read_gatt_char(proto.CHR_PORTS)))
 
     async def read_policy(self) -> proto.PowerOnPolicy:
-        return proto.decode_policy(bytes(await self._c.read_gatt_char(proto.CHR_POLICY)))
+        return proto.decode_policy(bytes(await self._c.read_gatt_char(proto.CHR_POLICY)), self.port_count)
 
     async def _write_ports(self, payload: bytes) -> None:
         await self._write_cmd(proto.CHR_PORTS, payload)
 
     async def set_port(self, port: int, on: bool) -> None:
-        await self._write_ports(proto.encode_set_port(port, on))
+        await self._write_ports(proto.encode_set_port(port, on, self.port_count))
 
     async def toggle(self, port: int) -> None:
-        await self._write_ports(proto.encode_toggle(port))
+        await self._write_ports(proto.encode_toggle(port, self.port_count))
 
     async def set_mask(self, mask: int) -> None:
-        await self._write_ports(proto.encode_set_mask(mask))
+        await self._write_ports(proto.encode_set_mask(mask, self.port_count))
 
     async def all_on(self) -> None:
         await self._write_ports(proto.encode_all_on())
@@ -194,7 +195,7 @@ class StripClient:
 
     async def set_policy(self, port: int, value: proto.PortPowerOnPolicy) -> None:
         """Read-modify-write one port's power-on policy (the characteristic is the whole array)."""
-        proto._check_port(port)
+        proto._check_port(port, self.port_count)
         policy = await self.read_policy()
         policy.per_port[port] = value
         await self.write_policy(policy)
@@ -212,17 +213,14 @@ class StripClient:
     async def subscribe_status(self, callback: Callable[[int], None]) -> None:
         """Invoke callback(mask) on every ports-state change notification."""
         def on_notify(_sender, data: bytearray) -> None:
-            try:
-                callback(proto.decode_status(bytes(data)))
-            except proto.ProtocolError:
-                pass
+            callback(proto.decode_status(bytes(data)))   # length-driven; any width decodes
         await self._c.start_notify(proto.CHR_PORTS, on_notify)
 
     async def subscribe_policy(self, callback: Callable[[proto.PowerOnPolicy], None]) -> None:
         """Invoke callback(policy) on every power-on-policy change notification."""
         def on_notify(_sender, data: bytearray) -> None:
             try:
-                callback(proto.decode_policy(bytes(data)))
+                callback(proto.decode_policy(bytes(data), self.port_count))
             except proto.ProtocolError:
                 pass
         await self._c.start_notify(proto.CHR_POLICY, on_notify)
@@ -258,7 +256,9 @@ async def connect(
             else:
                 sign_secret = secret
                 counter = proto.decode_counter(bytes(await client.read_gatt_char(proto.CHR_COUNTER))) + 1
-        yield StripClient(client, disconnected, sign_secret, counter)
+        # Discover the outlet count once — it sizes every wire codec, so one CLI drives any strip.
+        _, port_count = proto.decode_info(bytes(await client.read_gatt_char(proto.CHR_INFO)))
+        yield StripClient(client, disconnected, sign_secret, counter, port_count)
     finally:
         with contextlib.suppress(Exception):
             await client.disconnect()

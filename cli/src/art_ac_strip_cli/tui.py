@@ -76,14 +76,14 @@ def _port_policy_label(policy: PortPowerOnPolicy, system: PortPowerOnPolicy) -> 
     return _POLICY_LABEL[policy]
 
 
-def render(serial: str, mask: int, policy: proto.PowerOnPolicy, selected: int) -> str:
-    states = proto.port_states(mask)
+def render(serial: str, mask: int, policy: proto.PowerOnPolicy, selected: int, port_count: int) -> str:
+    states = proto.port_states(mask, port_count)
     cells = []
-    for i in range(proto.PORTS_COUNT):
+    for i in range(port_count):
         cell = f"[{i}:{'ON ' if states[i] else 'off'}]"
         cells.append(f">{cell}<" if i == selected else f" {cell} ")
     return "\n".join([
-        f"{serial or 'art-ac-strip'}   {sum(states)}/{proto.PORTS_COUNT} on",
+        f"{serial or 'art-ac-strip'}   {sum(states)}/{port_count} on",
         "".join(cells),
         f"port {selected} power-on: {_port_policy_label(policy.per_port[selected], policy.system)}"
         f"   (system policy: {_POLICY_LABEL[policy.system]})",
@@ -110,7 +110,9 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
     failure: list[BaseException] = []                   # a write that fails ends the session, surfaced once
 
     def draw() -> None:
-        sys.stdout.write("\x1b[H\x1b[J" + render(serial, state["mask"], policy, state["selected"]) + "\n")
+        sys.stdout.write(
+            "\x1b[H\x1b[J" + render(serial, state["mask"], policy, state["selected"], strip.port_count) + "\n"
+        )
         sys.stdout.flush()
 
     def on_status(mask: int) -> None:
@@ -147,10 +149,10 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
         if action is Action.QUIT:
             quit_evt.set()
         elif action is Action.LEFT:
-            state["selected"] = (state["selected"] - 1) % proto.PORTS_COUNT
+            state["selected"] = (state["selected"] - 1) % strip.port_count
             draw()
         elif action is Action.RIGHT:
-            state["selected"] = (state["selected"] + 1) % proto.PORTS_COUNT
+            state["selected"] = (state["selected"] + 1) % strip.port_count
             draw()
         elif action is not Action.NONE:
             asyncio.create_task(apply(action))

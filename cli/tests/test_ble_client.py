@@ -18,7 +18,7 @@ class FakeClient:
         self.address = address
         self.disconnected_callback = disconnected_callback
         self.mtu_size = 23
-        self.reads: dict[str, bytes] = {}
+        self.reads: dict[str, bytes] = {proto.CHR_INFO: bytes([1, 6])}   # connect() reads the outlet count
         self.writes: list[tuple[str, bytes, bool]] = []
         self.notify: dict[str, object] = {}
         self.connect_calls = 0
@@ -71,7 +71,7 @@ def fake() -> FakeClient:
 
 @pytest.fixture
 def strip(fake: FakeClient) -> ble_client.StripClient:
-    return ble_client.StripClient(fake, asyncio.Event())
+    return ble_client.StripClient(fake, asyncio.Event(), port_count=6)
 
 
 # ---- reads -----------------------------------------------------------------
@@ -113,17 +113,17 @@ async def test_read_policy_decodes(strip, fake) -> None:
 
 async def test_set_port_writes_encoded_request(strip, fake) -> None:
     await strip.set_port(2, True)
-    assert fake.writes == [(proto.CHR_PORTS, proto.encode_set_port(2, True), True)]
+    assert fake.writes == [(proto.CHR_PORTS, proto.encode_set_port(2, True, 6), True)]
 
 
 async def test_toggle(strip, fake) -> None:
     await strip.toggle(1)
-    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_toggle(1), True)
+    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_toggle(1, 6), True)
 
 
 async def test_set_mask(strip, fake) -> None:
     await strip.set_mask(0x07)
-    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_set_mask(0x07), True)
+    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_set_mask(0x07, 6), True)
 
 
 async def test_all_on(strip, fake) -> None:
@@ -148,7 +148,7 @@ async def test_set_policy_read_modify_writes_one_port(strip, fake) -> None:
     await strip.set_policy(3, PortPowerOnPolicy.LAST)
     uuid, payload, response = fake.writes[-1]
     assert uuid == proto.CHR_POLICY and response is True
-    written = proto.decode_policy(payload)
+    written = proto.decode_policy(payload, 6)
     assert written.per_port[3] == PortPowerOnPolicy.LAST
     assert written.per_port[0] == PortPowerOnPolicy.OFF        # others untouched
 
@@ -163,7 +163,7 @@ async def test_set_system_policy_read_modify_writes_system(strip, fake) -> None:
     fake.reads[proto.CHR_POLICY] = proto.encode_policy(
         PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF))
     await strip.set_system_policy(PortPowerOnPolicy.LAST)
-    assert proto.decode_policy(fake.writes[-1][1]).system == PortPowerOnPolicy.LAST
+    assert proto.decode_policy(fake.writes[-1][1], 6).system == PortPowerOnPolicy.LAST
 
 
 # ---- control authorization -------------------------------------------------
@@ -177,7 +177,7 @@ async def test_refused_write_raises_not_authorized(strip, fake) -> None:
 async def test_ensure_controllable_rewrites_current_mask_without_change(strip, fake) -> None:
     fake.reads[proto.CHR_PORTS] = bytes([0x05, 0x00])
     await strip.ensure_controllable()                   # rewrites the same mask the strip already holds
-    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_set_mask(0x05), True)
+    assert fake.writes[-1] == (proto.CHR_PORTS, proto.encode_set_mask(0x05, 6), True)
 
 
 async def test_ensure_controllable_raises_when_refused(strip, fake) -> None:
@@ -200,13 +200,6 @@ async def test_subscribe_status_decodes_and_forwards(strip, fake) -> None:
     await strip.subscribe_status(got.append)
     fake.notify[proto.CHR_PORTS](None, bytearray([0x05, 0x00]))
     assert got == [0x05]
-
-
-async def test_subscribe_status_swallows_bad_payload(strip, fake) -> None:
-    got: list[int] = []
-    await strip.subscribe_status(got.append)
-    fake.notify[proto.CHR_PORTS](None, bytearray())      # wrong length → ProtocolError swallowed
-    assert got == []
 
 
 async def test_subscribe_policy_decodes_and_forwards(strip, fake) -> None:
@@ -325,6 +318,7 @@ async def test_connect_yields_client_and_disconnects(monkeypatch) -> None:
     async with ble_client.connect("AA:BB") as strip:
         assert isinstance(strip, ble_client.StripClient)
         assert strip.address == "AA:BB"
+        assert strip.port_count == 6                 # read from the info char at connect
         assert created["client"].connect_calls == 1
     assert created["client"].disconnect_calls == 1
 

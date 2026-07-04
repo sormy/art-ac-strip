@@ -11,6 +11,7 @@ from art_ac_strip_cli.protocol import PortPowerOnPolicy
 class FakeStrip:
     def __init__(self) -> None:
         self.address = "AA:BB:CC:DD:EE:FF"
+        self.port_count = 6
         self.mask = 0
         self.policy = proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF)
         self.serial = "art-ac-strip-test"
@@ -60,15 +61,15 @@ class FakeStrip:
     # Validate inputs through the proto encoders exactly like the real StripClient,
     # so bad ports/masks raise here as they would on the wire.
     async def set_port(self, port: int, on: bool) -> None:
-        proto.encode_set_port(port, on)
+        proto.encode_set_port(port, on, self.port_count)
         self.calls.append(("set_port", port, on))
 
     async def toggle(self, port: int) -> None:
-        proto.encode_toggle(port)
+        proto.encode_toggle(port, self.port_count)
         self.calls.append(("toggle", port))
 
     async def set_mask(self, mask: int) -> None:
-        proto.encode_set_mask(mask)
+        proto.encode_set_mask(mask, self.port_count)
         self.calls.append(("set_mask", mask))
 
     async def all_on(self) -> None:
@@ -107,17 +108,17 @@ def patch_scan(monkeypatch, found: list[ble_client.Found]) -> None:
 def test_render_status() -> None:
     out = cli.render_status("art-ac-strip-aa", 0x05, proto.PowerOnPolicy(
         [PortPowerOnPolicy.ON, PortPowerOnPolicy.OFF, PortPowerOnPolicy.LAST,
-         PortPowerOnPolicy.INHERIT, PortPowerOnPolicy.OFF, PortPowerOnPolicy.OFF], PortPowerOnPolicy.ON))
+         PortPowerOnPolicy.INHERIT, PortPowerOnPolicy.OFF, PortPowerOnPolicy.OFF], PortPowerOnPolicy.ON), 6)
     assert "art-ac-strip-aa   2/6 outlets on" in out
-    assert "  0   ON     ON" in out
-    assert "  2   ON     LAST" in out
-    assert "  1   off    OFF" in out
-    assert "  3   off    INHERIT" in out
+    assert "   0  ON     ON" in out
+    assert "   2  ON     LAST" in out
+    assert "   1  off    OFF" in out
+    assert "   3  off    INHERIT" in out
     assert "system policy: ON" in out
 
 
 def test_render_status_fallback_name() -> None:
-    out = cli.render_status("", 0, proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF))
+    out = cli.render_status("", 0, proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF), 6)
     assert out.startswith("art-ac-strip   0/6 outlets on")
 
 
@@ -128,8 +129,8 @@ def test_render_scan_empty() -> None:
 def test_render_scan_with_and_without_status() -> None:
     out = cli.render_scan([ble_client.Found("art-ac-strip-aa", "AA:BB", 0x05),
                            ble_client.Found("art-ac-strip-bb", "CC:DD", None)])
-    assert "art-ac-strip-aa  @AA:BB   outlets ●○●○○○" in out
-    assert "art-ac-strip-bb  @CC:DD   status: n/a" in out
+    assert "art-ac-strip-aa  @AA:BB   2 on (0x05)" in out
+    assert "art-ac-strip-bb  @CC:DD   status not advertised" in out
 
 
 def test_parse_mask_accepts_hex_and_decimal() -> None:

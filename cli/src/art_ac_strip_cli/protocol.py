@@ -1,8 +1,9 @@
 """Wire-format mirror of firmware/main/ble_proto.{h,c}.
 
 Pure: no bleak, no IO. The firmware is the spec; if a constant or layout
-diverges, this module is wrong. A DC-strip fork bumps PORTS_COUNT and reuses
-the rest unchanged.
+diverges, this module is wrong. Outlet count is discovered at runtime from the
+`info` characteristic (1..255) — decoders are length-driven, encoders take the
+count — so one client drives any strip regardless of how many outlets it has.
 """
 from __future__ import annotations
 
@@ -11,8 +12,8 @@ import hmac
 from dataclasses import dataclass
 from enum import IntEnum
 
-PORTS_COUNT = 6
-PORTS_MASK_ALL = (1 << PORTS_COUNT) - 1  # 0x3F
+PORTS_MAX = 255       # protocol ceiling: port_count is a u8
+ADV_STATUS_MAX = 16   # advert carries status only up to here; above it, read state over the connection
 
 # Custom service: base d05e0000-d055-4d05-e000-d055e6d055e6, slot byte selects the characteristic.
 SVC_UUID        = "d05e0001-d055-4d05-e000-d055e6d055e6"
@@ -50,10 +51,17 @@ ADV_NAME_PREFIX = "art-ac-strip-"
 ADV_COMPANY_ID  = 0xFFFF   # "no registered company" test ID used by the status-byte advert
 
 CONTRACT_VERSION = 1
-INFO_LEN         = 2                          # [version][port_count]
-STATUS_LEN       = 2                          # fixed 16-bit LE status mask (N-independent)
-POLICY_PACKED    = (PORTS_COUNT + 3) // 4     # ceil(N/4), 2 bits/port
-POLICY_LEN       = 1 + POLICY_PACKED          # [system_policy][packed per-port]
+INFO_LEN         = 2   # [version][port_count]
+
+
+def status_len(port_count: int) -> int:
+    """Status mask width on the wire: ceil(N/8) little-endian bytes, no padding."""
+    return (port_count + 7) // 8
+
+
+def policy_len(port_count: int) -> int:
+    """power_on_policy width: [system_policy] + ceil(N/4) packed bytes (2 bits/port)."""
+    return 1 + (port_count + 3) // 4
 
 
 class PortOp(IntEnum):
@@ -94,9 +102,9 @@ class ProtocolError(ValueError):
     """Raised when an inbound payload can't be parsed."""
 
 
-def _check_port(port: int) -> None:
-    if not 0 <= port < PORTS_COUNT:
-        raise ValueError(f"port {port} out of range 0..{PORTS_COUNT - 1}")
+def _check_port(port: int, port_count: int) -> None:
+    if not 0 <= port < port_count:
+        raise ValueError(f"port {port} out of range 0..{port_count - 1}")
 
 
 def decode_info(buf: bytes) -> tuple[int, int]:
@@ -106,20 +114,24 @@ def decode_info(buf: bytes) -> tuple[int, int]:
     return buf[0], buf[1]
 
 
-def encode_set_port(port: int, on: bool) -> bytes:
-    _check_port(port)
+def encode_set_port(port: int, on: bool, port_count: int) -> bytes:
+    _check_port(port, port_count)
     return bytes([PortOp.PORT_ON if on else PortOp.PORT_OFF, port, 0])
 
 
-def encode_toggle(port: int) -> bytes:
-    _check_port(port)
+def encode_toggle(port: int, port_count: int) -> bytes:
+    _check_port(port, port_count)
     return bytes([PortOp.PORT_TOGGLE, port, 0])
 
 
-def encode_set_mask(mask: int) -> bytes:
-    """ALL_MASK carries the mask as 16-bit LE across the two payload bytes (mask_lo ‖ mask_hi)."""
-    if mask & ~PORTS_MASK_ALL:
-        raise ValueError(f"mask 0x{mask:02x} sets bits above port {PORTS_COUNT - 1}")
+def encode_set_mask(mask: int, port_count: int) -> bytes:
+    """ALL_MASK carries the mask as 16-bit LE (mask_lo ‖ mask_hi) — the firmware's fixed command frame.
+
+    That frame caps bulk-mask writes at 16 outlets; drive higher outlets with per-port ops.
+    """
+    limit = min(port_count, ADV_STATUS_MAX)
+    if mask >> limit:
+        raise ValueError(f"mask 0x{mask:x} sets bits above outlet {limit - 1}")
     return bytes([PortOp.ALL_MASK, mask & 0xFF, (mask >> 8) & 0xFF])
 
 
@@ -132,37 +144,34 @@ def encode_all_off() -> bytes:
 
 
 def decode_status(buf: bytes) -> int:
-    if len(buf) != STATUS_LEN:
-        raise ProtocolError(f"status expected {STATUS_LEN} B, got {len(buf)}")
-    return int.from_bytes(buf, "little") & PORTS_MASK_ALL
+    """Outlet bitmask from a ceil(N/8) LE status payload — any width; padding bits above N are zero."""
+    return int.from_bytes(buf, "little")
 
 
-def port_states(mask: int) -> list[bool]:
-    return [bool(mask & (1 << i)) for i in range(PORTS_COUNT)]
+def port_states(mask: int, port_count: int) -> list[bool]:
+    return [bool(mask & (1 << i)) for i in range(port_count)]
 
 
 # Byte 0 is the system policy; bytes 1.. pack the per-port policies 2 bits each, LSB-first
 # (port p → byte 1 + p//4, bits (p%4)*2). Padding bits in the last byte stay zero.
 def encode_policy(policy: PowerOnPolicy) -> bytes:
-    if len(policy.per_port) != PORTS_COUNT:
-        raise ValueError(f"policy expected {PORTS_COUNT} entries, got {len(policy.per_port)}")
     if policy.system not in SYSTEM_POLICIES:
         raise ValueError(f"system policy {policy.system!r} must be one of {SYSTEM_POLICIES}")
-    out = bytearray(POLICY_LEN)
+    out = bytearray(policy_len(len(policy.per_port)))
     out[0] = int(policy.system)
     for i, p in enumerate(policy.per_port):
         out[1 + i // 4] |= (int(p) & 0x3) << ((i % 4) * 2)
     return bytes(out)
 
 
-def decode_policy(buf: bytes) -> PowerOnPolicy:
-    if len(buf) != POLICY_LEN:
-        raise ProtocolError(f"policy expected {POLICY_LEN} B, got {len(buf)}")
+def decode_policy(buf: bytes, port_count: int) -> PowerOnPolicy:
+    if len(buf) < policy_len(port_count):
+        raise ProtocolError(f"policy expected >= {policy_len(port_count)} B, got {len(buf)}")
     try:
         system = PortPowerOnPolicy(buf[0])
         # Every 2-bit field is 0..3 — always a valid policy; padding bits beyond N are ignored.
         per_port = [PortPowerOnPolicy((buf[1 + i // 4] >> ((i % 4) * 2)) & 0x3)
-                    for i in range(PORTS_COUNT)]
+                    for i in range(port_count)]
     except ValueError as e:
         raise ProtocolError(f"invalid policy byte in {buf!r}") from e
     if system not in SYSTEM_POLICIES:
@@ -171,15 +180,15 @@ def decode_policy(buf: bytes) -> PowerOnPolicy:
 
 
 def decode_adv_status(manufacturer_data: dict[int, bytes]) -> int | None:
-    """Port bitmask from advertising manufacturer data, or None if absent.
+    """Outlet bitmask from advertising manufacturer data, or None if absent.
 
-    Layout: byte 0 = security mode (1 = bonded), bytes 1.. = status bitmask (ceil(N/8) B,
-    LE), present only when the firmware advertises it.
+    Layout: byte 0 = security mode (1 = bonded), bytes 1.. = status bitmask (ceil(N/8) B, LE),
+    present only for strips that advertise it (≤16 outlets, CONFIG_APP_ADV_STATUS_BYTE).
     """
     data = manufacturer_data.get(ADV_COMPANY_ID)
-    if not data or len(data) < 1 + STATUS_LEN:
+    if not data or len(data) <= 1:
         return None
-    return int.from_bytes(data[1:1 + STATUS_LEN], "little") & PORTS_MASK_ALL
+    return int.from_bytes(data[1:], "little")
 
 
 def decode_adv_bonding(manufacturer_data: dict[int, bytes]) -> bool:
