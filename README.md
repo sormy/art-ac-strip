@@ -30,6 +30,35 @@ module's.
 pads. Done. (Meter the pads first, unless you enjoy surprises —
 [`docs/HARDWARE.md`](docs/HARDWARE.md).)
 
+## Why Bluetooth
+
+A power strip has one job — click the relay when you say so — and what that job needs most isn't
+features, it's **showing up every single time**. A wire never fails to switch because a router
+rebooted. BLE is the closest a wireless link gets to that wire: your phone, your Mac, or your Home
+Assistant hub talks **straight to the strip**, with nothing in between that can be the thing that's
+down.
+
+Count the moving parts between "I flipped the switch" and "the relay clicked":
+
+- **Wi-Fi (and cloud):** join the AP, hold a DHCP lease, cross the router — and for the stock
+  firmware, out to a vendor server on another continent and back. Any one of those down at 2 a.m.
+  and your lamp is a paperweight. Four or five single points of failure for a light switch.
+- **Thread / Matter:** nicer mesh, but you still need a **border router** bridging Thread to IP,
+  usually a hub behind it, and a controller keeping the fabric coherent. Every always-on box in that
+  chain is one more thing to reboot, re-provision, or watch drop off the network.
+- **BLE:** two endpoints — the one in your hand and the one in the wall. No network to join, nothing
+  to provision, no third box to keep alive. The only parts that can fail are the two you were holding
+  anyway.
+
+And the radio is already everywhere: every phone, laptop, and hub built this decade speaks BLE, so
+there's **no dongle, no custom radio, no bridge** to buy — Home Assistant, a Mac, or a spare ESP32
+all drive the same GATT API out of the box. The link is encrypted and authenticated on top (bonding,
+or signed commands — [`docs/SECURITY.md`](docs/SECURITY.md)), so "direct" doesn't mean "wide open."
+
+The one honest cost is **range**: BLE is a room, not a house. If the strip lives out of reach of any
+central, drop an ESPHome BLE proxy nearby and you've bought back the hop — on your terms, not a
+vendor's.
+
 ## What to buy
 
 > Somewhere in a warehouse, a Tuya CB2S wifi chip sits soldered to a power strip, blissfully unaware
