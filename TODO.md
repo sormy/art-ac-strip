@@ -402,8 +402,9 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   rollback is enabled (`sdkconfig.defaults:17`), so its `mark_app_valid_cancel_rollback()` + version
   cache must run regardless of serving these chars, else an OTA'd image rolls back. OFF path
   syntax-checked clean.
-- [ ] **CLI `ui` misses `power_on_policy` changes** — TUI subscribes to `ports` notify only; add a
-  `CHR_POLICY` subscription + re-render.
+- [x] **CLI `ui` misses `power_on_policy` changes — DONE 2026-07-04.** Added `subscribe_policy` to
+  `ble_client` and wired it into the TUI: an external policy change now updates the local policy in
+  place and re-renders. Unit-tested (decode+forward, bad-payload swallow).
 - [x] **Rename CLI `make run` → `make status` — DONE 2026-07-04** (Makefile target + README).
 - [x] **Rename per-port policy "Inherit" → "System" — DONE 2026-07-04.** HASS `PORT_POLICY_OPTIONS`
   label + CLI keyword/TUI label + help/tests. Wire value 3 and the internal `INHERIT` enum / BLE.md

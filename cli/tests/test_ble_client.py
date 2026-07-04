@@ -209,6 +209,20 @@ async def test_subscribe_status_swallows_bad_payload(strip, fake) -> None:
     assert got == []
 
 
+async def test_subscribe_policy_decodes_and_forwards(strip, fake) -> None:
+    got: list[proto.PowerOnPolicy] = []
+    await strip.subscribe_policy(got.append)
+    fake.notify[proto.CHR_POLICY](None, bytearray([0x01, 0xE4, 0x0F]))   # valid policy blob, system=ON
+    assert len(got) == 1 and got[0].system == proto.PortPowerOnPolicy.ON
+
+
+async def test_subscribe_policy_swallows_bad_payload(strip, fake) -> None:
+    got: list[proto.PowerOnPolicy] = []
+    await strip.subscribe_policy(got.append)
+    fake.notify[proto.CHR_POLICY](None, bytearray())     # wrong length → ProtocolError swallowed
+    assert got == []
+
+
 # ---- update_firmware -------------------------------------------------------
 
 async def test_update_firmware_sequence_and_chunks(strip, fake, tmp_path) -> None:

@@ -218,6 +218,15 @@ class StripClient:
                 pass
         await self._c.start_notify(proto.CHR_PORTS, on_notify)
 
+    async def subscribe_policy(self, callback: Callable[[proto.PowerOnPolicy], None]) -> None:
+        """Invoke callback(policy) on every power-on-policy change notification."""
+        def on_notify(_sender, data: bytearray) -> None:
+            try:
+                callback(proto.decode_policy(bytes(data)))
+            except proto.ProtocolError:
+                pass
+        await self._c.start_notify(proto.CHR_POLICY, on_notify)
+
     async def subscribe_logs(self, callback: Callable[[str], None]) -> None:
         """Invoke callback(line) on every log-line notification (debug builds only)."""
         def on_notify(_sender, data: bytearray) -> None:

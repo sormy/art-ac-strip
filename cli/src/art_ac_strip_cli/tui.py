@@ -117,6 +117,11 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
         state["mask"] = mask
         draw()
 
+    def on_policy(new: proto.PowerOnPolicy) -> None:
+        policy.per_port[:] = new.per_port   # update in place so draw()/apply() keep the same object
+        policy.system = new.system
+        draw()
+
     async def apply(action: Action) -> None:
         sel = state["selected"]
         try:
@@ -151,6 +156,7 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
             asyncio.create_task(apply(action))
 
     await strip.subscribe_status(on_status)
+    await strip.subscribe_policy(on_policy)   # reflect power-on-policy changes made from another client
     tty.setcbreak(fd)
     sys.stdout.write("\x1b[?25l")                       # hide cursor
     loop.add_reader(fd, on_key)
