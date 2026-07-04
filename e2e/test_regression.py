@@ -50,14 +50,30 @@ async def test_window_survives_a_returning_bonded_client(bonded_strip, strip_add
     assert bonded_strip.debug.latest.window_open, "a restore wrongly closed the window"
 
 
-# 1d808bf — a full store pool made the key persist fail silently: paired live, stranger after reboot.
-# The bond count must actually climb when a new bond forms.
+# fd644b9 (restore race) + the window-close family — a bonded reconnect must RESTORE (re-encrypt with
+# the stored LTK), not re-pair. GATT can't tell them apart (both give a working link), so this is only
+# assertable from the firmware's own log. This is the one bonded check that truly needs the logs char.
 @pytest.mark.bonded
 @pytest.mark.destructive
-async def test_new_bond_increments_count(unbonded_strip):
-    before = unbonded_strip.debug.latest.bonds
-    await hostbt.pair_in_window(unbonded_strip)
-    assert unbonded_strip.debug.latest.bonds == before + 1
+async def test_reconnect_restores_does_not_repair(bonded_strip, strip_addr):
+    logs = await bonded_strip.start_logs()   # watch all strip activity from the held bonded link
+    await asyncio.sleep(1.0)                  # let the pairing backlog replay drain
+    mark = logs.mark()
+    async with connect(strip_addr) as s2:     # a second bonded session = a reconnect
+        await s2.read_info()                  # force encryption on the new link
+        await logs.wait_since(mark, r"enc_change conn=\d+ bonded=1 ok \(restored\)", timeout=15)
+    logs.assert_never_since(mark, r"\(new bond\)")      # it restored — it did NOT re-pair
+    logs.assert_never_since(mark, r"store write failed")  # and nothing silently failed to persist
+
+
+# 1d808bf — a full store pool made the key persist fail silently: paired live, stranger after reboot.
+# On a guaranteed-clean strip the count must climb 0 → 1 when a new bond forms.
+@pytest.mark.bonded
+@pytest.mark.destructive
+async def test_new_bond_increments_from_zero(clean_strip):
+    assert clean_strip.debug.latest.bonds == 0
+    await hostbt.pair_in_window(clean_strip)
+    assert clean_strip.debug.latest.bonds == 1
 
 
 # reads-require-bond — an unbonded peer (window shut) must get nothing, not just an unencrypted read.

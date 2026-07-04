@@ -10,6 +10,7 @@ E2E-specific.
 from __future__ import annotations
 
 import asyncio
+import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
@@ -96,12 +97,57 @@ class DebugChannel:
         return await self.wait(lambda s: s.window_open, timeout=8.0)
 
 
+class LogSink:
+    """Subscribe to the `logs` char and assert against the firmware's own console output.
+
+    The oracle of last resort — for facts GATT can't show, above all `enc_change … (restored)` vs
+    `(new bond)` (a reconnect that restored the LTK vs re-paired). Match against text since a `mark()`
+    so the pairing backlog that replays on subscribe doesn't pollute later assertions.
+    """
+
+    def __init__(self, client: BleakClient) -> None:
+        self._c = client
+        self.text = ""
+        self._changed = asyncio.Event()
+
+    async def start(self) -> None:
+        def on_notify(_sender: object, data: bytearray) -> None:
+            self.text += data.decode("utf-8", errors="replace")
+            self._changed.set()
+
+        await self._c.start_notify(proto.CHR_LOGS, on_notify)
+
+    def mark(self) -> int:
+        return len(self.text)
+
+    async def wait_since(self, mark: int, pattern: str, timeout: float = 12.0) -> None:
+        rx = re.compile(pattern)
+
+        async def _spin() -> None:
+            while True:
+                if rx.search(self.text[mark:]):
+                    return
+                self._changed.clear()
+                await self._changed.wait()
+
+        await asyncio.wait_for(_spin(), timeout)
+
+    def assert_never_since(self, mark: int, pattern: str) -> None:
+        m = re.search(pattern, self.text[mark:])
+        assert m is None, f"log unexpectedly matched /{pattern}/: {m.group(0)!r}"
+
+
 class Strip:
     """One connected strip. Thin bleak wrapper + protocol encoders + the debug oracle."""
 
     def __init__(self, client: BleakClient) -> None:
         self._c = client
         self.debug = DebugChannel(client)
+
+    async def start_logs(self) -> LogSink:
+        sink = LogSink(self._c)
+        await sink.start()
+        return sink
 
     @property
     def client(self) -> BleakClient:
@@ -147,12 +193,22 @@ async def connect(address: str):
         yield s
 
 
-async def reboot_and_read_status(strip: "Strip", address: str, settle: float = 6.0) -> int:
+async def reboot_and_read_status(strip: Strip, address: str, settle: float = 6.0) -> int:
     """Power-cycle via the debug char, reconnect, and return the status mask the strip booted into."""
     await strip.debug.reboot()
     await asyncio.sleep(settle)   # let it restart, apply power-on policy, and re-advertise
     async with connect(address) as s2:
         return await s2.read_status()
+
+
+async def factory_reset(strip: Strip, settle: float = 14.0) -> None:
+    """Wipe all bonds + config with a factory-length button hold, then wait out the hold + reboot.
+
+    The old link dies when it reboots — the caller reconnects. Guarantees a bonds=0 slate for count
+    assertions (a stale strip-side bond turns a re-pair into delete+re-add, not an increment).
+    """
+    await strip.debug.button(FACTORY_HOLD_MS)   # plays out over real time → BTN_FACTORY → reset + reboot
+    await asyncio.sleep(settle)
 
 
 async def find(address: str, timeout: float = 15.0) -> BLEDevice:
@@ -162,10 +218,36 @@ async def find(address: str, timeout: float = 15.0) -> BLEDevice:
     return dev
 
 
-async def scan_adv_status(address: str, timeout: float = 8.0) -> int | None:
-    """Read the outlet mask from the advertisement without connecting (None if adverts carry no status)."""
-    async with BleakScanner() as scanner:
-        async for dev, adv in scanner.advertisement_data():
-            if dev.address.upper() == address.upper():
-                return proto.decode_adv_status(adv.manufacturer_data)
-    return None
+async def _advert(address: str, timeout: float = 10.0):
+    """The next advertisement_data for `address`, or None on timeout."""
+    async def _first():
+        async with BleakScanner() as scanner:
+            async for dev, adv in scanner.advertisement_data():
+                if dev.address.upper() == address.upper():
+                    return adv
+    try:
+        return await asyncio.wait_for(_first(), timeout)
+    except asyncio.TimeoutError:
+        return None
+
+
+async def scan_adv_status(address: str, timeout: float = 10.0) -> int | None:
+    """Outlet mask from the advertisement without connecting (None if adverts carry no status)."""
+    adv = await _advert(address, timeout)
+    return proto.decode_adv_status(adv.manufacturer_data) if adv else None
+
+
+async def detect_mode(address: str) -> str:
+    """'bonded' | 'hmac' | 'open', so the suite gates on the *actual* firmware, not a flag.
+
+    Bonded firmware sets the advert mode byte to 1 (no connection needed). Otherwise connect (open
+    link) and look for the `counter` char that only the open+hmac build exposes. Run before any test
+    connection is held, so the adapter is free to hear the advert.
+    """
+    adv = await _advert(address)
+    if adv is not None:
+        data = adv.manufacturer_data.get(proto.ADV_COMPANY_ID)
+        if data and data[0] == 1:
+            return "bonded"
+    async with connect(address) as s:
+        return "hmac" if s.client.services.get_characteristic(proto.CHR_COUNTER) else "open"

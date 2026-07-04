@@ -1,8 +1,9 @@
 """Fixtures + suite gating for the hardware E2E tests.
 
-Config via env (or --strip-addr): STRIP_ADDR = the strip's BLE address, STRIP_MODE =
-open|hmac|bonded (default bonded). Bonded/hmac tests skip unless the flashed mode matches;
-destructive tests (factory reset, reboot) skip unless --destructive is given.
+Config via env (or --strip-addr): STRIP_ADDR = the strip's BLE address. The firmware mode
+(open|hmac|bonded) is **auto-detected** from the advert + the counter char, so bonded/hmac tests
+skip themselves on the wrong build instead of failing — no flag to get wrong (--strip-mode forces it
+if detection is flaky). Destructive tests (factory reset, reboot) skip unless --destructive is given.
 """
 
 from __future__ import annotations
@@ -13,14 +14,16 @@ import pytest
 import pytest_asyncio
 
 import hostbt
-from harness import connect
+from harness import connect, detect_mode, factory_reset
 
 MODES = ("open", "hmac", "bonded")
+_MODE_CACHE: dict[str, str] = {}
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--strip-addr", default=os.environ.get("STRIP_ADDR"))
-    parser.addoption("--strip-mode", default=os.environ.get("STRIP_MODE", "bonded"), choices=MODES)
+    parser.addoption("--strip-mode", default=os.environ.get("STRIP_MODE"), choices=MODES,
+                     help="force the firmware mode instead of auto-detecting")
     parser.addoption("--destructive", action="store_true", help="allow factory-reset / reboot tests")
 
 
@@ -40,14 +43,32 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    mode = config.getoption("--strip-mode")
-    destructive = config.getoption("--destructive")
+    # Mode gating is runtime (needs a live scan) — see _enforce_mode. Only the destructive flag,
+    # which is knowable at collection, is applied here.
+    if config.getoption("--destructive"):
+        return
+    skip = pytest.mark.skip(reason="destructive — pass --destructive to run")
     for item in items:
-        for m in MODES:
-            if m in item.keywords and m != mode:
-                item.add_marker(pytest.mark.skip(reason=f"needs {m} build (running {mode})"))
-        if "destructive" in item.keywords and not destructive:
-            item.add_marker(pytest.mark.skip(reason="destructive — pass --destructive to run"))
+        if "destructive" in item.keywords:
+            item.add_marker(skip)
+
+
+@pytest_asyncio.fixture
+async def detected_mode(request: pytest.FixtureRequest, strip_addr: str) -> str:
+    override = request.config.getoption("--strip-mode")
+    if override:
+        return override
+    if strip_addr not in _MODE_CACHE:
+        _MODE_CACHE[strip_addr] = await detect_mode(strip_addr)
+    return _MODE_CACHE[strip_addr]
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _enforce_mode(request: pytest.FixtureRequest, detected_mode: str) -> None:
+    """Skip a mode-tagged test when the flashed firmware is a different mode — no crash, just a skip."""
+    for m in MODES:
+        if m in request.keywords and detected_mode != m:
+            pytest.skip(f"firmware is {detected_mode}; test needs {m}")
 
 
 @pytest.fixture(scope="session")
@@ -56,11 +77,6 @@ def strip_addr(request: pytest.FixtureRequest) -> str:
     if not addr:
         pytest.skip("no strip address — set STRIP_ADDR or pass --strip-addr")
     return addr
-
-
-@pytest.fixture(scope="session")
-def strip_mode(request: pytest.FixtureRequest) -> str:
-    return request.config.getoption("--strip-mode")
 
 
 @pytest_asyncio.fixture
@@ -97,3 +113,19 @@ async def bonded_strip(request: pytest.FixtureRequest, strip_addr: str):
         await hostbt.pair_in_window(s)
         yield s
     await hostbt.forget(strip_addr)
+
+
+@pytest_asyncio.fixture
+async def clean_strip(request: pytest.FixtureRequest, strip_addr: str):
+    """Guaranteed blank slate: factory-reset the strip (bonds wiped) + forget the host bond.
+
+    Count-delta tests need this — with a stale strip-side bond, re-pairing is a delete+re-add, not an
+    increment. Destructive + slow (a factory-length hold + reboot).
+    """
+    if not request.config.getoption("--destructive"):
+        pytest.skip("factory-resets the strip — pass --destructive")
+    async with connect(strip_addr) as s:
+        await factory_reset(s)   # reboots; the link dies (bleak suppresses the disconnect error)
+    await hostbt.forget(strip_addr)
+    async with connect(strip_addr) as s2:
+        yield s2
