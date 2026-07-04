@@ -6,9 +6,10 @@ ruleset, everywhere.
 ## Write
 
 - Less code is better — drop dead code, refactor relentlessly, no cleverness without justification.
-- Communicate via names, not comments. Default to zero comments; add one only when the WHY is
-  non-obvious, and keep it shorter than the code it explains — no section dividers, no `Note:`/`Why:`
-  framers, no paragraphs. Rationale, history, and alternatives go in commits, PRs, or `docs/*.md`.
+- Communicate via names, not comments — name constants, no magic numbers. Default to zero comments; add
+  one only when the WHY is non-obvious, and keep it shorter than the code it explains — no section
+  dividers, no `Note:`/`Why:` framers, no paragraphs. Rationale, history, and alternatives go in commits,
+  PRs, or `docs/*.md`.
 - Clean, concise, content-first prose everywhere — logs, docs, tables, commits, chat. No verbose filler
   or purple "poems"; a joke that genuinely lands is fine, manufactured flourish is not.
 - Log by what a level means, not by volume: error = something unexpected, a marker to come look; warn =
@@ -20,8 +21,9 @@ ruleset, everywhere.
 
 ## Code
 
-- One responsibility per module; each owns its own task, wiring stays at the top. Merge rather than
-  over-split.
+- One responsibility per module or function; each owns its own task, wiring stays at the top. Reach for
+  OOP — a struct/class owning its state and the functions over it (like `ports_sm`) — when they share
+  state. Merge rather than over-split.
 - Write modules to lift cleanly into a sibling project — keep them generic and dependency-light so a
   layer like bonding-auth copies over as-is, as long as staying generic doesn't bloat them. Exception:
   small standalone scripts, where atomic and dependency-free wins.
@@ -37,13 +39,14 @@ ruleset, everywhere.
 - Type-safe Python — no `Any`, untyped dicts, or `hasattr` escape hatches; pyright (strict on source) +
   ruff clean. `make` in `cli/` or `hass/` builds, lints, type-checks, and tests.
 - Imports grouped stdlib → third-party → first-party and sorted (ruff enforces). Relative imports within
-  a package are fine.
+  a package are fine; avoid function-scoped imports and blanket `replace_all` refactors unless clearly
+  justified.
 
 ## Test
 
 - Test through the public API, not internals; if a behaviour callers depend on isn't reachable there,
-  fix the API. Cover happy + edge, parametrize where it shrinks the test. Trust the tests, not the
-  coverage number (each project gates ≥95%).
+  fix the API. Cover happy + edge, parametrize where it shrinks the test; integration tests are
+  standalone files (that's `e2e/`). Trust the tests, not the coverage number (each project gates ≥95%).
 
 ## Contract
 
