@@ -158,6 +158,12 @@ static bool store_connection(uint16_t handle) {
     }
     portENTER_CRITICAL(&s_conns_mux);
     for (size_t i = 0; i < MAX_CLIENTS; i++) {
+        if (s_conns[i] == handle) {   // already tracked (a restore's SUBSCRIBE beat CONNECT) — keep state
+            portEXIT_CRITICAL(&s_conns_mux);
+            return true;
+        }
+    }
+    for (size_t i = 0; i < MAX_CLIENTS; i++) {
         if (s_conns[i] == BLE_HS_CONN_HANDLE_NONE) {
             memset(&s_subscribed[i], 0, sizeof s_subscribed[i]);
             s_conn_generation[i]++;
@@ -184,7 +190,7 @@ static void clear_connection(uint16_t handle) {
     portEXIT_CRITICAL(&s_conns_mux);
 }
 
-static void set_subscription(uint16_t handle, int sub_id, bool on) {
+static bool try_set_subscription(uint16_t handle, int sub_id, bool on) {
     bool found = false;
     portENTER_CRITICAL(&s_conns_mux);
     for (size_t i = 0; i < MAX_CLIENTS; i++) {
@@ -195,7 +201,18 @@ static void set_subscription(uint16_t handle, int sub_id, bool on) {
         }
     }
     portEXIT_CRITICAL(&s_conns_mux);
-    if (!found) ESP_LOGW(TAG, "subscribe for unknown handle=%u sub_id=%d", handle, sub_id);
+    return found;
+}
+
+static void set_subscription(uint16_t handle, int sub_id, bool on) {
+    if (try_set_subscription(handle, sub_id, on)) return;
+    // On a bonded reconnect the restored-CCCD SUBSCRIBE can be processed before CONNECT tracks the
+    // conn. Track the live conn on first sight, or the subscription drops and — the client's CCCD
+    // being already set, it never re-subscribes — notifications stay dead for the whole link.
+    struct ble_gap_conn_desc desc;
+    if (ble_gap_conn_find(handle, &desc) == 0 && store_connection(handle) &&
+        try_set_subscription(handle, sub_id, on)) return;
+    ESP_LOGW(TAG, "subscribe for unknown handle=%u sub_id=%d", handle, sub_id);
 }
 
 static size_t snapshot_subscribers(subscription_id_t sub, notify_target_t out[MAX_CLIENTS]) {

@@ -97,11 +97,38 @@ static void test_drain_task_reentrancy_guard(void) {
     TT_ASSERT_EQ(g_rx_len, 0u);               // the notify→log→re-capture loop is broken
 }
 
-static void test_long_line_truncates(void) {
+static void test_long_line_truncates_clean(void) {
     setup(true);
     emit_chars('a', 400);
     drain_all();
-    TT_ASSERT_EQ(g_rx_len, (size_t)CHUNK_MAX);   // the line is clamped to a chunk
+    TT_ASSERT_EQ(g_rx_len, (size_t)(CHUNK_MAX - 1));   // clamped; the NUL is never emitted
+    TT_ASSERT_EQ(g_rx[g_rx_len - 1], '\n');            // framing survives truncation
+    TT_ASSERT(memchr(g_rx, 0, g_rx_len) == NULL);
+}
+
+static void test_chunks_end_on_line_boundaries(void) {
+    setup(true);
+    char line[50];
+    memset(line, 'x', 49);
+    line[49] = 0;
+    for (int i = 0; i < 4; i++) emit("%s\n", line);   // 4 × 50 B pending > one chunk
+    TT_ASSERT(debug_log_drain_step());
+    TT_ASSERT_EQ(g_rx_len, 150u);                     // 3 whole lines, not a 180-byte mid-line cut
+    TT_ASSERT_EQ(g_rx[149], '\n');
+    drain_all();
+    TT_ASSERT_EQ(g_rx_len, 200u);
+}
+
+static void test_backlog_replay_starts_on_line_start(void) {
+    setup(true);
+    for (int i = 0; i < 30; i++) emit("0123456789\n");   // 330 B through the 256 B ring
+    drain_all();
+    g_rx_len = 0;
+    debug_log_flush_backlog();                           // rewind lands mid-line
+    drain_all();
+    TT_ASSERT(g_rx_len > 0);
+    TT_ASSERT_EQ(g_rx_len % 11, 0u);                     // whole lines only
+    TT_ASSERT_EQ(g_rx[0], '0');                          // replay opens at a line start
 }
 
 static void test_overrun_drops_oldest(void) {
@@ -151,7 +178,9 @@ TT_MAIN({
     TT_RUN(test_captures_backlog_when_inactive);
     TT_RUN(test_isr_context_skips_capture);
     TT_RUN(test_drain_task_reentrancy_guard);
-    TT_RUN(test_long_line_truncates);
+    TT_RUN(test_long_line_truncates_clean);
+    TT_RUN(test_chunks_end_on_line_boundaries);
+    TT_RUN(test_backlog_replay_starts_on_line_start);
     TT_RUN(test_overrun_drops_oldest);
     TT_RUN(test_drain_delivers_to_notify);
     TT_RUN(test_backpressure_retries);

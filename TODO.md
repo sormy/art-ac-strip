@@ -106,7 +106,11 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
   suppresses the paired delete, both live inside the wrapped cb). Keeps first-time/changed persists and
   GATT-mandated bonded-CCCD persistence (Core v3.G.3.3.3.3). Rejected alternative: not persisting
   CCCD/CSFC at all (3 lines, but spec-violating and breaks non-resubscribing clients across reboot).
-- [ ] **`W subscribe for unknown handle=N` on a bonded reconnect — event-ordering race.** On a restore the
+- [x] **FIXED (2026-07-03): track-on-first-sight.** `set_subscription` now tracks a not-yet-seen conn
+  itself when `ble_gap_conn_find` confirms it's live (and `store_connection` is idempotent, so the
+  late CONNECT re-uses the slot without clearing the subscription); a handle `conn_find` rejects is
+  still dropped. Unit-tested (`test_subscribe_before_connect_still_notifies`). This also fixes the
+  logs-dead-until-reconnect symptom and the review finding below. Original analysis:
   SUBSCRIBE (the persisted-CCCD restore) — and even the SMP/`enc_change` events — are processed *before* the
   CONNECT handler tracked the connection in `s_conns`, so the subscription is dropped and `conn_handle=N
   connected …` logs late. A dropped subscription = no `ports` notifications on a restored link. Fix:
@@ -135,7 +139,15 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
   open; sec overflow → `unpair_oldest`; CCCD overflow → no eviction. **Confirm on hardware:** `bonds N/6`
   at boot; a new in-window bond now survives disconnect; a 7th bond evicts the oldest instead of
   silently not persisting.
-- [ ] **Log streaming flaky — likely two separate bugs.** Over the `logs` notify char: (1) sometimes
+- [x] **FIXED (2026-07-03), and it was four bugs.** (1) logs-dead-until-reconnect = the restored-CCCD
+  SUBSCRIBE race above (`has_subscriber` stayed false → drain never activated) — fixed by
+  track-on-first-sight. (2) a truncated long line emitted its NUL terminator and lost its newline
+  (`log_hook` stored `sizeof line` bytes incl. the NUL) — now clamps to `CHUNK_MAX-1` and forces a
+  trailing `\n`. (3) the drain cut chunks at a flat 180 B mid-line — now cuts at the last newline in
+  the window (an unbroken over-long run still forwards whole). (4) `flush_backlog`/overrun rewound
+  the cursor to a byte offset mid-line → replay opened with a garbage partial line — now resyncs to
+  the next line start (best-effort, one chunk). CLI was already byte-faithful (`print(line, end="")`).
+  Unit-tested (3 new cases in `test_debug_log`, 1 in `test_ble`). Original analysis:
   nothing prints until a reconnect — suspect the drain task / `debug_log_set_active` not picking up the
   first subscribe (race between the SUBSCRIBE event and the drain enabling); (2) sometimes extra blank
   lines appear — suspect newline framing in the `esp_log` hook or per-notify chunking. Investigate
@@ -152,7 +164,8 @@ correct (bond-gated read/write/notify, one bond per window, restore never re-ope
 window-close driven by the `sec` persist which precedes `enc_change` in `ble_sm.c:1121→1126`).
 The items below are the gaps found, most-severe first.
 
-- [ ] **(Bug) Notify silently dead on a bonded reconnect.** Same root as the `W subscribe for
+- [x] **(Bug, FIXED 2026-07-03 via track-on-first-sight — see the subscribe-race item above.)
+  Notify silently dead on a bonded reconnect.** Same root as the `W subscribe for
   unknown handle` item above: the restored-CCCD SUBSCRIBE is processed before CONNECT tracks the
   conn in `s_conns` (and/or before the link re-encrypts, so `peer_is_bonded` is briefly false), so
   `set_subscription` drops it. Because the client's CCCD is already set it never re-subscribes →

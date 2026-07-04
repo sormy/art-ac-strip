@@ -524,6 +524,20 @@ static void test_subscribe_sends_initial_value(void) {
     TT_ASSERT_EQ(g_stub_last_notify_len, BLE_PROTO_STATUS_LEN);
 }
 
+static void test_subscribe_before_connect_still_notifies(void) {
+    reset_world();
+    struct ble_gap_event ev = { .type = BLE_GAP_EVENT_SUBSCRIBE,   // restored CCCD: SUBSCRIBE beats CONNECT
+        .subscribe = { .conn_handle = 10, .attr_handle = PORTS_ATTR_HANDLE, .cur_notify = 1 } };
+    deliver_gap(&ev);
+    g_stub_notify_calls = 0;                 // discard the initial push
+    g_fake_ports_cb(0x05);
+    TT_ASSERT_EQ(g_stub_notify_calls, 1);    // conn tracked on first sight — notify flows
+    connect_with_handle(10);                 // the late CONNECT must not re-slot or clear the subscription
+    g_stub_notify_calls = 0;
+    g_fake_ports_cb(0x02);
+    TT_ASSERT_EQ(g_stub_notify_calls, 1);    // still exactly one target
+}
+
 static void test_unbonded_subscribe_gets_no_notify(void) {
     reset_world();
     g_stub_conn_bonded = 0;            // a stranger, window closed → can't read, so can't watch either
@@ -1007,9 +1021,11 @@ static void test_disconnect_unknown_handle_noop(void) {
     TT_ASSERT_EQ(g_stub_adv_active, 1);
 }
 
-static void test_subscribe_unknown_handle_no_crash(void) {
+static void test_subscribe_dead_handle_dropped(void) {
     reset_world();
+    g_stub_conn_find_err = 1;   // no live connection behind the handle → don't track, don't notify
     subscribe_ports(99, true);
+    g_stub_conn_find_err = 0;
     g_fake_ports_cb(0x01);
     TT_ASSERT_EQ(g_stub_notify_calls, 0);
 }
@@ -1080,6 +1096,7 @@ TT_MAIN(
     TT_RUN(test_event_no_notify_without_subscription);
     TT_RUN(test_event_notifies_subscriber);
     TT_RUN(test_subscribe_sends_initial_value);
+    TT_RUN(test_subscribe_before_connect_still_notifies);
     TT_RUN(test_unbonded_subscribe_gets_no_notify);
     TT_RUN(test_event_dropped_after_disconnect);
     TT_RUN(test_event_refreshes_adv_status_byte);
@@ -1133,7 +1150,7 @@ TT_MAIN(
     TT_RUN(test_connect_live_despite_error_status_stored);
     TT_RUN(test_connect_continues_when_update_params_fails);
     TT_RUN(test_disconnect_unknown_handle_noop);
-    TT_RUN(test_subscribe_unknown_handle_no_crash);
+    TT_RUN(test_subscribe_dead_handle_dropped);
     TT_RUN(test_subscribe_unknown_attr_ignored);
     TT_RUN(test_enc_change_event_no_crash);
     TT_RUN(test_mtu_event_no_crash);
