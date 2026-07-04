@@ -11,12 +11,29 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
 - [ ] **A notify-only client doesn't light the connection LED.** A subscribed/streaming client (no
   write) leaves the LED off — seems to track write activity, not an open link/subscription. Likely the
   same root as the green-LED item above (and the connect-status bug below — untracked conn → no LED).
-- [ ] **Pairing + factory-reset LED indications must outrank the connection (solid) LED.** A client
-  connecting mid-pairing (or a factory-reset gesture in progress) must not clobber the breathe/reset
-  pattern with `LED_SOLID`. `update_connection_led` orders fault > OTA > pairing > connected, but confirm
-  nothing sets `LED_SOLID` directly on connect/disconnect bypassing that order, and that the factory-reset
-  indication is represented in the priority (it currently isn't). Matches the breathing→connected jump
-  seen when a central connects mid-bond.
+- [x] **Pairing/factory-reset LED now outranks the connection — single owner + real priority.** Root was
+  two uncoordinated writers: ble.c's `update_connection_led` and direct `led_set_pattern` pokes in app.c,
+  so any connect re-derived to `LED_SOLID` and clobbered the breathe/armed feedback (no cross-cutting
+  priority existed). Fixed by extracting the indicator into `led.c`: semantic setters
+  (`led_set_fault/ota/pairing/connected/armed`), one priority chain (fault > armed-factory > armed-pairing
+  > OTA > pairing > connected > off), `led_set_pattern` made private. ble.c forwards flags (`refresh_led`);
+  app.c sets `led_set_armed`. Resolver is unit-tested (priority order + armed-survives-connect + pairing/
+  factory/OTA scenarios); `fake_led` mirrors it so `test_ble` stays end-to-end. **Confirm on hardware:**
+  the breathing→connected jump on a mid-bond connect is gone, and a factory-hold blinks slow even while
+  connected.
+- [x] **Stale armed-LED bled into the next hold's first ~2 s (looked like a factory-reset warning).**
+  `s_armed` was a latch cleared only on release-to-pair or reboot — nothing disarmed it at press-start, so
+  a prior factory-arm (or a hold whose release wasn't delivered) left `LED_ARM_FACTORY` (slow blink)
+  showing during the first ~2 s of the next pairing hold, until it crossed the threshold and flipped to
+  breathe. Fix: `button_sm` emits `BTN_PRESS_START` on the debounced press edge; `app.c` clears the armed
+  indicator on it, so every hold starts clean. Unit-tested (`test_button_sm` + `test_button`). **Confirm
+  on hardware:** a pairing hold right after a factory-arm/abort shows no slow blink in the first 2 s —
+  steady → breathe at 2 s.
+- [ ] **LED breathe should start from full-on, not off.** When the indicator switches to `LED_BREATHE`
+  (pairing window opens / armed-pairing) from `LED_SOLID` (connected), the breathe begins at
+  brightness 0 (`breathe_brightness(s_tick=0)=0`), so the LED jumps on → instant-off → ramp-up — an
+  unnatural flash. Seed the phase at its peak on the switch into breathe (e.g. `s_tick = BREATHE_HALF_TICKS`
+  when `s_applied` becomes `LED_BREATHE`) so it eases *down* from full-on instead.
 - [ ] **Notify load on BlueZ/HASS — resolved by contract change; awaiting hardware confirm.** RCA
   (workflow + esp-nimble source): (A) `BLE_GAP_EVENT_CONNECT` status carries the read-remote-features
   result; BlueZ reports `0x1A` on a live link, and the `status==0` store gate dropped it → untracked →
@@ -49,20 +66,148 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
 - [ ] **Re-verify pairing-window closure under a concurrent connection.** With one host holding an
   active link, confirm closing the window (timeout / new bond / button) behaves correctly — no mis-close
   or leak.
-- [ ] **Pairing window seems to close on *any* successful connection, even an already-bonded reconnect.**
-  Only a fresh bond should close it: in bonding mode nothing closes the window on CONNECT/ENC_CHANGE/
-  SUBSCRIBE — only `PARING_COMPLETE` (`status==0` inside the window → `close_pairing_window("paired")`),
-  the timeout, or the button. So a bonded reconnect closing the window means that "reconnect" is actually
-  **re-pairing** (fresh SMP → `PARING_COMPLETE` fires → closes). For the **public** dev Mac that's NOT an
-  RPA-resolution issue (a public bond needs no resolving) — suspect the central cleared its bond
-  (→ `repeat_pairing`) or a stray close. Capture the `pairing` / `repeat_pairing` / `enc_change` lines on
-  the reconnect: a `pairing … status=0` confirms a re-pair, its absence points to a stray close to hunt
-  down.
+- [x] **Pairing window no longer closes on a bonded reconnect — only a NEW bond closes it.** Root: a
+  bonded peer re-pairing fires `REPEAT_PAIRING` (delete-peer + RETRY inside the window) → `PARING_COMPLETE
+  status=0` → `close_pairing_window`, so an open window shut on any re-pair (LED jumped breathe→solid on a
+  bonded `make ui`). Fix: `REPEAT_PAIRING` stamps `s_repair_conn`; `PARING_COMPLETE` closes the window only
+  when the conn is NOT that re-pair (a genuinely new arrival). Unit-tested
+  (`test_repeat_pairing_keeps_window_open`); **confirm on hardware:** open window, `make ui` from the
+  already-bonded Mac, LED keeps breathing and the window survives.
+- [ ] **Why does a bonded peer re-pair on every reconnect instead of restoring?** `REPEAT_PAIRING` fires
+  only when the peer sends a fresh **SMP Pairing Request** and a bond already exists — so the **Mac is
+  re-pairing**, not encrypting with its stored LTK (a clean restore is `ENC_CHANGE bonded=1`, no SMP). It's
+  central-driven; the strip can't force a restore. Leading, actionable hypothesis: we distribute **EncKey
+  only** (`sm_*_key_dist = BLE_SM_PAIR_KEY_DIST_ENC`, `ble.c:891`) — no **Identity (IRK + identity addr)**,
+  so the central may not record a reusable bond and re-pairs. That's the **same `KEY_DIST_ID` the RPA item
+  needs**, so it likely fixes both. **Disambiguate:** reconnect from a non-Mac central (nRF Connect / BlueZ)
+  — restores cleanly ⇒ macOS/CLI quirk, our keys are fine; also re-pairs ⇒ our side, add `KEY_DIST_ID`.
+  Highest-value next step (unblocks RPA too). See the RPA-support backlog item.
+- [x] **NVS write churn on the bond partition — FIXED (2026-07-03) with same-value dedup.** `store_write`
+  wrapper now reads the stored entry first (via the raw `store_read_cb` — `ble_store_write()` holds
+  `ble_hs_lock` around the wrapper, so `ble_store_read()` would deadlock) and skips byte-identical
+  CCCD/CSFC persists; sec/IRK always write (fresh keys are never identical, keeps the window-close
+  sound). Suppresses both halves of the backend's delete+rewrite sync. Unit-tested (identical
+  CCCD/CSFC skipped, changed CCCD writes, sec never deduped). **Confirm on hardware:** a bonded
+  reconnect shows no `NIMBLE_NVS: Deleting/Persisting CSFC` pair. Original analysis: Two sources, both real writes (the `D nvs:`/`NIMBLE_NVS`
+  flood itself is debug-log-only — release is `LOG_MAXIMUM_LEVEL_INFO`, strips it). (1) `CONFIG_BT_NIMBLE_
+  NVS_PERSIST=y` persists each bonded peer's **CCCD on every subscribe** (`cccd_sec_N` blob write) — benign
+  at normal connect rates, but multiplies under a churning link. (2) The **re-pair-on-reconnect** above
+  deletes + recreates the bond each reconnect → repeated `nimble_bond` rewrites. Fixing #2 removes the
+  bigger source. Levers if it still matters: a custom store-write filter that no-ops CCCD persists while
+  keeping bond persists (clients re-subscribe anyway in the read-initial+subscribe contract). **Don't** set
+  `NVS_PERSIST=n` — that also drops the bonds (LTK/IRK). **Update (2026-07-03, re-pair fixed): NOT
+  cosmetic — fix it.** Source #2 is gone; the remaining source is NimBLE **delete+re-persisting IDENTICAL
+  CCCD + CSFC (obj_type 8, Client Supported Features) values on every bonded reconnect** (no same-value
+  dedup). Wear math: ~9 NVS entries/reconnect; 24 KB partition = 6 pages, live data pins most of them so
+  GC concentrates on ~2 free pages → ~25 yr at today's ~12 reconnects/hr, but **~2.5 yr at the 10×
+  cadence the eager-subscribe design implies, and months under a bonded reconnect loop**. Writes scale
+  with reconnects on a reconnect-heavy design = structural flaw. **Fix: same-value dedup in our
+  `store_write` wrapper** — `ble_store_read` the current entry, skip byte-identical writes (also
+  suppresses the paired delete, both live inside the wrapped cb). Keeps first-time/changed persists and
+  GATT-mandated bonded-CCCD persistence (Core v3.G.3.3.3.3). Rejected alternative: not persisting
+  CCCD/CSFC at all (3 lines, but spec-violating and breaks non-resubscribing clients across reboot).
+- [ ] **`W subscribe for unknown handle=N` on a bonded reconnect — event-ordering race.** On a restore the
+  SUBSCRIBE (the persisted-CCCD restore) — and even the SMP/`enc_change` events — are processed *before* the
+  CONNECT handler tracked the connection in `s_conns`, so the subscription is dropped and `conn_handle=N
+  connected …` logs late. A dropped subscription = no `ports` notifications on a restored link. Fix:
+  track the conn on the CONNECT event before any later event can reference it, or tolerate a not-yet-tracked
+  subscribe (queue it pending). Reproduces on every bonded Mac reconnect; capture the CONNECT/SUBSCRIBE/
+  `enc_change` order in `on_gap_event`.
+- [x] **Bonds don't persist — new bond gone after disconnect (2026-07-03 incident, concurrent logs-watcher
+  + bonded client).** Source-verified mechanism (not yet confirmed on hardware): we never set
+  `ble_hs_cfg.store_status_cb`, and NimBLE leaves it NULL — so on a store-pool overflow
+  `ble_store_status()` returns `BLE_HS_ENOTSUP` (`ble_store.c:121`) and the **persist fails silently**:
+  the pairing completes live (encrypted, `bonded=1`) but no keys reach NVS → the bond evaporates on
+  disconnect. Pools: sec = `MAX_BONDS` 6 (likely full of stale test bonds — the strip only deletes a
+  peer on in-window REPEAT_PAIRING or factory reset), CCCD = `BT_NIMBLE_MAX_CCCDS` 8 — and the incident
+  log shows the CCCD pool at its last slot (`Empty NVS index found = 7`); 3 notify chars (debug) ×
+  3 bonded peers = 9 > 8. (For contrast: the NimBLE examples install `ble_store_util_status_rr`, which
+  on CCCD overflow **unpairs the oldest peer** (`ble_store_util.c:427-429`) — we do NOT, so no silent
+  eviction; our failure mode is the silent non-persist.) The "unbonded logs connection" may actually
+  have been bonded (NVS persisted its CCCD, which NimBLE does only for bonded peers) — it consumes pool
+  slots like any other. **Fixed (2026-07-03):** (1) `store_write` wrapper W-logs any failed persist —
+  the silent failure is now loud; (2) boot logs `bonds N/6`; (3) `BT_NIMBLE_MAX_CCCDS=24` (4 CCCDs/peer:
+  ports+policy+logs+GATT-svc-changed × 6 bonds; was 8); (4) full-pool policy via our `store_status_cb`:
+  sec overflow **evicts the oldest bond** (chosen over hard-reject for consistency with the hmac table's
+  `EVICT_OLDEST=y` rolling allow-list, and safe — new bonds only persist in-window, so eviction is
+  button-gated), CCCD overflow drops just the descriptor, never a bond (unlike NimBLE's stock
+  `status_rr`, which trades a whole bond for a CCCD slot). Unit-tested: failed persist keeps the window
+  open; sec overflow → `unpair_oldest`; CCCD overflow → no eviction. **Confirm on hardware:** `bonds N/6`
+  at boot; a new in-window bond now survives disconnect; a 7th bond evicts the oldest instead of
+  silently not persisting.
 - [ ] **Log streaming flaky — likely two separate bugs.** Over the `logs` notify char: (1) sometimes
   nothing prints until a reconnect — suspect the drain task / `debug_log_set_active` not picking up the
   first subscribe (race between the SUBSCRIBE event and the drain enabling); (2) sometimes extra blank
   lines appear — suspect newline framing in the `esp_log` hook or per-notify chunking. Investigate
-  `debug_log.c` (queue drain + per-line framing) and the `logs` subscribe path in `ble.c`.
+  `debug_log.c` (queue drain + per-line framing) and the `logs` subscribe path in `ble.c`. **RCA
+  lead (2):** the ring is byte-oriented and `debug_log_drain_step` chunks at a fixed 180 B ignoring
+  `\n`, so one notify can carry a partial line + the head of the next; and a line ≥ 180 B is
+  `vsnprintf`-truncated with the terminating NUL landing inside the emitted bytes → a stray NUL in
+  the stream. Frame on line boundaries (or strip trailing NUL) to fix the blank-line artifacts.
+
+## BLE review findings (2026-07-01)
+
+Audit of the bonding/BLE stack against the NimBLE state machine. Verdict: the bonding model is
+correct (bond-gated read/write/notify, one bond per window, restore never re-opens the window,
+window-close driven by the `sec` persist which precedes `enc_change` in `ble_sm.c:1121→1126`).
+The items below are the gaps found, most-severe first.
+
+- [ ] **(Bug) Notify silently dead on a bonded reconnect.** Same root as the `W subscribe for
+  unknown handle` item above: the restored-CCCD SUBSCRIBE is processed before CONNECT tracks the
+  conn in `s_conns` (and/or before the link re-encrypts, so `peer_is_bonded` is briefly false), so
+  `set_subscription` drops it. Because the client's CCCD is already set it never re-subscribes →
+  live `ports`/`policy` change-notifies never reach that peer for the whole session (read-first
+  masks only the *initial* value, not later changes). Fix with the subscribe-ordering race above.
+- [ ] **(Bug, `open+hmac` only) Stack-overflow risk on the NimBLE host task.** The host task runs
+  on the default 4 KB stack (`BT_NIMBLE_HOST_TASK_STACK_SIZE=4096`, not overridden). The `ota_data`
+  write path holds two fixed ~½ KB buffers *simultaneously* — `ota_data_access` `buf[512+overhead]`
+  and, via `UNWRAP`→`auth_check`, `msg[512+8]` — plus PSA/mbedtls HMAC-SHA256 working state, all
+  several frames deep inside NimBLE's ATT server. That's ~1 KB of app buffers + crypto on a 4 KB
+  stack. The default `bonded` build has only `buf[512]` (no auth), so it's lower but still notable.
+  Measure `uxTaskGetStackHighWaterMark` during an `open+hmac` OTA; move those buffers to static/heap
+  or bump the stack.
+- [ ] **(Doc/code gap) `debug` char specced but unbuilt.** `docs/BLE.md` fully documents slot `0A`
+  + `CONFIG_APP_BLE_DEBUG` (notify state line + write-to-drive), but neither the characteristic nor
+  the Kconfig exists yet. Build it (see "Debug stub characteristic" in the backlog) or mark the doc
+  section as planned so a client reading `BLE.md` doesn't expect slot `0A`.
+- [ ] **(Minor) Cross-task data race on the window globals.** `s_pairing_open`, `sm_bonding`, and
+  `s_bond_persisted` are written from the host, button, and timer tasks with no lock. Benign on the
+  single-core C3 (aligned 32-bit/bool writes are atomic; `close_pairing_window` is idempotent), but
+  a paper race. `s_bond_persisted` is module-global, not per-conn, so two pairings overlapping in
+  one window could mislabel the `enc_change new bond/restored` log — no security impact (the window
+  still shuts on the first persist).
+- [ ] **(Minor) `logs` leaks peer MACs + connection lifecycle to unbonded peers.** The
+  deliberately-open `logs` notify streams `connected from <MAC>`, disconnect reasons, and command
+  traces to any unbonded subscriber. Debug-builds-only (compiled out of release), so acceptable —
+  recorded for awareness, not action.
+- [ ] **(Minor) `auth.c: already_have()` uses `memcmp`, not `const_time_eq`.** Enrollment leaks
+  per-byte timing when comparing a new secret against stored ones — negligible (window-gated, and an
+  attacker would already need the secret), but inconsistent with the constant-time tag check right
+  below it. Align for uniformity.
+- [ ] **(Minor, theoretical) counter reserve can overflow.** `commit_counter()` computes
+  `s_counter + COUNTER_RESERVE`; a signed command with `counter` near `UINT64_MAX` wraps the floor to
+  a tiny value, then rejects legit writes as replay. Needs a valid secret (an already-trusted client),
+  so not a real attack — one `if (s_counter > UINT64_MAX - COUNTER_RESERVE)` guard closes it.
+- [ ] **(Minor) `config.c` shares `s_policies` across tasks without a lock.** `config_set_policies`
+  (host task, from a BLE `power_on_policy` write) `memcpy`s into `s_policies` while `commit_if_dirty`
+  (ports-commit task) and `config_get_policies` read it — a non-atomic 6–16 B array read that can
+  tear. Each byte stays individually valid (0–3) and it self-heals on the next commit cycle, so it's
+  benign, but it's the one place missing the cross-task discipline `ports.c` applies to the mask (its
+  `s_mux`). A small lock or an atomic snapshot would align it. `s_last_state`/`s_system_policy` are
+  fine (single-writer or scalar).
+- [ ] **(Code org) `ble.c` is a 953-line monolith (~10 responsibilities, 5× the next module).** GATT
+  access callbacks, connection registry, subscription/notify fan-out, advertising, GAP events,
+  pairing-window/bonding, security gating, HMAC unwrap, LED forwarding, host lifecycle — all in one
+  file. Per `firmware/CLAUDE.md` (merge-by-default) most of it is cohesive "BLE peripheral" glue and
+  fine as-is. The one clean extraction: the **connection + subscription registry**
+  (`s_conns`/`s_subscribed`/`s_conn_generation` + `store/clear/count`/`set_subscription`/`snapshot`/
+  `notify_subscribers` + its `portMUX`) — genuinely independent, owns its own lock, and would be
+  unit-testable in isolation (today only reachable through the full `test_ble`). Extract to e.g.
+  `ble_conn.c`; leave the rest.
+- [ ] **(By design, not a bug) Just Works = first-pairer-wins in the window.** No MITM protection:
+  whoever completes pairing first during the open window wins the bond, incl. an attacker who
+  connects during your 60 s. Fundamental to a no-display device; the short button-gated window is
+  the mitigation. No action — recorded so it isn't re-discovered as a bug.
 
 ## 1. Stabilize the firmware contract (target: 16 ports max)
 
@@ -107,10 +252,31 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 
 ## Backlog (after the wrap-up)
 
-- [ ] **OTA unreliable — reopened.** Recurred after the earlier `store_write_cb`-drop fix, so that wasn't
-  the (whole) root. Symptoms: mid-flash drops / stalls. Re-investigate: NimBLE buffer/flow during the
-  large DATA stream, the store-write path during a flash, MTU/throughput, and whether the resolvable-RPA
-  / address-resolution changes affect it. Capture an OTA-with-`logs` trace when it fails.
+- [ ] **OTA unreliable — needs reconnects, drops OTHER connections mid-update. ROOT CAUSE FOUND
+  (source read, 2026-07-01).** All flash I/O runs **synchronously on the NimBLE host task**, and
+  `ota_begin()` passes the client's `total_size` to `esp_ota_begin()`, which does a **single blocking
+  erase of the whole image region up front** (`esp_ota_ops.c:191-199` →
+  `esp_partition_erase_range(0, ALIGN_UP(size, 4K))`). A ~1–1.5 MB image = hundreds of 4 KB sector
+  erases (tens of ms each) → **seconds** of the host task stuck in flash. With **no
+  `CONFIG_SPI_FLASH_AUTO_SUSPEND`**, that erase can't yield to the BLE controller ISR, so the radio
+  misses connection events on EVERY link → all connections exceed the 4 s supervision timeout
+  (`ble.c:37`) and drop; the OTA link drops too → client re-`BEGIN`s → another giant erase → loops.
+  Profile-independent (repros with PM off in debug), so this — **not** light sleep (release-only,
+  secondary) — is the real cause. **Fixes, in order of value:**
+  1. **`esp_ota_begin(s_part, OTA_WITH_SEQUENTIAL_WRITES, &h)`** instead of `total_size` (`ota.c:36`) —
+     skips the upfront erase; IDF erases per-sector on demand during the (already in-order) writes
+     (`esp_ota_ops.c:316-325`), turning one multi-second stall into many ~tens-of-ms ones. Keep
+     `ota_sm_begin(total_size, part->size)` for the size check. One line, zero config risk. Biggest win.
+  2. **`CONFIG_SPI_FLASH_AUTO_SUSPEND=y`** (supported on C3; XIAO's Winbond W25Q32 supports
+     erase-suspend) — lets each flash erase/program suspend to service the BLE controller ISR → radio
+     keeps its events → other connections stop dropping. Essential fix for the drop symptom; verify the
+     chip is in IDF's supported set and re-test.
+  3. **Move flash writes off the host task** into a dedicated OTA writer task (ATT callback enqueues +
+     returns fast; task drains to `esp_ota_write`) — keeps the host responsive to other links' ATT
+     during the stream. Do after 1+2 if drops persist.
+  4. Cheap insurance: bump `SUPERVISION_TO_MS` (4 s → 6–8 s) for the transfer; confirm the CLI pusher
+     uses write-**with**-response so the ATT ack paces the stream to flash speed. Capture an
+     OTA-with-`logs` trace before/after.
 - [x] **BLE log streaming (`CONFIG_APP_BLE_LOGS`) — done.** `debug_log.c`: `esp_log` hook → drop-on-full
   queue → low-prio drain task notifies the `logs` char (slot `d05e0009`); hook never touches NimBLE
   (deadlock). Idle with no subscriber, debug-only. `art-ac-strip logs`; unit-tested (`test_debug_log.c`,
@@ -124,6 +290,36 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   contract live (connect, `info`, flip ports, read-back + notify echo, policy round-trip, advert). Cover
   all three modes. Bonding automation is the hard part — try BlueZ `bluetoothctl`/agent head-less (HA
   host as runner) + the debug stub char to open the window. `cli/notify_probe.py` seeds the asserts.
+- [ ] **Replace `open+hmac` with connection-level (session) auth — lean the read/write protocol.**
+  Goal: authenticate **once per connection** via a challenge-response handshake, then trust the
+  connection for its lifetime, so `ports`/`policy`/`ota_*` writes go back to **bare bytes** (no
+  per-message `counter(8)‖tag(16)` wrap) and OTA chunks lose the +24 B/chunk overhead — "all the
+  fuckery in one place." Reuse the `enroll` window + secret table as-is (shared secret, roams across
+  adapters). Handshake: client reads a per-connection nonce (fresh `esp_random`, kept per
+  `conn_handle`), writes `HMAC(secret, nonce)`, firmware flags the conn authenticated; gate writes
+  (decide on reads) behind that flag in the existing `s_conns` table.
+  **Fits the proxy topology (assumption holds):** app-layer auth is transparent to the ESPHome BT
+  proxy (it just forwards GATT ops — unlike bonding, which needs the proxy to pair and can't roam),
+  and HA always establishes a fresh connection it can auth on.
+  **Concerns to handle:**
+  - **Security downgrade vs hmac — ACCEPTED residual, just document it.** Session auth authenticates
+    only the handshake, so the residual attack is live connection-INJECTION (ride an authed session).
+    Decision (2026-07-02): **accepted** — injection needs specialist RF gear + proximity + connection-
+    following + exact anchor timing, for a low payoff (flip an outlet); and session auth still closes
+    the EASY vectors hmac protected against — drive-by connect (needs the handshake secret) and replay
+    (fresh nonce/conn). Plaintext means an injected packet needs no valid MIC → a timing/RF problem,
+    not crypto, but still specialist. Don't gold-plate; record it as the known residual in `SECURITY.md`.
+  - **Hand-rolled session protocol — details are the risk.** Fresh unpredictable nonce/conn,
+    constant-time compare, per-conn auth flag, and an **auth TIMEOUT that drops unauthed conns** (else
+    a peer squats a connection slot = DoS). CLI **and** HASS must **re-auth on EVERY (re)connect** (HA
+    drops the link after ~30 s idle) — never cache `authenticated=True` across reconnects.
+  - **Complexity relocated, not removed.** Wins: kills the persisted replay counter (NVS churn + the
+    post-reboot resync dance both gone), shrinks the write path, drops `unwrap_signed`/`auth_check`
+    from the hot path, speeds OTA. Cost: per-connection session state + handshake + client re-auth.
+  - **Scope:** replaces the `open+hmac` mode only; keep `bonded` for the encrypted use case. Update
+    `BLE.md` (drop the signed-write/counter sections, add the handshake) + `SECURITY.md` threat table.
+  - **Open decision:** keep reads open (state is public/advertised → passive scanning still works) vs
+    gate reads behind auth too (uniform, but HA must connect+auth just to read).
 - [ ] **Security modes as make-modifiers (`open`/`hmac`/`bonding`) + README.** Replace
   `make flash EXTRA_SDKCFG=…` with phony goals like `make hmac ota` (each picks its `sdkconfig.*`),
   composing with the profile. Document in README.
@@ -139,6 +335,43 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   safe here (bonding build is bonded once connected; open build is plaintext) — *except* the lost-bond
   case below. The held link drops after `DISCONNECT_DELAY` (30 s) idle and the subscription dies with it
   — status stays fresh via adverts, policy via the 300 s re-poll.
+- [x] **HASS held link never idle-disconnected — root cause found (live-traced 2026-07-02) and fixed;
+  confirm on HASS.** Symptom: the BLE link stayed connected for 20+ min (supposed to drop after 30 s
+  idle). RCA, instrumented on the live host: HA **de-dups identical adverts** (`habluetooth/manager.py:847`
+  — an advert whose mfg/service/name data is unchanged returns without dispatching callbacks), so the
+  integration's advert callback fires only on *state change*. `_poll_status` misread "no callback in
+  10 s" as "adverts missing" and pulled over a connection every 10 s; each pull reset the 30 s idle
+  timer → link pinned forever on any stable strip. **The fallback was legit; the *detector* was wrong**
+  — it couldn't distinguish "state unchanged" from "adverts gone". (Retracted along the way, all
+  disproven by measurement: CSR8510-can't-scan-while-connected — it can, verified with a forced scan;
+  connection-suppresses-advert-delivery — adverts stayed absent when disconnected too.) **Fix
+  implemented:** `advert_count` freshness → `advert_has_status` (None = no advert yet / True / False);
+  `_poll_status` holds a notify subscription only when adverts genuinely carry no status
+  (`ADV_STATUS_BYTE=n` build), waits otherwise. Lifecycle logging added: connect/disconnect at INFO,
+  idle-timer arm, raw `advert rx`, status/policy transitions. Unit-tested (89 pass). **Confirm on HASS:**
+  link drops ~30 s after the last op; a flip from another client still lands instantly via the changed
+  advert; `advert rx` lines appear on every state change.
+- [ ] **HASS: eager-subscribe on connect — subscriptions ride every connection, polls only bridge the
+  gaps.** Design (2026-07-03): (1) whenever a link exists (command, poll), subscribe status + policy on
+  it → other-client changes land instantly while it's held; the link lifecycle stays owned by the 30 s
+  idle timer (notify does NOT pin it). (2) With no link and no adverts, pull on the existing cadences
+  (policy 300 s; status only in `ADV_STATUS_BYTE=n` builds, where the pull cadence correctly keeps the
+  link held). Gap it closes: today subscriptions are established only at poll ticks, so a *write*-opened
+  link carries no subscriptions and other-client changes are missed exactly while connected (policy up
+  to 300 s stale). Implementation: subscribe after `_ensure_connected` on the RAW client
+  (`read_gatt_char` + `start_notify` direct, or a post-connect task) — calling `async_load_*` from
+  inside `_execute`'s connect path deadlocks on `_operation_lock`. **Do after the CCCD/bond-pool fix:**
+  every bonded reconnect+subscribe writes CCCD to NVS (~12 writes/hr at 30 s link cycles), which feeds
+  the NVS-churn item and the `MAX_CCCDS=8` overflow that silently kills bond persists.
+- [ ] **HASS: auto-heal a stale BlueZ bond — observed live as a reconnect STORM (2026-07-03).** When the
+  strip loses its side of the bond (factory reset; or pre-fix silent non-persist + reboot) while BlueZ
+  keeps LTK + Trusted, BlueZ auto-connects on every advert, encryption fails, link drops
+  `reason=0x05` (auth failure; strip logs `enc_change failed status=7` ENOTCONN as the drop races SM) —
+  ~3 connects/sec, forever, with no plugin involvement (Trusted = BlueZ-autonomous). Manual fix:
+  `bluetoothctl remove <MAC>` + re-pair in-window. Auto-heal: detect the auth-fail loop (N
+  `enc_change`/connect failures in a row, or HA's connect errors), then `remove_bond()` (exists in
+  `pairing_agent.py`) and raise an HA repair/reauth issue prompting a re-pair via the button window.
+  Folds in the read-guard below: advert says bonded + link won't encrypt = the same stale-bond state.
 - [ ] **Guard the HASS read against a lost bond (strip factory-reset).** Read-initial is safe only while
   the bond holds. If the strip is factory-reset its bond vanishes, but HASS still believes it's bonded, so
   an encrypted read on the now-unbonded link **hangs BlueZ** (#21). Detect the mismatch — advert mode-byte
@@ -148,7 +381,10 @@ an isolated encode/decode layer. `BLE.md` is canonical.
   by severity, per `firmware/CLAUDE.md`.
 - [ ] **Extract power-on-policy logic** out of `switch.py`/`select.py` into `power_on_policy.py` (HA
   mandates those filenames — leave them thin shims).
-- [ ] **RPA (resolvable private address) support — not implemented.** iOS/Android/BlueZ-privacy
+- [x] **RPA (resolvable private address) support — implemented, CONFIRMED on iOS (2026-07-03): nRF
+  Connect bonds and reconnects via a rotating RPA.** Shipped as described below (`KEY_DIST_ID` both
+  directions + `ble_hs_pvcy_set_resolve_enabled(1)` at sync; own address stays public). Original
+  analysis kept for reference: iOS/Android/BlueZ-privacy
   centrals rotate RPAs; the strip can't resolve them, so a bonded RPA central looks like a stranger on
   reconnect (fresh SMP, no LTK match). The dev Mac connects **public**, so this was never exercised —
   don't infer RPA behaviour from it. To add (bonded build): request/store the peer IRK
@@ -162,5 +398,19 @@ an isolated encode/decode layer. `BLE.md` is canonical.
 - [ ] **Verify bond-per-controller roaming.** Re-bond near each adapter/proxy; confirm each then works.
 - [ ] **Adverts-off live check.** With `CONFIG_APP_ADV_STATUS_BYTE=n`, HASS+CLI subscribe to `CHR_PORTS`
   notify. Verify on hardware.
+- [ ] **BLE Long Range (LE Coded PHY) — enable if supported and the range beats the trade-offs.** The
+  C3 supports Coded PHY (BLE 5.0) and the LL feature is already on
+  (`CONFIG_BT_NIMBLE_LL_CFG_FEAT_LE_CODED_PHY`, default y). The gate is **advertising**: long-range
+  discovery needs **extended advertising** (`CONFIG_BT_NIMBLE_EXT_ADV`, default **n**) on the Coded
+  PHY — legacy advert PDUs are 1M-only. So this is a real refactor, not a flag flip: move the adv path
+  from legacy `ble_gap_adv_*` (`set_primary_adv_fields`/`start_advertising`) to the extended
+  `ble_gap_ext_adv_configure`/`_set_data`/`_start` APIs with primary/secondary PHY = Coded, and set the
+  connection PHY preference (`ble_gap_set_prefered_default_le_phy` with `BLE_GAP_LE_PHY_CODED_MASK`).
+  **Weigh first:** (1) many centrals — older phones, some HA/ESPHome/BlueZ proxies — don't do
+  extended/Coded scanning, so a Coded-only advert is *undiscoverable* to them; keep a **legacy 1M
+  instance too** (dual ext-adv instances, `BT_NIMBLE_MAX_EXT_ADV_INSTANCES≥2`) or accept reduced reach.
+  (2) Coded PHY is low-throughput (S=8 ≈ 125 kbps) — do NOT run OTA on it; negotiate back to 1M/2M for
+  the transfer. (3) the 31-byte legacy advert budget in `BLE.md` no longer applies to the ext-adv
+  instance. Decide whether the range is worth losing passive-scanner compatibility before building it.
 - [ ] **Watchdog** — reboot the firmware if it stops responding.
 - [ ] **10 kΩ relay pull-downs** — boot-flicker mod; doc'd in HARDWARE.md.
