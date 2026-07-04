@@ -5,7 +5,7 @@
 **A power strip that does exactly one thing and refuses to phone home about it.** No Wi-Fi, no
 cloud, no Thread, no Matter, no monthly "smart home" newsletter — just Bluetooth and a relay that
 clicks when you tell it to. The best part is no part: nothing to subscribe to, nothing to go down at
-2 a.m., no server in another country deciding whether your lamp may turn on tonight.
+2 a.m., no server in another country deciding whether your grow lights come on tonight.
 
 Under the hood it's ESP-IDF firmware that turns a Seeed **XIAO ESP32-C3** into a relay controller
 behind an **open, documented GATT API** any BLE central can drive — your phone, your home-automation
@@ -32,31 +32,35 @@ pads. Done. (Meter the pads first, unless you enjoy surprises —
 
 ## Why Bluetooth
 
-A power strip has one job — click the relay when you say so — and what that job needs most isn't
-features, it's **showing up every single time**. A wire never fails to switch because a router
-rebooted. BLE is the closest a wireless link gets to that wire: your phone, your Mac, or your Home
-Assistant hub talks **straight to the strip**, with nothing in between that can be the thing that's
-down.
+This strip isn't built for a bedside lamp — it's built to run a **smart farm**: grow lights on a
+photoperiod, irrigation and nutrient pumps on a schedule, exhaust fans that have to kick in before
+the tent cooks. Loads where "switched when told, **every time**" is the entire job, and a missed
+switch is a dead crop by morning — not a mildly dark living room. That raises the bar on the one
+thing that actually matters: the link has to **show up every single time**.
 
-Count the moving parts between "I flipped the switch" and "the relay clicked":
+A wire never fails to switch because a router rebooted. BLE is the closest a wireless link gets to
+that wire: your phone, your Mac, or your Home Assistant hub talks **straight to the strip**, with
+nothing in between that can be the thing that's down. Count the moving parts between "the timer
+fired" and "the pump ran":
 
 - **Wi-Fi (and cloud):** join the AP, hold a DHCP lease, cross the router — and for the stock
-  firmware, out to a vendor server on another continent and back. Any one of those down at 2 a.m.
-  and your lamp is a paperweight. Four or five single points of failure for a light switch.
-- **Thread / Matter:** nicer mesh, but you still need a **border router** bridging Thread to IP,
-  usually a hub behind it, and a controller keeping the fabric coherent. Every always-on box in that
-  chain is one more thing to reboot, re-provision, or watch drop off the network.
-- **BLE:** two endpoints — the one in your hand and the one in the wall. No network to join, nothing
-  to provision, no third box to keep alive. The only parts that can fail are the two you were holding
-  anyway.
+  firmware, out to a vendor server on another continent and back. Any one down at 2 a.m. and the
+  lights never came on. Four or five single points of failure between a schedule and a relay.
+- **Thread / Matter:** nicer mesh, but the **border router** bridges Thread onto your IP LAN — so
+  you're right back on the same router and Wi-Fi you thought you'd left behind, now with a hub and a
+  fabric controller stacked on top. Every always-on box in that chain is one more thing to reboot,
+  re-provision, or watch drop off the network — and take your pumps down with it.
+- **BLE:** two endpoints — the controller and the strip in the wall. No LAN, no network to join,
+  nothing to provision, no third box to keep alive. The only parts that can fail are the two you
+  already have.
 
 And the radio is already everywhere: every phone, laptop, and hub built this decade speaks BLE, so
 there's **no dongle, no custom radio, no bridge** to buy — Home Assistant, a Mac, or a spare ESP32
 all drive the same GATT API out of the box. The link is encrypted and authenticated on top (bonding,
 or signed commands — [`docs/SECURITY.md`](docs/SECURITY.md)), so "direct" doesn't mean "wide open."
 
-The one honest cost is **range**: BLE is a room, not a house. If the strip lives out of reach of any
-central, drop an ESPHome BLE proxy nearby and you've bought back the hop — on your terms, not a
+The one honest cost is **range**: BLE is a room, not a farm. When a grow spans more than one BLE hop,
+drop an ESPHome BLE proxy in each zone and you've bought back the reach — on your terms, not a
 vendor's.
 
 ## What to buy
