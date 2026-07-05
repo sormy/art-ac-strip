@@ -112,6 +112,8 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   no close), and is the persist skipped/failing? `test_new_bond_closes_pairing_window` covers the direct
   persist→close, so the gap is in the real pairing/restore sequence it doesn't model. Also re-verify
   closure under a concurrent connection (timeout / new bond / button) — no mis-close or leak.
+  Reproduced 2026-07-05 via the e2e pair path (`make bond`): a fresh Just-Works pair from macOS lands
+  `bonds=1` but the debug line stays `led=BREATHE window=open` — window never shuts on the new bond.
 - [?] **Pairing window no longer closes on a bonded reconnect — only a NEW bond closes it.** Root: a
   bonded peer re-pairing fires `REPEAT_PAIRING` (delete-peer + RETRY inside the window) → `PARING_COMPLETE
   status=0` → `close_pairing_window`, so an open window shut on any re-pair (LED jumped breathe→solid on a
