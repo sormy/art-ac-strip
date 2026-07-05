@@ -1,22 +1,11 @@
-"""Host-side Bluetooth control the bonding tests can't do over GATT — real hardware only.
+"""Host-side Bluetooth the bonding tests can't do over GATT — real hardware only.
 
-  forget(addr)          drop the *host's* stored bond so the next pair is genuinely fresh
-  pair_in_window(strip) open the strip's window, then bond by touching an encrypted char, and confirm
+  forget(addr)          drop the host's stored bond so the next pair is genuinely fresh
+  pair_in_window(strip) open the strip's window, bond by touching an encrypted char, and confirm
 
-There is no API to *trigger* pairing — the OS starts it when an encrypted characteristic is accessed.
-So `pair_in_window` opens the strip's window (debug char) and then reads a bond-gated char; the OS
-does the rest. Per platform:
-  macOS   `blueutil --unpair` to forget. The access pops a system pair dialog — click Pair/Connect
-          yourself when it appears (the test prompts on the terminal). If the terminal has Accessibility
-          a background System Events script auto-clicks it, but recent macOS blocks synthetic clicks on
-          security dialogs, so manual is the reliable path.
-  Linux   `bluetoothctl remove` to forget; a NoInputNoOutput agent auto-accepts, fully unattended.
-
-macOS unattended auto-click needs TWO one-time grants (System Settings → Privacy & Security):
-  · Accessibility            → add your terminal (Terminal / iTerm; "Code" for the VS Code terminal)
-  · Automation               → allow that same terminal to control "System Events"
-Restart the terminal after granting. With both, the pair dialog is clicked unattended; without them
-hostbt prompts you to click by hand (dev fallback). CI runs on Linux, where the agent needs no dialog.
+No API triggers pairing — the OS starts it when an encrypted characteristic is accessed. Linux
+auto-accepts via a NoInputNoOutput agent; macOS pops a consent dialog the suite clicks via System
+Events (Accessibility + Automation), or you click by hand. Setup: e2e/README.md.
 """
 
 from __future__ import annotations
@@ -73,8 +62,7 @@ async def _mac_accept_pairing() -> None:
     while True:
         _, out = await _run("osascript", "-e", _MAC_CLICK, timeout=6.0)
         if ("no-accessibility" in out or "not allowed" in out.lower() or "-1719" in out) and not prompted:
-            _tty_notice("\n>>> Click 'Pair' on the macOS dialog to continue the bond.\n"
-                        "    (Grant the terminal Accessibility to auto-click it next time.)\n")
+            _tty_notice(">>> click 'Pair' on the macOS dialog (auto-click setup: e2e/README.md)\n")
             prompted = True
         await asyncio.sleep(0.4)
 

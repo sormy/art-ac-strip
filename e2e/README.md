@@ -8,11 +8,32 @@ so the suite opens the pairing window and power-cycles with no finger on the but
 ## Prerequisites
 
 - Strip flashed with the **debug profile** (`CONFIG_APP_BLE_DEBUG=y`; `make flash`).
-- A host with a working BLE adapter. Bonding (`--destructive`) needs the pair dialog auto-accepted:
-  - **macOS**: `brew install blueutil`, and grant **Accessibility** to the terminal/CI process
-    (System Settings → Privacy & Security → Accessibility) so the suite can click the pair dialog.
-  - **Linux**: `bluetoothctl` + a running NoInputNoOutput agent (no dialog).
+- A host with a working BLE adapter. The `--destructive` tests pair a fresh client — see
+  [Unattended pairing](#unattended-pairing) for the one-time setup (`brew install blueutil` on macOS).
 - `uv` installed. `uv run` (via `make`) creates the `.venv` on demand — no manual setup.
+
+## Unattended pairing
+
+Only the `--destructive` tests pair a fresh client; everything else reuses an existing bond.
+
+**Linux (CI)** — a NoInputNoOutput BlueZ agent auto-accepts. No dialog; nothing to set up beyond
+`bluetoothctl`.
+
+**macOS (dev)** — Apple pops a consent dialog with no accept API, so the suite clicks it via System
+Events. That needs two one-time grants under **System Settings → Privacy & Security**:
+
+1. **Accessibility** → add the app you launch tests from (`Terminal`, `iTerm`, or `Code` for the VS
+   Code terminal).
+2. **Automation** → under that same app, enable **System Events**. This row appears only after the
+   first attempt, so on the next run click **OK** on the *"… wants to control System Events"* prompt.
+
+Restart the terminal after granting, then verify:
+
+```sh
+osascript -e 'tell application "System Events" to count processes'   # a number = granted; -1719 = not
+```
+
+Ungranted, the suite prompts you to click the dialog by hand (dev fallback) instead of failing.
 
 ## Run
 

@@ -15,3 +15,4 @@ package = false   # a suite of scripts, not a distributable — uv only manages 
 [tool.pytest.ini_options]
 testpaths = ["."]
 asyncio_mode = "auto"
+addopts = "--tb=line"   # hardware failures are disconnect/timeout/assert — one line saying what broke, not a trace
