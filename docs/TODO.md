@@ -27,18 +27,15 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   it mid-flight — an abnormal rapid connect+abort pattern no real client produces. After ~8 of these the
   next connect hangs in service discovery and times out. Serial shows the strip **accepting every connect
   and disconnecting cleanly** (`conn_handle=N connected … disconnected reason=0x13 (0/5 slots used)`), so
-  it's not slot saturation — but `notify: mbuf alloc failed` fires on the aborted connects, so mbuf/GATT
-  responsiveness under abort is the firmware suspect (not macOS, which is fine). **Fix the trigger first
-  (harness):** don't cancel connects mid-flight — a slow connect should tear down cleanly, not spawn an
-  abort. If hangs persist, dig into the firmware mbuf/GATT-under-abort path with serial.
-- [x] **`logs` char — NimBLE notify-log feedback storm, FIXED 2026-07-04 (serial-verified).** Not a
-  streaming regression: subscribing made the drain notify, NimBLE logged each notify as INFO `GATT
-  procedure initiated` on the host task (the drain-task feedback guard doesn't catch it), the ring
-  captured it and the drain re-sent it → a storm that exhausted mbufs so nothing reached the client.
-  Fixed by suppressing NimBLE to WARN (`app.c`). Live streaming confirmed on hardware (a `button` write
-  after subscribe delivers its log). The on-subscribe backlog is still dropped — the known
-  push-before-handler-armed limitation, not a regression; the e2e marks then acts, so it doesn't rely on
-  the backlog.
+  it's not slot saturation — but `notify: mbuf alloc failed` fires on the aborted connects, so the
+  firmware's mbuf/GATT responsiveness under abort is a suspect. **Fix the trigger first (harness):** don't
+  cancel connects mid-flight — a slow connect should tear down cleanly, not spawn an abort. If hangs
+  persist, dig into the firmware mbuf/GATT-under-abort path with serial.
+- [x] **`logs` char — since-boot backlog now delivered via control-point replay (2026-07-04).** The
+  backlog was lost because the on-subscribe push lands before the OS arms the notify handler. Fix: the
+  `logs` char is writable; a client subscribes, then writes to replay the backlog. CLI `logs` and the e2e
+  `LogSink` do this; `test_logs.py::test_replay_delivers_since_boot` verifies it on hardware — with NimBLE
+  logging intact (an earlier NimBLE-to-WARN "storm fix" was unverified and unnecessary; reverted).
 
 - [x] **Connection LED green tracks the open link — FIXED (connect-status tracking) + CONFIRMED on HASS
   2026-07-04.** Root was the untracked-conn bug: the old `connect.status == 0` gate dropped links BlueZ
