@@ -12,8 +12,11 @@ does the rest. Per platform:
           security dialogs, so manual is the reliable path.
   Linux   `bluetoothctl remove` to forget; a NoInputNoOutput agent auto-accepts, fully unattended.
 
-macOS auto-click (optional): grant the terminal Accessibility (System Settings → Privacy & Security →
-Accessibility). Without it you just click by hand — no failure, the test waits for the bond either way.
+macOS unattended auto-click needs TWO one-time grants (System Settings → Privacy & Security):
+  · Accessibility            → add your terminal (Terminal / iTerm; "Code" for the VS Code terminal)
+  · Automation               → allow that same terminal to control "System Events"
+Restart the terminal after granting. With both, the pair dialog is clicked unattended; without them
+hostbt prompts you to click by hand (dev fallback). CI runs on Linux, where the agent needs no dialog.
 """
 
 from __future__ import annotations
@@ -22,6 +25,9 @@ import asyncio
 import contextlib
 import shutil
 import sys
+
+
+PAIR_TIMEOUT_S = 60.0   # generous — a hand click on the macOS pair dialog (no Accessibility) takes time
 
 
 class HostBtError(RuntimeError):
@@ -97,7 +103,7 @@ async def forget(address: str) -> None:
         raise HostBtError(f"forget() unsupported on {sys.platform}")
 
 
-async def pair_in_window(strip, timeout: float = 60.0) -> None:
+async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
     """Open the strip's window, then bond by accessing a bond-gated char and confirm.
 
     No explicit trigger exists: the OS starts pairing when the encrypted `info` read below runs — and
