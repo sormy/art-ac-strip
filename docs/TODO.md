@@ -22,22 +22,23 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
 
 ## Bugs to check (live hardware)
 
-- [ ] **Strip wedges under repeated aborted/rapid connects — power-cycle to recover (found 2026-07-04).**
-  Rapid connect+cancel cycles (e.g. the e2e retry loop bounding a slow connect with `wait_for`) leave the
-  firmware refusing/hanging **every** new connect — a lone CLI `status` times out too — while it still
-  advertises and the debug char reports `conns=0`, so it is NOT slot saturation (the count is right). A
-  Mac Bluetooth reset does NOT clear it; a **strip** power-cycle does → firmware-side. Suspect the GAP
-  connect/abort path: a cancelled/half-open connection left in a bad state, or `store_connection`/`clear`
-  mishandled on a connect that never completes. Harden the firmware to tolerate connect-aborts; the e2e
-  harness should also avoid rapid connect+cancel. **Repro:** `wait_for(connect(), short)` a dozen times,
-  then try any client.
-- [ ] **`logs` char streams nothing on a fresh subscribe — a shipped log-streaming fix regressed
-  (found 2026-07-04).** Connect, subscribe `logs` (`d05e0009`): zero bytes — not even the boot/lifecycle
-  backlog `debug_log_flush_backlog` should replay — even though the subscribe→activate order reads correct
-  (`set_subscription` → `has_subscriber(SUB_LOGS)` → `debug_log_flush_backlog`, `ble.c:919-924`) and the
-  `test_debug_log` unit cases pass. So the drain isn't activating (or the backlog isn't replaying) on the
-  live path — one of track-on-first-sight / drain-activation / backlog-replay is broken on hardware.
-  Confirm which side with a bench capture before fixing.
+- [ ] **Rapid connect/cancel from the harness triggers a connect hang — trigger is the test; deeper
+  root not isolated (2026-07-04).** The e2e retry loop bounds a slow connect with `wait_for`, cancelling
+  it mid-flight — an abnormal rapid connect+abort pattern no real client produces. After ~8 of these the
+  next connect hangs in service discovery and times out. Serial shows the strip **accepting every connect
+  and disconnecting cleanly** (`conn_handle=N connected … disconnected reason=0x13 (0/5 slots used)`), so
+  it's not slot saturation — but `notify: mbuf alloc failed` fires on the aborted connects, so mbuf/GATT
+  responsiveness under abort is the firmware suspect (not macOS, which is fine). **Fix the trigger first
+  (harness):** don't cancel connects mid-flight — a slow connect should tear down cleanly, not spawn an
+  abort. If hangs persist, dig into the firmware mbuf/GATT-under-abort path with serial.
+- [x] **`logs` char — NimBLE notify-log feedback storm, FIXED 2026-07-04 (serial-verified).** Not a
+  streaming regression: subscribing made the drain notify, NimBLE logged each notify as INFO `GATT
+  procedure initiated` on the host task (the drain-task feedback guard doesn't catch it), the ring
+  captured it and the drain re-sent it → a storm that exhausted mbufs so nothing reached the client.
+  Fixed by suppressing NimBLE to WARN (`app.c`). Live streaming confirmed on hardware (a `button` write
+  after subscribe delivers its log). The on-subscribe backlog is still dropped — the known
+  push-before-handler-armed limitation, not a regression; the e2e marks then acts, so it doesn't rely on
+  the backlog.
 
 - [x] **Connection LED green tracks the open link — FIXED (connect-status tracking) + CONFIRMED on HASS
   2026-07-04.** Root was the untracked-conn bug: the old `connect.status == 0` gate dropped links BlueZ
