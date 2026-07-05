@@ -6,7 +6,8 @@ ruleset, everywhere.
 ## Write
 
 - Less code is better — drop dead code, refactor relentlessly, no cleverness without justification.
-- Communicate via names, not comments — name constants, no magic numbers. Comments carry liability —
+- Communicate via names, not comments — name constants, no magic numbers or magic strings (repeated
+  literals, sentinels, keys: hoist them to a named constant). Comments carry liability —
   they drift from the code, they distract — so add one only where it matters: the non-obvious WHY,
   never the what, and shorter than the code it explains. No section dividers, no `Note:`/`Why:` framers,
   no paragraphs. Rationale, history, and alternatives go in commits, PRs, or `docs/*.md`.
