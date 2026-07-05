@@ -10,6 +10,7 @@ E2E-specific.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import re
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
@@ -23,6 +24,13 @@ CHR_DEBUG = proto.CHR_DEBUG
 
 PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (10000)
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)
+
+# Connection tuning for a marginal bench link — kept here, not sprinkled as literals.
+CONNECT_ATTEMPTS = 4          # retry connect+discover+subscribe as a unit; a weak link drops it mid-way
+CONNECT_TIMEOUT_S = 15.0      # per attempt — CoreBluetooth connect()/service-discovery hangs forever otherwise
+CONNECT_BACKOFF_S = 0.5       # linear backoff base between attempts (× attempt index)
+DEBUG_PRIME_TIMEOUT_S = 2.0   # best-effort wait for the on-subscribe push when the debug char isn't readable
+LIST_SCAN_S = 6.0             # passive-scan window for `make list`
 
 SECRET = bytes(range(1, 33))          # the suite's known 32-byte hmac key
 SECRET_B = bytes(range(100, 132))     # a second distinct key
@@ -57,16 +65,24 @@ class DebugChannel:
         self.history: list[State] = []
         self._changed = asyncio.Event()
 
-    async def start(self) -> None:
-        def on_notify(_sender: object, data: bytearray) -> None:
-            state = State.parse(data.decode("utf-8", errors="replace").strip())
-            self.latest = state
-            self.history.append(state)
-            self._changed.set()
+    def _ingest(self, raw: bytes) -> None:
+        state = State.parse(raw.decode("utf-8", errors="replace").strip())
+        self.latest = state
+        self.history.append(state)
+        self._changed.set()
 
-        await self._c.start_notify(CHR_DEBUG, on_notify)
-        # The subscribe push carries the current snapshot; wait for it so `latest` is populated.
-        await self.wait(lambda s: True, timeout=5.0)
+    async def start(self) -> None:
+        await self._c.start_notify(CHR_DEBUG, lambda _s, d: self._ingest(bytes(d)))
+        # Prime `latest` from a read — reliable, unlike the best-effort on-subscribe push. Firmware
+        # without a readable debug char raises; fall back to the push, else the first change-notify fills
+        # it (control/state tests never touch debug, so a missing prime doesn't block them).
+        try:
+            self._ingest(bytes(await self._c.read_gatt_char(CHR_DEBUG)))
+        except Exception:  # noqa: BLE001
+            try:
+                await self.wait(lambda s: True, timeout=DEBUG_PRIME_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                pass
 
     async def wait(self, pred, timeout: float = 10.0) -> State:
         """Return the first state (current or future) that satisfies pred, else raise TimeoutError."""
@@ -207,13 +223,32 @@ class Strip:
 
 
 @asynccontextmanager
-async def connect(address: str):
-    """A connected Strip with the debug channel live. Used by fixtures and by reboot-reconnect steps."""
-    device = await find(address)
-    async with BleakClient(device) as client:
-        s = Strip(client)
-        await s.debug.start()
+async def connect(address: str, attempts: int = CONNECT_ATTEMPTS):
+    """A connected Strip with the debug channel live. Used by fixtures and by reboot-reconnect steps.
+
+    Connect straight to the address — no pre-scan. We already have it (STRIP_ADDR), and bleak resolves
+    it directly (UUID on macOS, MAC on Linux), exactly as the CLI does. Retry the whole establishment: a
+    marginal link drops connect/service-discovery/subscribe intermittently.
+    """
+    client = s = None
+    for i in range(attempts):
+        client = BleakClient(address)
+        try:
+            await asyncio.wait_for(client.connect(), timeout=CONNECT_TIMEOUT_S)
+            s = Strip(client)
+            await s.debug.start()
+            break
+        except Exception:  # noqa: BLE001 — flaky link; drop this client and retry
+            with contextlib.suppress(Exception):
+                await client.disconnect()
+            if i == attempts - 1:
+                raise
+            await asyncio.sleep(CONNECT_BACKOFF_S * (i + 1))
+    try:
         yield s
+    finally:
+        with contextlib.suppress(Exception):
+            await client.disconnect()
 
 
 async def reboot_and_read_status(strip: Strip, address: str, settle: float = 6.0) -> int:
@@ -285,7 +320,7 @@ class Found:
     status: int | None    # advert outlet mask, or None when adverts carry no status
 
 
-async def list_strips(timeout: float = 6.0) -> list[Found]:
+async def list_strips(timeout: float = LIST_SCAN_S) -> list[Found]:
     """Passive scan for art-ac-strip advertisers, strongest RSSI first. No connection, no auth."""
     found: dict[str, Found] = {}
 
