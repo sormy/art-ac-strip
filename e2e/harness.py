@@ -119,9 +119,8 @@ class DebugChannel:
 class LogSink:
     """Subscribe to the `logs` char and assert against the firmware's own console output.
 
-    The oracle of last resort — for facts GATT can't show, above all `enc_change … (restored)` vs
-    `(new bond)` (a reconnect that restored the LTK vs re-paired). Match against text since a `mark()`
-    so the pairing backlog that replays on subscribe doesn't pollute later assertions.
+    `start()` streams live logs; `replay()` requests the since-boot backlog. Match against text since a
+    `mark()` so earlier lines don't pollute later assertions.
     """
 
     def __init__(self, client: BleakClient) -> None:
@@ -135,6 +134,10 @@ class LogSink:
             self._changed.set()
 
         await self._c.start_notify(proto.CHR_LOGS, on_notify)
+
+    async def replay(self) -> None:
+        """Request the since-boot backlog (a write; call after start())."""
+        await self._c.write_gatt_char(proto.CHR_LOGS, b"\x00", response=True)
 
     def mark(self) -> int:
         return len(self.text)

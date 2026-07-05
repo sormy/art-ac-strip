@@ -33,13 +33,17 @@ the characteristics apart):
 | `counter`         | 06   | read                | open+hmac-cmd replay counter                  |
 | `enroll`          | 07   | write               | open+hmac-cmd secret enrollment (window only) |
 | `info`            | 08   | read                | contract version + outlet count           |
-| `logs`            | 09   | notify              | live log stream (debug builds)            |
+| `logs`            | 09   | notify, write       | log stream; a write replays the backlog   |
 | `debug`           | 0A   | read, write, notify | test hooks: state (read/notify) + drive   |
 | DIS serial #      | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                     |
 | DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
 `counter`/`enroll` exist only in the `open+hmac-cmd` build; `logs` (`CONFIG_APP_BLE_LOGS`) and `debug`
 (`CONFIG_APP_BLE_DEBUG`) only in the debug profile — both compiled out of release.
+
+`logs` streams live output; **a write replays the buffered since-boot backlog**. The firmware can't push it
+on subscribe — that notify lands before the central arms its handler and is lost — so the client
+subscribes, then writes once (payload ignored).
 
 **Access by mode.** Who may do what to each characteristic. "bond" = needs the persistent bonded
 (encrypted) link; "open" = no auth; "—" = operation unsupported.
@@ -51,7 +55,7 @@ the characteristics apart):
 | `ports`, `power_on_policy` | bond | bond  | bond   |
 | `info`                     | bond | —     | —      |
 | `ota_ctrl`, `ota_data`     | —    | bond  | —      |
-| `logs` (debug)             | —    | —     | open   |
+| `logs` (debug)             | —    | open  | open   |
 | `debug` (debug)            | open | open  | open   |
 | DIS serial, DIS fw rev     | open | —     | —      |
 
@@ -65,7 +69,7 @@ but writes are unsigned (bench-only):
 | `ota_ctrl`, `ota_data`     | —    | signed¹ | —      |
 | `counter`                  | open | —       | —      |
 | `enroll`                   | —    | window² | —      |
-| `logs` (debug)             | —    | —       | open   |
+| `logs` (debug)             | —    | open    | open   |
 | `debug` (debug)            | open | open    | open   |
 | DIS serial, DIS fw rev     | open | —       | —      |
 

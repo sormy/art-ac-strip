@@ -237,12 +237,13 @@ class StripClient:
         await self._c.start_notify(proto.CHR_POLICY, on_notify)
 
     async def subscribe_logs(self, callback: Callable[[str], None]) -> None:
-        """Invoke callback(line) on every log-line notification (debug builds only)."""
+        """Stream log lines (debug builds); the write requests the since-boot backlog (see docs/BLE.md)."""
 
         def on_notify(_sender: object, data: bytearray) -> None:
             callback(bytes(data).decode("utf-8", errors="replace"))
 
         await self._c.start_notify(proto.CHR_LOGS, on_notify)
+        await self._c.write_gatt_char(proto.CHR_LOGS, b"\x00", response=True)  # replay backlog
 
 
 class AuthRequired(RuntimeError):

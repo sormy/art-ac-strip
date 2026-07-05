@@ -529,8 +529,10 @@ static int policy_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *
 
 #if CONFIG_APP_BLE_LOGS
 // notify-only; no read/write
+// A write replays the backlog — clients ask for it since the on-subscribe push is dropped (BLE.md).
 static int logs_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ch; (void)ah; (void)ctxt; (void)arg;
+    if (ctxt->op == BLE_GATT_ACCESS_OP_WRITE_CHR) { debug_log_flush_backlog(); return 0; }
     return BLE_ATT_ERR_READ_NOT_PERMITTED;
 }
 
@@ -667,7 +669,7 @@ static const struct ble_gatt_chr_def s_custom_chrs[] = {
     { .uuid = &UUID_INFO.u,     .access_cb = info_access,     .flags = CTRL_READ },
 #if CONFIG_APP_BLE_LOGS
     { .uuid = &UUID_LOGS.u, .access_cb = logs_access,
-      .flags = BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_LOGS] },
+      .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_WRITE, .val_handle = &s_h_chr[SUB_LOGS] },
 #endif
 #if CONFIG_APP_BLE_DEBUG
     { .uuid = &UUID_DEBUG.u, .access_cb = debug_access,
@@ -919,10 +921,8 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
             set_subscription(event->subscribe.conn_handle, sub, wants);
             if (wants) defer_initial(event->subscribe.conn_handle, sub);   // push after the CCCD ack
 #if CONFIG_APP_BLE_LOGS
-            if (sub == SUB_LOGS) {
+            if (sub == SUB_LOGS)
                 debug_log_set_active(has_subscriber(SUB_LOGS));
-                if (wants) debug_log_flush_backlog();   // replay the boot/lifecycle backlog to the new client
-            }
 #endif
         }
         if (refused)
