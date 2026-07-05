@@ -2,7 +2,9 @@
 # Find the strip:  make list   →   set it once:  export STRIP_ADDR=40:4C:CA:F4:E5:A2
 # `uv run` auto-creates/syncs .venv, so `make smoke` just works.
 
-PYTEST := uv run pytest
+# Quiet dots by default; `make <target> V=1` prints each test name as it runs. Either way a live
+# per-test report is written to e2e/.pytest-last.log.
+PYTEST := uv run pytest $(if $(V),-v,-q)
 ADDR   := $(if $(STRIP_ADDR),--strip-addr $(STRIP_ADDR),)
 
 .PHONY: help setup list bond unbond smoke main extended regression bonded hmac test destructive all clean

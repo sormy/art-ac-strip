@@ -7,6 +7,7 @@ dependencies = [
     "bleak>=3.0",
     "pytest>=9",
     "pytest-asyncio>=1.0",
+    "pytest-timeout>=2.3",
 ]
 
 [tool.uv]
@@ -15,4 +16,6 @@ package = false   # a suite of scripts, not a distributable — uv only manages 
 [tool.pytest.ini_options]
 testpaths = ["."]
 asyncio_mode = "auto"
-addopts = "--tb=line"   # hardware failures are disconnect/timeout/assert — one line saying what broke, not a trace
+# hardware failures are disconnect/timeout/assert — one line saying what broke, no captured-stdout dumps.
+# Verbosity (-q dots vs -v names) comes from the Makefile (`V=1`); a live per-test log lands in .pytest-last.log.
+addopts = "--tb=line --show-capture=no"

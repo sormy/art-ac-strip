@@ -54,7 +54,6 @@ async def test_window_times_out(strip):
     assert st.window == "closed"
 
 
-@pytest.mark.destructive
 @pytest.mark.bonded
 async def test_bonds_survive_reboot(bonded_strip, strip_addr):
     """A stored bond must be intact after a power cut — the silent-persist-loss regression."""

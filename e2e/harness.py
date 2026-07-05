@@ -26,8 +26,8 @@ PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (1
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)
 
 # Connection tuning for a marginal bench link — kept here, not sprinkled as literals.
-CONNECT_ATTEMPTS = 4          # retry connect+discover+subscribe as a unit; a weak link drops it mid-way
-CONNECT_TIMEOUT_S = 15.0      # per attempt — CoreBluetooth connect()/service-discovery hangs forever otherwise
+CONNECT_ATTEMPTS = 3          # retry connect+discover+subscribe as a unit; a weak link drops it mid-way
+CONNECT_TIMEOUT_S = 10.0      # per attempt — CoreBluetooth connect()/service-discovery hangs forever otherwise
 CONNECT_BACKOFF_S = 0.5       # linear backoff base between attempts (× attempt index)
 DEBUG_PRIME_TIMEOUT_S = 2.0   # best-effort wait for the on-subscribe push when the debug char isn't readable
 LIST_SCAN_S = 6.0             # passive-scan window for `make list`

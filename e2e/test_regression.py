@@ -21,7 +21,6 @@ pytestmark = pytest.mark.regression
 # fd644b9 — a restored-CCCD SUBSCRIBE processed before CONNECT dropped the subscription, so ports
 # notifications were silently dead for the whole reconnected link (fixed: track-on-first-sight).
 @pytest.mark.bonded
-@pytest.mark.destructive
 async def test_notify_alive_after_reconnect(bonded_strip, strip_addr):
     device = await find(strip_addr)
     async with BleakClient(device) as c:   # a second, bonded session — reconnect restores the link
@@ -39,7 +38,6 @@ async def test_notify_alive_after_reconnect(bonded_strip, strip_addr):
 # df326b3 / store_write — the enrollment window closed on ANY bonded reconnect; it must close only on
 # a genuinely new bond, so a returning client leaves it open.
 @pytest.mark.bonded
-@pytest.mark.destructive
 async def test_window_survives_a_returning_bonded_client(bonded_strip, strip_addr):
     await bonded_strip.debug.open_window()
     device = await find(strip_addr)
@@ -56,7 +54,6 @@ async def test_window_survives_a_returning_bonded_client(bonded_strip, strip_add
 # the stored LTK), not re-pair. GATT can't tell them apart (both give a working link), so this is only
 # assertable from the firmware's own log. This is the one bonded check that truly needs the logs char.
 @pytest.mark.bonded
-@pytest.mark.destructive
 async def test_reconnect_restores_does_not_repair(bonded_strip, strip_addr):
     logs = await bonded_strip.start_logs()   # watch all strip activity from the held bonded link
     await asyncio.sleep(1.0)                  # let the pairing backlog replay drain
@@ -73,7 +70,6 @@ async def test_reconnect_restores_does_not_repair(bonded_strip, strip_addr):
 # skip them: a genuine descriptor write logs "descriptor persisted"; a restore of an unchanged one must
 # not. Establish subscriptions on the bond, mark, reconnect — no persist line may appear.
 @pytest.mark.bonded
-@pytest.mark.destructive
 async def test_reconnect_does_not_rewrite_unchanged_cccd(bonded_strip, strip_addr):
     logs = await bonded_strip.start_logs()   # this subscribe writes the logs CCCD once (pre-mark)
     await asyncio.sleep(1.0)                  # drain the pairing backlog

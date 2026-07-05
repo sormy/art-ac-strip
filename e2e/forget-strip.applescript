@@ -4,8 +4,10 @@
 -- to click — no other device is ever touched) and by structure (the ⓘ button is the one after
 -- the name in the row; Forget is the first button in each sheet). The click triggers an async
 -- unpair; it doesn't block on the row vanishing. Needs the running terminal's Accessibility +
--- Automation grants (see e2e/README.md).
---   osascript forget-strip.applescript [name-prefix]   (default: art-ac-strip)
+-- Automation grants (see e2e/README.md). Reads the same list to answer bonded/unbonded (no BLE, no
+-- dialog — CoreBluetooth exposes no bond-state query).
+--   osascript forget-strip.applescript [name-prefix]   (default: art-ac-strip) — forget
+--   osascript forget-strip.applescript check           — print "bonded"/"unbonded", forget nothing
 
 property GUARD : "art-ac-strip"
 property PANE_ID : "com.apple.BluetoothSettings"
@@ -20,17 +22,28 @@ property ESC_KEY : 53
 
 on run argv
 	set prefix to GUARD
-	if (count of argv) > 0 then set prefix to item 1 of argv
+	set checkOnly to false
+	if (count of argv) > 0 then
+		if (item 1 of argv) is "check" then
+			set checkOnly to true
+		else
+			set prefix to item 1 of argv
+		end if
+	end if
 	if not my openBluetooth() then error "could not open System Settings > Bluetooth"
 	set forgotten to 0
 	tell application "System Events" to tell application process "System Settings"
 		set grp to my findRow(window 1, prefix)
-		if grp is not missing value then
+		if grp is not missing value and not checkOnly then
 			my forgetOne(grp, prefix)
 			set forgotten to 1
 		end if
 	end tell
-	tell application "System Settings" to quit -- we only opened it to forget; the unpair is already dispatched
+	tell application "System Settings" to quit -- we only opened it to read/forget the list
+	if checkOnly then
+		if grp is not missing value then return "bonded"
+		return "unbonded"
+	end if
 	return "forgot " & forgotten & " " & prefix & " device(s)"
 end run
 

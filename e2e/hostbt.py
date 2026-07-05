@@ -14,16 +14,17 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 
-PAIR_TIMEOUT_S = 60.0     # generous — a hand click on the macOS pair dialog (no Accessibility) takes time
+PAIR_TIMEOUT_S = 30.0     # auto-accept bonds in ~5s; 30 covers a slow dialog/handshake, then fails fast
 CLICK_TIMEOUT_S = 2.5     # the Return keystroke returns at once; this only caps a wedged osascript
 ACCEPT_POLL_S = 0.4       # gap between polls while waiting for the dialog to appear
 ACCEPT_RETRY_S = 1.0      # back off after pressing Return so the bond confirms before a redundant re-press
 RUN_TIMEOUT_S = 20.0      # default subprocess cap
-FORGET_TIMEOUT_S = 90.0   # osascript drives System Settings — reveal + navigate + confirm
+FORGET_TIMEOUT_S = 30.0   # osascript drives System Settings — reveal + navigate + confirm (~5s typical)
 CAN_UNPAIR = sys.platform.startswith("linux") or sys.platform == "darwin"
 _FORGET_SCRIPT = Path(__file__).with_name("forget-strip.applescript")
 
@@ -81,17 +82,16 @@ async def _mac_accept_pairing() -> None:
 
 
 async def _run(*argv: str, timeout: float = RUN_TIMEOUT_S) -> tuple[int, str]:
-    proc = await asyncio.create_subprocess_exec(
-        *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
-    )
+    # Run the child in a worker thread (blocking subprocess.run), NOT asyncio's subprocess: the
+    # pytest-asyncio event loop on this Python doesn't support asyncio subprocesses, so
+    # create_subprocess_exec silently hangs there — that's why forget/pair no-op'd under pytest.
+    def _blocking() -> tuple[int, str]:
+        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+        return p.returncode, p.stdout
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
-    except asyncio.TimeoutError:
-        proc.kill()   # don't leave a wedged subprocess piling up
-        with contextlib.suppress(ProcessLookupError):
-            await proc.wait()
-        raise
-    return proc.returncode or 0, out.decode("utf-8", "replace")
+        return await asyncio.to_thread(_blocking)
+    except subprocess.TimeoutExpired as e:
+        raise asyncio.TimeoutError from e
 
 
 def _require(tool: str) -> str:
@@ -119,6 +119,23 @@ async def forget(address: str) -> None:
     raise HostBtError(f"no scriptable BLE unpair on {sys.platform}")
 
 
+async def has_bond(address: str) -> bool:
+    """Is there a host↔strip bond, checked WITHOUT touching BLE (a bond-gated read would raise the pair
+    dialog). Linux: `bluetoothctl info`. macOS: whether an art-ac-strip-* device is listed in System
+    Settings > Bluetooth — CoreBluetooth exposes no bond-state query, so the device list is the only
+    dialog-free signal (see e2e/README.md)."""
+    if sys.platform.startswith("linux"):
+        _, out = await _run(_require("bluetoothctl"), "info", address.upper())
+        low = out.lower()
+        return "bonded: yes" in low or "paired: yes" in low
+    if sys.platform == "darwin":
+        rc, out = await _run(_require("osascript"), str(_FORGET_SCRIPT), "check", timeout=FORGET_TIMEOUT_S)
+        if rc != 0:
+            raise HostBtError(f"macOS bond check failed: {out.strip()}")
+        return out.strip() == "bonded"
+    raise HostBtError(f"no bond check on {sys.platform}")
+
+
 async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
     """Open the strip's window, then bond by accessing a bond-gated char and confirm.
 
@@ -138,8 +155,7 @@ async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
         except Exception:               # noqa: BLE001 — the read below is the real check
             pass
     elif sys.platform == "darwin":
-        _tty_notice("\n>>> Pairing — auto-accepting the macOS Connect dialog (click it yourself only if asked)…\n")
-        accepter = asyncio.create_task(_mac_accept_pairing())
+        accepter = asyncio.create_task(_mac_accept_pairing())   # auto-accepts; prompts only if Accessibility is off
 
     async def _await_bond() -> None:
         while True:
