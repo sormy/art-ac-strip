@@ -417,6 +417,12 @@ the rest was pure split-machinery and is dropped.
   two-connection OTA test needs a real image + a second adapter/proxy; (3) run the whole thing on
   hardware and iterate (authored blind — never executed against a strip). Independent of the CLI — its
   own `wire.py` re-implements the BLE.md contract (black-box second implementation).
+- [ ] **`make bond`/`make unbond` should target only the strip at `STRIP_ADDR`, not any `art-ac-strip-*`.**
+  Today unbond forgets *every* `art-ac-strip-*` row and the pair accepter presses Return on *any*
+  `BluetoothUIServer` dialog. The strip name embeds its address — `art-ac-strip-<mac[3..5]>` (last three
+  MAC bytes, see `device_id.c`) — so: Linux, match the exact name derived from the MAC; macOS, resolve the
+  advertised name for the CoreBluetooth UUID via a scan and match/guard on that specific name (the forget
+  row *and* the pair-dialog title both carry it). Prevents touching a second strip or a stranger's dialog.
 - [ ] **(Low priority) `open+hmac-conn` — connection-level (session) auth to lean the read/write protocol.**
   Naming: today's per-command mode is **`open+hmac-cmd`** (renamed 2026-07-04 across docs/strings/comments +
   `sdkconfig.openhmac-cmd`) and this session-auth mode will be **`open+hmac-conn`** — same `open+hmac-`
