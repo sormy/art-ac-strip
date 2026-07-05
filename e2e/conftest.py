@@ -102,6 +102,8 @@ async def unbonded_strip(request: pytest.FixtureRequest, strip_addr: str):
     """Host bond forgotten, window shut — a genuine stranger. Destructive (drops the host bond)."""
     if not request.config.getoption("--destructive"):
         pytest.skip("forgets the host bond — pass --destructive")
+    if not hostbt.CAN_UNPAIR:
+        pytest.skip("needs a scriptable local unpair — run on Linux")
     await hostbt.forget(strip_addr)
     async with connect(strip_addr) as s:
         yield s
@@ -115,6 +117,8 @@ async def bonded_strip(request: pytest.FixtureRequest, strip_addr: str):
     """
     if not request.config.getoption("--destructive"):
         pytest.skip("creates a bond — pass --destructive")
+    if not hostbt.CAN_UNPAIR:
+        pytest.skip("needs a scriptable local unpair — run on Linux")
     await hostbt.forget(strip_addr)
     async with connect(strip_addr) as s:
         await hostbt.pair_in_window(s)
@@ -146,6 +150,8 @@ async def clean_strip(request: pytest.FixtureRequest, strip_addr: str):
     """
     if not request.config.getoption("--destructive"):
         pytest.skip("factory-resets the strip — pass --destructive")
+    if not hostbt.CAN_UNPAIR:
+        pytest.skip("needs a scriptable local unpair — run on Linux")
     async with connect(strip_addr) as s:
         await factory_reset(s)   # reboots; the link dies (bleak suppresses the disconnect error)
     await hostbt.forget(strip_addr)

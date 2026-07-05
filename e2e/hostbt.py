@@ -17,6 +17,7 @@ import sys
 
 
 PAIR_TIMEOUT_S = 60.0   # generous — a hand click on the macOS pair dialog (no Accessibility) takes time
+CAN_UNPAIR = sys.platform.startswith("linux")   # macOS has no scriptable BLE unpair (blueutil --unpair no-ops)
 
 
 class HostBtError(RuntimeError):
@@ -82,13 +83,10 @@ def _require(tool: str) -> str:
 
 
 async def forget(address: str) -> None:
-    """Remove the host's bond for `address`. A no-op (non-zero rc) if it wasn't bonded — fine."""
-    if sys.platform == "darwin":
-        await _run(_require("blueutil"), "--unpair", address.replace(":", "-").lower())
-    elif sys.platform.startswith("linux"):
-        await _run(_require("bluetoothctl"), "remove", address.upper())
-    else:
-        raise HostBtError(f"forget() unsupported on {sys.platform}")
+    """Drop the host's bond so the next pair is fresh. Linux only — see CAN_UNPAIR."""
+    if not CAN_UNPAIR:
+        raise HostBtError(f"no scriptable BLE unpair on {sys.platform} — run bonding tests on Linux")
+    await _run(_require("bluetoothctl"), "remove", address.upper())
 
 
 async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
