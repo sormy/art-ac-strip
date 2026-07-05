@@ -582,6 +582,19 @@ static void test_debug_notifies_on_window_change(void) {
     TT_ASSERT(strstr(last_notify_str(), "window=open") != NULL);
 }
 
+static void test_debug_read_returns_state(void) {
+    reset_world();
+    connect_with_handle(10);
+    struct os_mbuf out = {0};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_READ_CHR, NULL, 0, &out), 0);
+    TT_ASSERT(out.len > 0);
+    char line[64] = {0};
+    memcpy(line, out.data, out.len < sizeof line - 1 ? out.len : sizeof line - 1);
+    TT_ASSERT(strstr(line, "led=") != NULL);       // a read reflects live state — the reliable prime
+    TT_ASSERT(strstr(line, "window=") != NULL);
+    TT_ASSERT(strstr(line, "conns=1") != NULL);
+}
+
 static void test_debug_write_button_injects_hold(void) {
     reset_world();
     TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "button 1500", 11, NULL), 0);
@@ -1181,6 +1194,7 @@ TT_MAIN(
     TT_RUN(test_debug_subscribe_pushes_state_snapshot);
     TT_RUN(test_debug_unbonded_peer_may_subscribe);
     TT_RUN(test_debug_notifies_on_window_change);
+    TT_RUN(test_debug_read_returns_state);
     TT_RUN(test_debug_write_button_injects_hold);
     TT_RUN(test_debug_write_reboot_restarts);
     TT_RUN(test_debug_write_garbage_rejected);

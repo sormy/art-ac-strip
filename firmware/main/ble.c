@@ -318,6 +318,11 @@ static void debug_on_led_change(led_pattern_t p) {
 
 static int debug_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ch; (void)ah; (void)arg;
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {   // read the current state line — a reliable prime,
+        uint8_t buf[INITIAL_NOTIFY_MAX];             // since the on-subscribe push is best-effort
+        size_t n = debug_encode_state(buf);
+        return os_mbuf_append(ctxt->om, buf, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
     char cmd[32];
     uint16_t len = 0;
@@ -666,7 +671,8 @@ static const struct ble_gatt_chr_def s_custom_chrs[] = {
 #endif
 #if CONFIG_APP_BLE_DEBUG
     { .uuid = &UUID_DEBUG.u, .access_cb = debug_access,
-      .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY, .val_handle = &s_h_chr[SUB_DEBUG] },
+      .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,
+      .val_handle = &s_h_chr[SUB_DEBUG] },
 #endif
 #if CONFIG_APP_BLE_HMAC_AUTH
     { .uuid = &UUID_COUNTER.u, .access_cb = counter_access, .flags = BLE_GATT_CHR_F_READ },

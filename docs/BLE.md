@@ -34,7 +34,7 @@ the characteristics apart):
 | `enroll`          | 07   | write               | open+hmac-cmd secret enrollment (window only) |
 | `info`            | 08   | read                | contract version + outlet count           |
 | `logs`            | 09   | notify              | live log stream (debug builds)            |
-| `debug`           | 0A   | write, notify       | test hooks: state + drive (debug builds)  |
+| `debug`           | 0A   | read, write, notify | test hooks: state (read/notify) + drive   |
 | DIS serial #      | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                     |
 | DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
@@ -52,7 +52,7 @@ the characteristics apart):
 | `info`                     | bond | —     | —      |
 | `ota_ctrl`, `ota_data`     | —    | bond  | —      |
 | `logs` (debug)             | —    | —     | open   |
-| `debug` (debug)            | —    | open  | open   |
+| `debug` (debug)            | open | open  | open   |
 | DIS serial, DIS fw rev     | open | —     | —      |
 
 `open+hmac-cmd` — reads and notify are open; only writes are authenticated (HMAC). `open` is identical
@@ -66,7 +66,7 @@ but writes are unsigned (bench-only):
 | `counter`                  | open | —       | —      |
 | `enroll`                   | —    | window² | —      |
 | `logs` (debug)             | —    | —       | open   |
-| `debug` (debug)            | —    | open    | open   |
+| `debug` (debug)            | open | open    | open   |
 | DIS serial, DIS fw rev     | open | —       | —      |
 
 ¹ HMAC-signed in `open+hmac-cmd`, unsigned in `open`. ² accepted only while the pairing window is open.
