@@ -22,6 +22,23 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
 
 ## Bugs to check (live hardware)
 
+- [ ] **Strip wedges under repeated aborted/rapid connects — power-cycle to recover (found 2026-07-04).**
+  Rapid connect+cancel cycles (e.g. the e2e retry loop bounding a slow connect with `wait_for`) leave the
+  firmware refusing/hanging **every** new connect — a lone CLI `status` times out too — while it still
+  advertises and the debug char reports `conns=0`, so it is NOT slot saturation (the count is right). A
+  Mac Bluetooth reset does NOT clear it; a **strip** power-cycle does → firmware-side. Suspect the GAP
+  connect/abort path: a cancelled/half-open connection left in a bad state, or `store_connection`/`clear`
+  mishandled on a connect that never completes. Harden the firmware to tolerate connect-aborts; the e2e
+  harness should also avoid rapid connect+cancel. **Repro:** `wait_for(connect(), short)` a dozen times,
+  then try any client.
+- [ ] **`logs` char streams nothing on a fresh subscribe — a shipped log-streaming fix regressed
+  (found 2026-07-04).** Connect, subscribe `logs` (`d05e0009`): zero bytes — not even the boot/lifecycle
+  backlog `debug_log_flush_backlog` should replay — even though the subscribe→activate order reads correct
+  (`set_subscription` → `has_subscriber(SUB_LOGS)` → `debug_log_flush_backlog`, `ble.c:919-924`) and the
+  `test_debug_log` unit cases pass. So the drain isn't activating (or the backlog isn't replaying) on the
+  live path — one of track-on-first-sight / drain-activation / backlog-replay is broken on hardware.
+  Confirm which side with a bench capture before fixing.
+
 - [x] **Connection LED green tracks the open link — FIXED (connect-status tracking) + CONFIRMED on HASS
   2026-07-04.** Root was the untracked-conn bug: the old `connect.status == 0` gate dropped links BlueZ
   reports with a non-zero Read-Remote-Features status (0x1A on a live link), so `connection_count()`
