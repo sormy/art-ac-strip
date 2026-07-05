@@ -61,6 +61,21 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             item.add_marker(skip)
 
 
+def pytest_terminal_summary(terminalreporter, exitstatus: int) -> None:
+    """Write a concise pass/fail/skip summary to .pytest-last.log for out-of-band review."""
+    tr = terminalreporter
+    counts = {k: len(tr.stats.get(k, [])) for k in ("passed", "failed", "error", "skipped")}
+    lines = ["  ".join(f"{k}={v}" for k, v in counts.items()) + f"  exit={exitstatus}"]
+    for k in ("failed", "error"):
+        for rep in tr.stats.get(k, []):
+            tail = (rep.longreprtext or "").strip().splitlines()
+            lines.append(f"{k.upper()}: {rep.nodeid} :: {tail[-1] if tail else '?'}")
+    for rep in tr.stats.get("skipped", []):
+        reason = rep.longrepr[2] if isinstance(rep.longrepr, tuple) else str(rep.longrepr)
+        lines.append(f"SKIP: {rep.nodeid} :: {reason}")
+    (tr.config.rootpath / ".pytest-last.log").write_text("\n".join(lines) + "\n")
+
+
 @pytest_asyncio.fixture
 async def detected_mode(request: pytest.FixtureRequest, strip_addr: str) -> str:
     override = request.config.getoption("--strip-mode")
