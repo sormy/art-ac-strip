@@ -84,6 +84,12 @@ class DebugChannel:
             except asyncio.TimeoutError:
                 pass
 
+    async def refresh(self) -> State | None:
+        """Re-read the debug char to update `latest` — a bond forming may not emit a change-notify."""
+        with contextlib.suppress(Exception):
+            self._ingest(bytes(await self._c.read_gatt_char(CHR_DEBUG)))
+        return self.latest
+
     async def wait(self, pred, timeout: float = 10.0) -> State:
         """Return the first state (current or future) that satisfies pred, else raise TimeoutError."""
 
@@ -360,7 +366,7 @@ async def _print_strips() -> None:
         return
     for f in strips:
         print(_format(f))
-    print(f"\nrun with:  STRIP_ADDR={strips[0].address} make smoke")
+    print(f"\nexport STRIP_ADDR={strips[0].address}")
 
 
 if __name__ == "__main__":

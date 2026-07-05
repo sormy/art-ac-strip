@@ -3,9 +3,10 @@
   forget(addr)          drop the host's stored bond so the next pair is genuinely fresh
   pair_in_window(strip) open the strip's window, bond by touching an encrypted char, and confirm
 
-No API triggers pairing — the OS starts it when an encrypted characteristic is accessed. Linux
-auto-accepts via a NoInputNoOutput agent; macOS pops a consent dialog the suite clicks via System
-Events (Accessibility + Automation), or you click by hand. Setup: e2e/README.md.
+Pairing has no trigger API — the OS starts it when an encrypted characteristic is accessed; unpairing
+has none either. Linux: a NoInputNoOutput agent auto-accepts, `bluetoothctl remove` forgets. macOS:
+the suite clicks the consent dialog and drives System Settings to forget, both via System Events
+(Accessibility + Automation). Setup: e2e/README.md.
 """
 
 from __future__ import annotations
@@ -14,35 +15,35 @@ import asyncio
 import contextlib
 import shutil
 import sys
+from pathlib import Path
 
 
-PAIR_TIMEOUT_S = 60.0   # generous — a hand click on the macOS pair dialog (no Accessibility) takes time
-CAN_UNPAIR = sys.platform.startswith("linux")   # macOS has no scriptable BLE unpair (blueutil --unpair no-ops)
+PAIR_TIMEOUT_S = 60.0     # generous — a hand click on the macOS pair dialog (no Accessibility) takes time
+CLICK_TIMEOUT_S = 2.5     # the Return keystroke returns at once; this only caps a wedged osascript
+ACCEPT_POLL_S = 0.4       # gap between polls while waiting for the dialog to appear
+ACCEPT_RETRY_S = 1.0      # back off after pressing Return so the bond confirms before a redundant re-press
+RUN_TIMEOUT_S = 20.0      # default subprocess cap
+FORGET_TIMEOUT_S = 90.0   # osascript drives System Settings — reveal + navigate + confirm
+CAN_UNPAIR = sys.platform.startswith("linux") or sys.platform == "darwin"
+_FORGET_SCRIPT = Path(__file__).with_name("forget-strip.applescript")
 
 
 class HostBtError(RuntimeError):
     """Host BT tooling missing or a forget/pair step failed."""
 
 
-# Click the pair dialog's accept button, wherever it lives. Returns "ok" once clicked, "" if not yet
-# shown, or an error string if Accessibility is denied.
+# Accept the pair dialog. macOS shows the Bluetooth "Connection Request" alert from BluetoothUIServer;
+# Connect is its default button. While that modal is up the app doesn't service accessibility messages,
+# so ANY AX touching it — including `exists application process` — blocks ~14s (kAXErrorCannotComplete).
+# HID events go through the window server instead, which is why a hand-click is instant. So we touch no
+# BluetoothUIServer AX: the caller gates on `pgrep` (a plain process check, no AX), and this just fires a
+# Return keystroke (HID) that the alert, being key on appearance, routes to its default Connect button.
 _MAC_CLICK = r"""
 tell application "System Events"
   if not UI elements enabled then return "no-accessibility"
-  repeat with p in (application processes)
-    try
-      repeat with w in windows of p
-        repeat with b in buttons of w
-          if name of b is in {"Pair", "Connect", "Allow", "Accept"} then
-            click b
-            return "ok"
-          end if
-        end repeat
-      end repeat
-    end try
-  end repeat
+  key code 36
+  return "ok"
 end tell
-return ""
 """
 
 
@@ -57,22 +58,39 @@ def _tty_notice(msg: str) -> None:
 
 
 async def _mac_accept_pairing() -> None:
-    """Best-effort: auto-click the pair dialog if the terminal has Accessibility; otherwise prompt the
-    user to click it. Never fails — the bond lands the same way, confirmed by the read poll in the caller."""
+    """Best-effort: auto-accept the pair dialog if the terminal has Accessibility; otherwise prompt the
+    user to click it. Never fails — the bond lands the same way, confirmed by the read poll in the caller.
+
+    Gate on `pgrep` (a plain process check) rather than any AX call: while BluetoothUIServer's modal is up
+    it doesn't answer accessibility messages, so `exists application process` etc. would block ~14s.
+    """
     prompted = False
     while True:
-        _, out = await _run("osascript", "-e", _MAC_CLICK, timeout=6.0)
+        rc, _ = await _run("pgrep", "-x", "BluetoothUIServer", timeout=RUN_TIMEOUT_S)
+        if rc != 0:   # no dialog yet — poll for it
+            await asyncio.sleep(ACCEPT_POLL_S)
+            continue
+        try:
+            _, out = await _run("osascript", "-e", _MAC_CLICK, timeout=CLICK_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            out = ""
         if ("no-accessibility" in out or "not allowed" in out.lower() or "-1719" in out) and not prompted:
-            _tty_notice(">>> click 'Pair' on the macOS dialog (auto-click setup: e2e/README.md)\n")
+            _tty_notice(">>> click 'Connect' on the macOS dialog (auto-click setup: e2e/README.md)\n")
             prompted = True
-        await asyncio.sleep(0.4)
+        await asyncio.sleep(ACCEPT_RETRY_S)   # one press should accept; let the bond confirm before re-pressing
 
 
-async def _run(*argv: str, timeout: float = 20.0) -> tuple[int, str]:
+async def _run(*argv: str, timeout: float = RUN_TIMEOUT_S) -> tuple[int, str]:
     proc = await asyncio.create_subprocess_exec(
         *argv, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT
     )
-    out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        proc.kill()   # don't leave a wedged subprocess piling up
+        with contextlib.suppress(ProcessLookupError):
+            await proc.wait()
+        raise
     return proc.returncode or 0, out.decode("utf-8", "replace")
 
 
@@ -83,10 +101,22 @@ def _require(tool: str) -> str:
 
 
 async def forget(address: str) -> None:
-    """Drop the host's bond so the next pair is fresh. Linux only — see CAN_UNPAIR."""
-    if not CAN_UNPAIR:
-        raise HostBtError(f"no scriptable BLE unpair on {sys.platform} — run bonding tests on Linux")
-    await _run(_require("bluetoothctl"), "remove", address.upper())
+    """Drop the host's bond so the next pair is fresh.
+
+    Linux: bluetoothctl remove. macOS: drive System Settings > Bluetooth to forget every
+    art-ac-strip-* device — the CoreBluetooth UUID never appears in that UI, so we match
+    by advertised name (address is unused). macOS needs the running terminal's
+    Accessibility + Automation grants (e2e/README.md).
+    """
+    if sys.platform.startswith("linux"):
+        await _run(_require("bluetoothctl"), "remove", address.upper())
+        return
+    if sys.platform == "darwin":
+        rc, out = await _run(_require("osascript"), str(_FORGET_SCRIPT), timeout=FORGET_TIMEOUT_S)
+        if rc != 0:
+            raise HostBtError(f"macOS forget failed: {out.strip()}")
+        return
+    raise HostBtError(f"no scriptable BLE unpair on {sys.platform}")
 
 
 async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
@@ -94,8 +124,8 @@ async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
 
     No explicit trigger exists: the OS starts pairing when the encrypted `info` read below runs — and
     that read also only *succeeds* once bonded, so it doubles as the confirmation poll. A pair dialog
-    appears during this loop; a background System Events clicker accepts it on macOS, a NoInputNoOutput
-    agent on Linux — either way unattended.
+    appears during this loop; a background accepter presses Return on macOS, a NoInputNoOutput agent on
+    Linux — either way unattended.
     """
     st = await strip.debug.open_window()
     if not st.window_open:
@@ -108,8 +138,8 @@ async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
         except Exception:               # noqa: BLE001 — the read below is the real check
             pass
     elif sys.platform == "darwin":
-        _tty_notice("\n>>> Pairing — a macOS dialog will pop up; click Pair/Connect to bond.\n")
-        accepter = asyncio.create_task(_mac_accept_pairing())   # auto-clicks too, if Accessibility is on
+        _tty_notice("\n>>> Pairing — auto-accepting the macOS Connect dialog (click it yourself only if asked)…\n")
+        accepter = asyncio.create_task(_mac_accept_pairing())
 
     async def _await_bond() -> None:
         while True:
@@ -128,5 +158,6 @@ async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
             accepter.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await accepter
-    if strip.debug.latest is None or strip.debug.latest.bonds < 1:
+    st = await strip.debug.refresh()   # latest may predate the bond — read it fresh
+    if st is None or st.bonds < 1:
         raise HostBtError("bonded read succeeded but strip reports 0 bonds")

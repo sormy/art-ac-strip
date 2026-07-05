@@ -5,7 +5,7 @@
 PYTEST := uv run pytest
 ADDR   := $(if $(STRIP_ADDR),--strip-addr $(STRIP_ADDR),)
 
-.PHONY: help setup list smoke main extended regression bonded hmac test destructive all clean
+.PHONY: help setup list bond unbond smoke main extended regression bonded hmac test destructive all clean
 
 help: ## list targets
 	@grep -hE '^[a-z_-]+:.*## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN{FS=":.*## "}{printf "  \033[36m%-12s\033[0m %s\n",$$1,$$2}'
@@ -15,6 +15,12 @@ setup: ## pre-warm the venv (optional; uv run does it on demand)
 
 list: ## scan for strips in range (address + RSSI) — pick one for STRIP_ADDR
 	uv run python harness.py
+
+bond: ## pair with the strip (open its window + auto-accept the OS dialog)
+	uv run python bondctl.py bond
+
+unbond: ## forget the host's bond to the strip
+	uv run python bondctl.py unbond
 
 smoke: ## 1-minute liveness — run first
 	$(PYTEST) -m smoke $(ADDR)

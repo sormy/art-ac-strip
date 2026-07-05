@@ -12,15 +12,19 @@ so the suite opens the pairing window and power-cycles with no finger on the but
   [Unattended pairing](#unattended-pairing) for the one-time setup (`brew install blueutil` on macOS).
 - `uv` installed. `uv run` (via `make`) creates the `.venv` on demand — no manual setup.
 
-## Unattended pairing
+## Unattended pairing & unpairing
 
-Only the `--destructive` tests pair a fresh client; everything else reuses an existing bond.
+Only the `--destructive` tests mutate bonds — pairing a fresh client and forgetting the host bond.
+Everything else reuses an existing bond.
 
-**Linux (CI)** — a NoInputNoOutput BlueZ agent auto-accepts. No dialog; nothing to set up beyond
-`bluetoothctl`.
+**Linux (CI)** — a NoInputNoOutput BlueZ agent auto-accepts pairing; `bluetoothctl remove` forgets.
+Nothing to set up beyond `bluetoothctl`.
 
-**macOS (dev)** — Apple pops a consent dialog with no accept API, so the suite clicks it via System
-Events. That needs two one-time grants under **System Settings → Privacy & Security**:
+**macOS (dev)** — Apple exposes no accept/unpair API, so the suite drives the OS UI. Pairing: it accepts
+the "Connection Request" alert (owned by `BluetoothUIServer`) with a Return keystroke, gated on `pgrep`
+— never touching that alert's accessibility layer, which freezes while the modal is up. Unpairing: it
+navigates System Settings → Bluetooth and forgets `art-ac-strip-*` rows by name (never another device).
+Both need two one-time grants under **System Settings → Privacy & Security**:
 
 1. **Accessibility** → add the app you launch tests from (`Terminal`, `iTerm`, or `Code` for the VS
    Code terminal).
@@ -33,7 +37,11 @@ Restart the terminal after granting, then verify:
 osascript -e 'tell application "System Events" to count processes'   # a number = granted; -1719 = not
 ```
 
-Ungranted, the suite prompts you to click the dialog by hand (dev fallback) instead of failing.
+Ungranted, pairing prompts you to click the dialog by hand (dev fallback); forgetting fails with the
+`-1719` message — grant, then re-run.
+
+> The macOS pair/unpair UI automation is timing- and structure-dependent and validated **only on macOS
+> 26 (Tahoe)**; another release may move UI elements and need tweaks. `make bond`/`make unbond` wrap it.
 
 ## Run
 
