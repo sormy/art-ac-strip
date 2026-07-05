@@ -49,6 +49,10 @@ ruleset, everywhere.
 - Test through the public API, not internals; if a behaviour callers depend on isn't reachable there,
   fix the API. Cover happy + edge, parametrize where it shrinks the test; integration tests are
   standalone files (that's `e2e/`). Trust the tests, not the coverage number (each project gates ≥95%).
+- Debug by evidence, not story: reproduce and measure (a log, a probe, a trace) before naming a cause,
+  and don't shift blame between components on a hunch. A fix restores the feature — "fixed" means the
+  capability works end-to-end and you verified it, never that you narrowed scope, turned the feature
+  off, or silenced the symptom. Can't verify it? Say so, don't claim it.
 
 ## Contract
 
