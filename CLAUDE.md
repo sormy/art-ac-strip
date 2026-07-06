@@ -54,6 +54,9 @@ ruleset, everywhere.
   and don't shift blame between components on a hunch. A fix restores the feature — "fixed" means the
   capability works end-to-end and you verified it, never that you narrowed scope, turned the feature
   off, or silenced the symptom. Can't verify it? Say so, don't claim it.
+- A layer you can't change (the host OS, CoreBluetooth, a vendored stack) is never an excuse to leave a
+  defect — find the layer you *can* change (usually the firmware) and fix it there. Prove the external
+  constraint by measurement before attributing a failure to it; a plausible platform story is still a story.
 
 ## Contract
 
