@@ -432,7 +432,7 @@ static int unwrap_signed(const uint8_t *buf, uint16_t len, size_t *cmd_len) {
     switch (auth_check(buf, n, counter, buf + n + 8)) {
     case AUTH_OK:     *cmd_len = n; return 0;
     case AUTH_REPLAY: return BLE_PROTO_ATT_REJECTED;
-    default:          return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    default:          return BLE_PROTO_ATT_AUTH_FAILED;   // wrong/unknown key — reject, never invite pairing
     }
 }
 #define UNWRAP(buf, len, plen) do { int _rc = unwrap_signed((buf), (len), (plen)); if (_rc) return _rc; } while (0)
@@ -647,7 +647,7 @@ static int enroll_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
     if (!s_pairing_open) {
         ESP_LOGW(TAG, "enroll rejected: window closed");
-        return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+        return BLE_PROTO_ATT_REJECTED;   // a shut window is a state refusal, not a pairing prompt
     }
     uint8_t secret[AUTH_SECRET_LEN];
     uint16_t len = 0;

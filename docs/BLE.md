@@ -209,7 +209,9 @@ Pairing is **Just Works** (no screen, no keypad → no passkey; LE Secure Connec
 persist in NVS, so a paired client comes home without knocking twice.
 
 - **Control needs a bonded link** — only bonded peers read, switch, **or subscribe to** outlets; the
-  two DIS reads (and, in debug builds, the `logs` notify) stay open.
+  two DIS reads (and, in debug builds, the `logs` notify) stay open. An unbonded access returns
+  `INSUFFICIENT_AUTHEN` (0x05) on purpose — that's the code that makes the central pair, so first
+  contact bonds and then gets in. (The mirror of `open+hmac-cmd`'s `AUTH_FAILED`, which must *not*.)
 - **Pairing window** — a medium button-hold cracks it open (`CONFIG_APP_BLE_PAIRING_WINDOW_SEC`,
   default 60 s, LED breathing). New bonds are accepted only while it's open. It shuts on the first
   of: a new bond completing (a _returning_ bonded client doesn't count), a short button press, or
@@ -234,15 +236,19 @@ command ‖ counter (8 B LE) ‖ HMAC-SHA256(secret, command ‖ counter)[:16]
 ```
 
 - `command` is the same bytes the bare modes take — the signature wraps it untouched.
-- Tag checked against every enrolled secret; no match → `INSUFFICIENT_AUTHEN`, wrong length →
-  `INVALID_ATTR_VALUE_LEN`.
+- Tag checked against every enrolled secret; no match → `AUTH_FAILED` (0x80), wrong length →
+  `INVALID_ATTR_VALUE_LEN`. `AUTH_FAILED` sits in the ATT application-error range (0x80–0x9F), **not**
+  `INSUFFICIENT_AUTHEN` (0x05): the strip authenticates by HMAC, never by a bond, so it must refuse a
+  bad key without the 0x05 that tells a central "authenticate, then retry" — on which macOS/BlueZ open
+  the pairing dialog. (Bonded mode is the opposite: there 0x05 is deliberate, see below.)
 - `counter` (u64) must beat the highest the strip has honoured — remembered across reboots,
   reserve-ahead so not every write hits flash. Replay/stale → `WRITE_REQ_REJECTED`. Lost track? Read
   `counter`, resume at `+1`.
 
 **Enrollment** reuses the button window: a 32-byte write to `enroll` stores a secret (re-enrolling
-an existing one is a no-op). Outside the window → `INSUFFICIENT_AUTHEN`; wrong length →
-`INVALID_ATTR_VALUE_LEN`. The table holds a few secrets (6 by default); when **full**:
+an existing one is a no-op). Outside the window → `WRITE_REQ_REJECTED` (a shut window is a state
+refusal, no pairing); wrong length → `INVALID_ATTR_VALUE_LEN`. The table holds a few secrets (6 by
+default); when **full**:
 
 - default (`…EVICT_OLDEST=y`) — overwrite the oldest (rolling allow-list); enrollment never
   dead-ends.

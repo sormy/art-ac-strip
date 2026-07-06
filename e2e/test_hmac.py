@@ -36,12 +36,12 @@ async def test_unsigned_write_denied(strip):
 async def test_wrong_key_denied(strip):
     await strip.sync_counter()
     with pytest.raises(BleakError):
-        await strip.signed_ports(_WRONG, _ON0)   # well-formed envelope, key not in the table
+        await strip.signed_ports(_WRONG, _ON0)   # envelope ok, key not in table → AUTH_FAILED (0x80), no pairing
 
 
 async def test_enroll_refused_outside_window(strip):
     with pytest.raises(BleakError):
-        await strip.enroll(SECRET)   # window shut → INSUFFICIENT_AUTHEN, nothing stored
+        await strip.enroll(SECRET)   # window shut → WRITE_REQ_REJECTED, nothing stored
 
 
 @pytest.mark.destructive

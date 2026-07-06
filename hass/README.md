@@ -201,10 +201,10 @@ ssh root@homeassistant 'ha core logs -f' | grep -iE 'art_ac_strip|d05e|bleak|InP
 
 Common failures:
 
-- `insufficient authentication` on a write — `open+hmac-cmd` strip with a missing/wrong key. HA should
-  prompt to re-authenticate; enter the enrolled key (see
-  [Setting the key](#setting-the-key-openhmac-cmd)). On a `bonded` strip it instead means no bond —
-  re-add the integration to bond.
+- a rejected write — `open+hmac-cmd` strip with a missing/wrong key shows `Application-specific Error
+  0x80` (`AUTH_FAILED`); enter the enrolled key (see
+  [Setting the key](#setting-the-key-openhmac-cmd)). A `bonded` strip instead shows `insufficient
+  authentication` (no bond) — re-add the integration to bond.
 - `TimeoutError` / `could not connect` — out of range, or the host's adapter is busy. Move closer,
   or check no other client holds the connection.
 - Switches stay `unavailable` — no status advert reaching HA (check the adapter, or that the

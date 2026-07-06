@@ -17,14 +17,15 @@ from bleak.exc import BleakError, BleakGATTProtocolError, BleakGATTProtocolError
 
 from . import protocol as proto
 
-# A refused access surfaces here: an unbonded link on a bonded strip (reads and writes are both
-# bonded), or a missing/wrong secret on open+hmac-cmd. CoreBluetooth reports the firmware's
-# INSUFFICIENT_AUTHEN as one of these.
-_PAIRING_ERROR_CODES = frozenset(
+# A refused control op maps to NotAuthorized: a bonded strip returns a link-security error
+# (INSUFFICIENT_AUTHEN/AUTHOR/ENC — the central pairs to satisfy it), an open+hmac-cmd strip the
+# AUTH_FAILED application error (wrong/missing key, no pairing). Only these skip the counter-resync retry.
+_AUTH_ERROR_CODES = frozenset(
     {
-        BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION,
-        BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHORIZATION,
-        BleakGATTProtocolErrorCode.INSUFFICIENT_ENCRYPTION,
+        int(BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION),
+        int(BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHORIZATION),
+        int(BleakGATTProtocolErrorCode.INSUFFICIENT_ENCRYPTION),
+        proto.ATT_AUTH_FAILED,
     }
 )
 
@@ -38,8 +39,9 @@ class NotAuthorized(RuntimeError):
     """The strip refused access — not a cryptic ATT code. Re-pair (bonded) or fix the key (hmac)."""
 
 
-def _is_pairing_error(e: BaseException) -> bool:
-    if isinstance(e, BleakGATTProtocolError) and e.code in _PAIRING_ERROR_CODES:
+def _is_auth_refusal(e: BaseException) -> bool:
+    # args[0] is the raw ATT code — read it directly (0x80 isn't a named bleak enum member).
+    if isinstance(e, BleakGATTProtocolError) and e.args and e.args[0] in _AUTH_ERROR_CODES:
         return True
     return "insufficient authentication" in str(e).lower()
 
@@ -131,7 +133,7 @@ class StripClient:
         try:
             await self._c.write_gatt_char(char, data, response=True)
         except Exception as e:  # noqa: BLE001 — translate auth, re-raise the rest
-            if _is_pairing_error(e):
+            if _is_auth_refusal(e):
                 raise NotAuthorized(_CONTROL_REFUSED) from e
             raise
 
@@ -158,7 +160,7 @@ class StripClient:
         try:
             mask = await self.read_status()
         except Exception as e:  # noqa: BLE001 — bonded reads are refused too
-            if _is_pairing_error(e):
+            if _is_auth_refusal(e):
                 raise NotAuthorized(_CONTROL_REFUSED) from e
             raise
         await self.set_mask(mask)

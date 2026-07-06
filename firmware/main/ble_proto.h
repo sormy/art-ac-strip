@@ -8,6 +8,9 @@
 // Mirrored from NimBLE so this module stays NimBLE-free (host-testable).
 #define BLE_PROTO_ATT_INVALID_LEN  0x0D
 #define BLE_PROTO_ATT_REJECTED     0xFC
+// A bad hmac tag is an application-layer refusal, not a link-security one: the ATT application-error
+// range (0x80-0x9F) says "no" without the 0x05 INSUFFICIENT_AUTHEN that makes a central start pairing.
+#define BLE_PROTO_ATT_AUTH_FAILED  0x80
 
 #define BLE_PROTO_PORTS_MAX     255u                                // protocol ceiling: port_count is a u8
 #define BLE_PROTO_ADV_STATUS_MAX 16u                                // advert carries status only up to here

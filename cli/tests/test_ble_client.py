@@ -27,7 +27,8 @@ class FakeClient:
         self.disconnect_raises = False
         self.fail_reboot_write = False
         self.has_counter_char = False  # open+hmac-cmd strips expose CHR_COUNTER
-        self.refuse_writes = False  # strip rejects control: ATT Insufficient Authentication
+        self.refuse_writes = False  # strip rejects control with refuse_code
+        self.refuse_code = BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION  # bonded: unbonded link
         self.refuse_reads = False  # bonded strip rejects unbonded reads too
 
     class _Services:
@@ -56,7 +57,7 @@ class FakeClient:
 
     async def write_gatt_char(self, uuid: str, data: bytes, response: bool = False) -> None:
         if self.refuse_writes:
-            raise BleakGATTProtocolError(BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION)
+            raise BleakGATTProtocolError(int(self.refuse_code))
         self.writes.append((uuid, bytes(data), response))
         if self.fail_reboot_write and bytes(data) == proto.encode_ota_reboot():
             raise RuntimeError("link dropped before reboot ACK")
@@ -186,6 +187,26 @@ async def test_refused_write_raises_not_authorized(strip, fake) -> None:
     fake.refuse_writes = True  # unbonded link → ATT Insufficient Authentication
     with pytest.raises(ble_client.NotAuthorized):
         await strip.set_port(0, True)
+
+
+async def test_wrong_hmac_key_raises_not_authorized(monkeypatch) -> None:
+    """A wrong key → AUTH_FAILED (0x80). It must surface as NotAuthorized, not a raw BleakError after a
+    pointless counter-resync — 0x80 is an auth refusal, so `_write_cmd` skips the replay retry."""
+    created: dict = {}
+
+    class FakeBleak(FakeClient):
+        def __init__(self, address, disconnected_callback=None):
+            super().__init__(address, disconnected_callback)
+            self.has_counter_char = True
+            self.reads[proto.CHR_COUNTER] = (0).to_bytes(8, "little")
+            self.refuse_writes = True
+            self.refuse_code = proto.ATT_AUTH_FAILED
+            created["client"] = self
+
+    monkeypatch.setattr(ble_client, "BleakClient", FakeBleak)
+    async with ble_client.connect("AA", bytes(32)) as strip:
+        with pytest.raises(ble_client.NotAuthorized):
+            await strip.all_on()
 
 
 async def test_ensure_controllable_rewrites_current_mask_without_change(strip, fake) -> None:

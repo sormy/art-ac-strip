@@ -33,6 +33,10 @@ AUTH_SECRET_LEN = 32
 AUTH_TAG_LEN = 16  # truncated HMAC-SHA256
 COUNTER_LEN = 8  # u64 little-endian
 
+# A wrong/unknown hmac key returns this ATT application error (0x80–0x9F range), not the link-security
+# INSUFFICIENT_AUTHEN (0x05) — so the central refuses without trying to pair. Mirrors ble_proto.h.
+ATT_AUTH_FAILED = 0x80
+
 
 def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:
     """Wrap a control command in its open+hmac-cmd envelope: command ‖ counter ‖ tag."""
