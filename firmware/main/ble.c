@@ -129,6 +129,7 @@ static volatile bool   s_ota_active;   // an OTA transfer is open → LED double
 static volatile bool   s_fault;        // a detected fault latches the LED to fast-blink until reconnect
 static volatile bool   s_gatt_changed; // force bonded peers to re-discover the GATT after an update
 static int (*s_store_write)(int obj_type, const union ble_store_value *val);   // wrapped default NVS write
+static int store_write(int obj_type, const union ble_store_value *val);        // installed in on_sync
 static bool s_bond_persisted;          // a sec entry was written this pairing → a NEW bond, not a restore
 #if APP_BLE_ENROLLMENT_WINDOW
 static volatile bool      s_pairing_open;
@@ -147,6 +148,15 @@ static int sub_from_handle(uint16_t attr_handle) {
         if (s_h_chr[i] == attr_handle) return i;
     }
     return -1;
+}
+
+static const char *subscribe_reason(uint8_t reason) {
+    switch (reason) {
+    case BLE_GAP_SUBSCRIBE_REASON_WRITE:   return "write";
+    case BLE_GAP_SUBSCRIBE_REASON_RESTORE: return "restore";   // bonded reconnect re-materialised the CCCD
+    case BLE_GAP_SUBSCRIBE_REASON_TERM:    return "term";
+    default:                               return "?";
+    }
 }
 
 static size_t connection_count_locked(void) {
@@ -863,18 +873,20 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         if (event->enc_change.status != 0)
             ESP_LOGW(TAG, "enc_change conn=%u failed status=%d",
                      event->enc_change.conn_handle, event->enc_change.status);
-        else if (bonded > 0)
+        else if (bonded > 0) {
             ESP_LOGI(TAG, "enc_change conn=%u bonded=1 ok (%s)",
                      event->enc_change.conn_handle, fresh ? "new bond" : "restored");
-        else
+#if APP_BLE_ENROLLMENT_WINDOW
+            if (fresh) close_pairing_window("new bond");   // one new bond admitted, then the window shuts
+#endif
+        } else
             ESP_LOGI(TAG, "enc_change conn=%u bonded=%d ok", event->enc_change.conn_handle, bonded);
         break;
     }
 
-    case BLE_GAP_EVENT_PARING_COMPLETE:   // NimBLE's spelling (sic). Fires on a restore too, so success is
-                                          // reported at ENC_CHANGE; here only a failure is worth a line. The
-                                          // window close moved to the bond persist (store_write) — a restore
-                                          // persists nothing, so only a NEW bond shuts the window.
+    case BLE_GAP_EVENT_PARING_COMPLETE:   // NimBLE's spelling (sic). Precedes the ENC_CHANGE that reports
+                                          // success and shuts the window (persist runs between the two), so
+                                          // here only a failure is worth a line.
         if (event->pairing_complete.status != 0)
             ESP_LOGW(TAG, "pairing conn=%u failed status=%d",
                      event->pairing_complete.conn_handle, event->pairing_complete.status);
@@ -929,9 +941,9 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
             ESP_LOGW(TAG, "subscribe conn=%u attr=%u sub_id=%d refused: not bonded",
                      event->subscribe.conn_handle, event->subscribe.attr_handle, sub);
         else
-            ESP_LOGI(TAG, "subscribe conn=%u attr=%u notify=%d sub_id=%d",
+            ESP_LOGI(TAG, "subscribe conn=%u attr=%u notify=%d sub_id=%d reason=%s",
                      event->subscribe.conn_handle, event->subscribe.attr_handle,
-                     event->subscribe.cur_notify, sub);
+                     event->subscribe.cur_notify, sub, subscribe_reason(event->subscribe.reason));
         break;
     }
 
@@ -994,6 +1006,15 @@ static void on_sync(void) {
     if (ble_store_util_bonded_peers(bonded, &nbonds, CONFIG_BT_NIMBLE_MAX_BONDS) == 0)
         ESP_LOGI(TAG, "bonds %d/%d", nbonds, CONFIG_BT_NIMBLE_MAX_BONDS);   // full pool = next pair evicts
 #endif
+#if CONFIG_BT_NIMBLE_NVS_PERSIST
+    // Wrap the store cb here, not in ble_init: startup's privacy setup re-registers the default over any earlier
+    // wrap. Init only if that didn't run (privacy off). The wrapper flags a new bond's sec-persist for ENC_CHANGE.
+    if (ble_hs_cfg.store_write_cb == NULL) ble_store_config_init();
+    if (ble_hs_cfg.store_write_cb != store_write) {
+        s_store_write = ble_hs_cfg.store_write_cb;
+        ble_hs_cfg.store_write_cb = store_write;
+    }
+#endif
     rc = ble_svc_gap_device_name_set(s_device_name);
     if (rc != 0) ESP_LOGW(TAG, "device_name_set rc=%d", rc);
     if (s_gatt_changed) ble_svc_gatt_changed(1, 0xffff);   // re-assert across a host re-sync
@@ -1054,12 +1075,8 @@ static int store_write(int obj_type, const union ble_store_value *val) {
     }
     if (obj_type == BLE_STORE_OBJ_TYPE_CCCD || obj_type == BLE_STORE_OBJ_TYPE_CSFC)
         ESP_LOGI(TAG, "descriptor persisted obj_type=%d", obj_type);   // a genuine flash write, not a dedup skip
-    if (obj_type == BLE_STORE_OBJ_TYPE_OUR_SEC || obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC) {
-        s_bond_persisted = true;
-#if APP_BLE_ENROLLMENT_WINDOW
-        close_pairing_window("paired");   // one new bond admitted, then the window shuts
-#endif
-    }
+    if (obj_type == BLE_STORE_OBJ_TYPE_OUR_SEC || obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC)
+        s_bond_persisted = true;   // a NEW bond (not a restore); ENC_CHANGE reads this to shut the window
     return rc;
 }
 
@@ -1113,12 +1130,8 @@ esp_err_t ble_init(const char *device_name) {
     ble_svc_gatt_init();
 
 #if CONFIG_BT_NIMBLE_NVS_PERSIST
-    if (ble_hs_cfg.store_write_cb == NULL) ble_store_config_init();   // persist bonds across reboots
-    if (ble_hs_cfg.store_write_cb != store_write) {                   // wrap once: close the window on a new bond
-        s_store_write = ble_hs_cfg.store_write_cb;
-        ble_hs_cfg.store_write_cb = store_write;
-    }
     ble_hs_cfg.store_status_cb = store_status;   // NULL default fails full-pool persists silently
+    // store init + write-cb wrap live in on_sync (once, after startup's privacy re-init), not here.
 #endif
 
     int rc = ble_gatts_count_cfg(s_svcs);

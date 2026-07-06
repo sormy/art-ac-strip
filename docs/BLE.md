@@ -105,6 +105,13 @@ always returns the current state. Reads are safe here (the wedge below never ari
 build is always bonded once connected, an open build is plaintext. Status is also mirrored into the
 advert, so a passive scanner tracks it without connecting.
 
+**Subscriptions persist only in `bonded` mode.** Per GATT (Bluetooth Core Spec v5.4, Vol 3, Part G,
+§3.3.3.3), a Client Characteristic Configuration descriptor is persistent across connections *for bonded
+clients*. So a `bonded` strip restores a returning client's CCCDs and resumes notifications with **no
+re-subscribe** — the firmware persists the CCCD and fires a `reason=restore` subscribe on reconnect.
+On `open` and `open+hmac-cmd` there is no bond, so CCCDs are per-connection: a reconnecting client must
+`StartNotify` again. Either way, read the current value on connect — a persisted CCCD fires no push.
+
 > The wedge to avoid: a read of an _encrypted_ characteristic on an _unbonded_ link hangs on
 > BlueZ/Linux (`ReadValue` retries pairing forever — BlueZ #21). This strip never exposes that
 > combination, so read freely; just never read an encrypted char before the link is bonded.

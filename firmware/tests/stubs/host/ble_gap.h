@@ -13,6 +13,9 @@
 #define BLE_GAP_EVENT_ENC_CHANGE       4
 #define BLE_GAP_EVENT_REPEAT_PAIRING   13
 #define BLE_GAP_EVENT_SUBSCRIBE        12
+#define BLE_GAP_SUBSCRIBE_REASON_WRITE   1
+#define BLE_GAP_SUBSCRIBE_REASON_TERM    2
+#define BLE_GAP_SUBSCRIBE_REASON_RESTORE 3
 #define BLE_GAP_EVENT_MTU              16
 #define BLE_GAP_EVENT_PARING_COMPLETE  27   // NimBLE's spelling (sic): missing the second 'I'
 
@@ -49,6 +52,7 @@ struct ble_gap_event {
         struct {
             uint16_t conn_handle;
             uint16_t attr_handle;
+            uint8_t  reason;
             uint8_t  cur_notify;
             uint8_t  cur_indicate;
         } subscribe;

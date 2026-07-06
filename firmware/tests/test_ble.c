@@ -53,6 +53,7 @@ extern uint8_t g_stub_last_adv_mfg_len;
 extern esp_timer_cb_t g_stub_esp_timer_cb;
 extern void *g_stub_esp_timer_arg;
 extern int  g_stub_esp_timer_start_calls;
+void ble_store_config_init(void);   // NimBLE default store; the stub re-registers the default write cb
 
 // fakes
 extern ports_event_cb_t g_fake_ports_cb;
@@ -827,12 +828,32 @@ static void test_pairing_timeout_closes_window(void) {
 
 static void test_new_bond_closes_pairing_window(void) {
     reset_world();
+    g_stub_conn_bonded = 1;                                     // the link is bonded after key exchange
     ble_enter_pairing_window();
     TT_ASSERT(ble_pairing_open());
     union ble_store_value val = {0};
-    TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val), 0);   // a new bond persists
-    TT_ASSERT(!ble_pairing_open());                            // persisting a sec entry shuts it (a restore won't)
+    TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val), 0);   // persist marks a NEW bond
+    struct ble_gap_event ev = { .type = BLE_GAP_EVENT_ENC_CHANGE,                    // NimBLE fires this right
+                                .enc_change = { .status = 0, .conn_handle = 1 } };   // after the persist
+    deliver_gap(&ev);
+    TT_ASSERT(!ble_pairing_open());                            // enc_change on a freshly-persisted bond shuts it
     TT_ASSERT_EQ(ble_hs_cfg.sm_bonding, 0);
+}
+
+// Privacy setup re-registers the default store_write_cb after ble_init, which once dropped our wrapper and left
+// the window stuck open on a real pair. on_sync must re-install it, so a bond after a re-sync still shuts it.
+static void test_sync_reinstalls_store_wrapper(void) {
+    reset_world();
+    g_stub_conn_bonded = 1;
+    ble_store_config_init();                                   // privacy clobbers our wrapper with the default
+    ble_hs_cfg.sync_cb();                                      // the re-sync must wrap it again
+    ble_enter_pairing_window();
+    union ble_store_value val = {0};
+    TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val), 0);
+    struct ble_gap_event ev = { .type = BLE_GAP_EVENT_ENC_CHANGE,
+                                .enc_change = { .status = 0, .conn_handle = 1 } };
+    deliver_gap(&ev);
+    TT_ASSERT(!ble_pairing_open());                            // wrapper survived the clobber → window shuts
 }
 
 static void test_restore_keeps_pairing_window_open(void) {
@@ -918,8 +939,7 @@ static void test_sec_persist_never_deduped(void) {
     g_stub_store_read_val = val;                     // even a byte-identical sec entry
     g_stub_store_read_rc = 0;
     TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val), 0);
-    TT_ASSERT_EQ(g_stub_store_write_calls, 1);       // keys always write — window-close stays sound
-    TT_ASSERT(!ble_pairing_open());
+    TT_ASSERT_EQ(g_stub_store_write_calls, 1);       // keys always write, never deduped
 }
 
 static void test_bonded_reconnect_keeps_pairing_window(void) {
@@ -1222,6 +1242,7 @@ TT_MAIN(
     TT_RUN(test_pairing_window_opens_bonding_and_breathes);
     TT_RUN(test_pairing_timeout_closes_window);
     TT_RUN(test_new_bond_closes_pairing_window);
+    TT_RUN(test_sync_reinstalls_store_wrapper);
     TT_RUN(test_restore_keeps_pairing_window_open);
     TT_RUN(test_cccd_persist_keeps_pairing_window_open);
     TT_RUN(test_failed_bond_persist_keeps_window_open);
