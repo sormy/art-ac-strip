@@ -18,3 +18,8 @@ idf_component_register(
         esp_pm esp_timer esp_hw_support nvs_flash bt
         app_update esp_app_format esp_system mbedtls
 )
+
+# ledc logs every LED-breathe PWM step via ESP_EARLY_LOGD; early logs skip the per-tag runtime filter by
+# design, so esp_log_level_set("ledc", ...) can't mute them. Lower the component's compile-time ceiling.
+idf_component_get_property(ledc_lib esp_driver_ledc COMPONENT_LIB)
+target_compile_definitions(${ledc_lib} PRIVATE LOG_LOCAL_LEVEL=ESP_LOG_INFO)

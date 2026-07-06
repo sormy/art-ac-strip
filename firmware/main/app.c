@@ -62,8 +62,9 @@ static void on_button_gesture(button_gesture_t gesture) {
 }
 
 void app_main(void) {
-    esp_log_level_set("ledc", ESP_LOG_INFO);
-    esp_log_level_set("nvs", ESP_LOG_INFO);
+    esp_log_level_set("nvs", ESP_LOG_INFO);   // ESP-IDF nvs_flash; NIMBLE_NVS stays on to watch bond-store churn
+    // ledc's duty_config spam is ESP_EARLY_LOGD (skips this runtime filter); it's muted at compile time in
+    // main/CMakeLists.txt instead.
 #if CONFIG_APP_BLE_LOGS
     debug_log_init();        // install the capture ring first so the backlog spans the whole boot
 #endif
