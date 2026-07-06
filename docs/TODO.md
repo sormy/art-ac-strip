@@ -98,13 +98,16 @@ reconnects + real button-gesture holds ~27%.
 - [x] **`CONFIG_APP_BOOT_DELAY_MS=0` — DONE 2026-07-06, measured ~17% (62–68s), beat the ~12% estimate.**
   Set in the shared debug profile (not a separate overlay — simplest, reversible with one line; a dev
   raises it back to 5000 to catch boot logs). On its own it saves nothing — the tests slept a fixed 8s
-  after each reboot regardless — so the payoff came from also cutting the settle to `REBOOT_SETTLE_S=2.0`
-  (one named constant, replacing the scattered `sleep(8/9/14)`); `connect()`'s retries absorb variance.
+  after each reboot regardless — so the payoff came from also cutting the settle to `REBOOT_SETTLE_S`
+  (one named constant, replacing the scattered `sleep(8/9/14)`; 2.0, later hardened to 0.5 once `connect()`'s
+  re-advertise scan proved to be the real readiness wait); `connect()`'s retries absorb variance.
   The WDT-init stays off (JTAG halts, not the boot delay, are its standing reason now). 34 passed, no
   connect-timeout flakes at 2s.
-- [ ] **Short pairing window in the e2e build (~12%).** `CONFIG_APP_BLE_PAIRING_WINDOW_SEC=10` (the min)
-  so `test_window_times_out` stops sitting out the full 60s (62s → ~12s). The test comment already claims
-  a short CI window, but no profile sets one — same `sdkconfig.e2e` overlay.
+- [x] **Pairing window default 60 → 30 s — DONE 2026-07-06, ~30s off (62 → 32s on `test_window_times_out`).**
+  Cut the real product default, not a test-only override — so the test measures shipped behaviour, and a
+  shorter window is also a smaller Just-Works opening (a security plus). 30s clears the bonded pairing
+  automation (needs ~8s) comfortably. `sdkconfig` untouched; the change is the Kconfig default + the docs
+  that cited 60s + the test's own 90 → 45s timeout. 10s (the min) would save more but risks the pairing UI.
 - [ ] **Poll-for-ready instead of fixed post-reboot sleeps (~10%, overlaps the boot delay).** The 8–14s
   `asyncio.sleep()` after each reboot is worst-case padding — replace with a reconnect-until-advertises
   loop (the connect retry already exists). `test_replay_delivers_since_boot` (46s, anomalous: reboot + a
@@ -377,7 +380,7 @@ The items below are the gaps found, most-severe first.
   [BLE_REFACTOR.md](BLE_REFACTOR.md).
 - [x] **(By design, not a bug) Just Works = first-pairer-wins in the window.** No MITM protection:
   whoever completes pairing first during the open window wins the bond, incl. an attacker who
-  connects during your 60 s. Fundamental to a no-display device; the short button-gated window is
+  connects during your 30 s. Fundamental to a no-display device; the short button-gated window is
   the mitigation. No action — recorded so it isn't re-discovered as a bug.
 
 ## 1. Stabilize the firmware contract (default 6 outlets, protocol ceiling 255)

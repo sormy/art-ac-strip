@@ -119,7 +119,7 @@ Encrypted link; control gated by the button window. OTA is gated like any contro
       arrives (no re-subscribe) **[auto]**
 - [ ] **No NVS churn on reconnect** — a bonded reconnect restores CCCDs without re-writing the
       unchanged ones to flash (regression `store_entry_unchanged`) **[auto]**
-- [ ] **Window timeout** — open window, wait 60 s without pairing → LED off, no bond
+- [ ] **Window timeout** — open window, wait 30 s without pairing → LED off, no bond
 - [ ] **Cancel** — open window, short-press button → window closes, no bond
 - [ ] **Second device** — open window again, pair device B → A and B both control (max 6)
 - [ ] **OTA gated** — unbonded + window shut → OTA refused; bonded or window open → OTA works

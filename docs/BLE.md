@@ -213,7 +213,7 @@ persist in NVS, so a paired client comes home without knocking twice.
   `INSUFFICIENT_AUTHEN` (0x05) on purpose — that's the code that makes the central pair, so first
   contact bonds and then gets in. (The mirror of `open+hmac-cmd`'s `AUTH_FAILED`, which must *not*.)
 - **Pairing window** — a medium button-hold cracks it open (`CONFIG_APP_BLE_PAIRING_WINDOW_SEC`,
-  default 60 s, LED breathing). New bonds are accepted only while it's open. It shuts on the first
+  default 30 s, LED breathing). New bonds are accepted only while it's open. It shuts on the first
   of: a new bond completing (a _returning_ bonded client doesn't count), a short button press, or
   the timeout.
 - **Factory reset** (long button-hold) — wipes NVS, config _and_ bonds, then reboots with no memory

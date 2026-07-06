@@ -53,9 +53,9 @@ async def test_window_closes_on_short_press(strip):
 @pytest.mark.window
 @pytest.mark.slow
 async def test_window_times_out(strip):
-    """Left alone, the window auto-closes (built with a short window for CI, else this is a long wait)."""
+    """Left alone, the window auto-closes at CONFIG_APP_BLE_PAIRING_WINDOW_SEC (30 s default)."""
     await strip.debug.open_window()
-    st = await strip.debug.wait(lambda s: not s.window_open, timeout=90.0)
+    st = await strip.debug.wait(lambda s: not s.window_open, timeout=45.0)
     assert st.window == "closed"
 
 

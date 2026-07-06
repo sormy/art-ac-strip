@@ -116,12 +116,13 @@ config APP_BLE_HMAC_EVICT_OLDEST
 
 config APP_BLE_PAIRING_WINDOW_SEC
     int "Pairing window (seconds)"
-    default 60
+    default 30
     range 10 3600
     help
         After the pairing button gesture, accept new bonds for this long. Outside
         the window the stack won't persist new bonds, so a stranger can't gain
-        lasting control. Bonded clients reconnect anytime.
+        lasting control — a shorter window is a smaller opening. Bonded clients
+        reconnect anytime.
 
 config APP_BLE_CANCEL_PAIRING_ON_PRESS
     bool "Cancel pairing mode on a short button press"
