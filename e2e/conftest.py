@@ -3,17 +3,18 @@
 STRIP_ADDR (env or --strip-addr) = the strip's BLE address. Firmware mode (open|hmac|bonded) is
 auto-detected, so mode-tagged tests skip themselves on the wrong build.
 
-On a bonded build every read/write needs a live bond, so the workhorse `strip` fixture ensures one via
-`bondstate.ensure_paired` — minted once, then reused across the whole run (a persisted bond survives
-reconnects). Only bond-WIPING tests (factory reset / forget) are `destructive`; they run last so they
-don't tear that shared bond down mid-suite. Establishing/reusing a bond is the normal working state,
-not destructive — `make smoke`/`make main` bring a bonded strip up without `--destructive`.
+Every run starts from a clean slate — the strip is factory-reset and the host bond cleared at session
+start (`_clean_slate`), so no test false-passes on leftover state. The target is a bare test strip;
+nothing is gated. On a bonded build every read/write needs a live bond, so the workhorse `strip` fixture
+mints one via `bondstate.ensure_paired` — once, then reused across the run. Bond-WIPING tests (factory
+reset / forget) carry `destructive` only so they run last (don't tear the shared bond down mid-suite).
 
 A live per-test report is appended to `.pytest-last.log` (readable while a run is in progress).
 """
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 from pathlib import Path
@@ -24,7 +25,7 @@ import pytest_asyncio
 import bondstate
 import hostbt
 from bondstate import ensure_paired, ensure_unpaired
-from harness import SECRET, connect, detect_mode
+from harness import SECRET, connect, detect_mode, factory_reset
 
 MODES = ("open", "hmac", "bonded")
 _MODE_CACHE: dict[str, str] = {}
@@ -38,7 +39,6 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--strip-addr", default=os.environ.get("STRIP_ADDR"))
     parser.addoption("--strip-mode", default=os.environ.get("STRIP_MODE"), choices=MODES,
                      help="force the firmware mode instead of auto-detecting")
-    parser.addoption("--destructive", action="store_true", help="allow factory-reset / bond-wipe tests")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -50,8 +50,10 @@ def pytest_configure(config: pytest.Config) -> None:
         "bonded": "requires a bonded-mode build",
         "hmac": "requires an open+hmac-cmd build",
         "open": "requires an open build",
-        "destructive": "WIPES bonds (factory reset / forget); needs --destructive. NOT mere pairing/reboot",
+        "destructive": "wipes bonds (factory reset / forget) — ordered LAST + given the slow timeout",
         "slow": "seconds-long (button holds, OTA)",
+        "pairing_poison": "a refused bond-gated read that leaves macOS unable to re-pair — must run LAST",
+        "window": "needs the enrollment window (bonded admits bonds, hmac admits the secret); skips on open",
     }.items():
         config.addinivalue_line("markers", f"{name}: {desc}")
 
@@ -63,18 +65,43 @@ def pytest_configure(config: pytest.Config) -> None:
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    if not config.getoption("--destructive"):
-        skip = pytest.mark.skip(reason="wipes bonds — pass --destructive to run")
-        for item in items:
-            if "destructive" in item.keywords:
-                item.add_marker(skip)
-    # Smoke first (liveness), bond-wiping tests last (they tear down the shared bond); stable otherwise.
-    items.sort(key=lambda it: 0 if "smoke" in it.keywords else 2 if "destructive" in it.keywords else 1)
+    # Nothing is gated (bare test strip, clean slate each run) — these markers only order + size timeouts.
+    # Smoke first (liveness); destructive last (they tear the shared bond down); pairing-poison dead last
+    # (a refused read leaves macOS unable to re-pair, so nothing that pairs may follow).
+    def order(it: pytest.Item) -> int:
+        if "smoke" in it.keywords:
+            return 0
+        if "pairing_poison" in it.keywords:
+            return 3
+        return 2 if "destructive" in it.keywords else 1
+    items.sort(key=order)
     # Per-test timeout so nothing hangs forever — generous for the slow (reset/pair/reboot) tests.
     for item in items:
         if item.get_closest_marker("timeout") is None:
             slow = "slow" in item.keywords or "destructive" in item.keywords
             item.add_marker(pytest.mark.timeout(SLOW_TIMEOUT_S if slow else FAST_TIMEOUT_S))
+
+
+# ---- clean slate: every run starts factory-reset with no host bond ------------------------------
+
+async def _clean_slate(address: str) -> None:
+    """Wipe the strip to factory + drop any host bond, so a run can't false-pass on leftover state. The
+    host forget (macOS System Settings) runs only when a bond can exist — bonded mode, or a stale bond
+    that blocks the connect — so open/hmac runs touch no macOS UI."""
+    mode = await detect_mode(address)      # reads the open info char; no pairing in any mode
+    for attempt in (1, 2):
+        try:
+            async with connect(address) as s:
+                await factory_reset(s)     # strip → bonds=0, keys/config wiped, reboots
+            break
+        except Exception as e:             # noqa: BLE001
+            if attempt == 1 and hostbt.CAN_UNPAIR and bondstate._stale_bond(e):
+                await hostbt.forget(address)   # a stale host bond blocks the connect → clear it, retry
+                continue
+            raise
+    if hostbt.CAN_UNPAIR and mode == "bonded":
+        await hostbt.forget(address)       # the factory-reset just made the host's bond stale → clear it
+    bondstate.note_clean()                 # strip is unbonded now; skip the next has_bond (System Settings) check
 
 
 # ---- reporting: quiet dots on stdout, a live per-test log on disk --------------------------------
@@ -83,6 +110,9 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     global _report_file
     _report_file = session.config.rootpath / _REPORT
     _report_file.write_text("")   # fresh file each run
+    addr = session.config.getoption("--strip-addr")
+    if addr and not session.config.getoption("collectonly"):
+        asyncio.run(_clean_slate(addr))
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
@@ -130,6 +160,8 @@ async def _enforce_mode(request: pytest.FixtureRequest, detected_mode: str) -> N
     for m in MODES:
         if m in request.keywords and detected_mode != m:
             pytest.skip(f"firmware is {detected_mode}; test needs {m}")
+    if "window" in request.keywords and detected_mode == "open":
+        pytest.skip("open mode has no enrollment window (pairing/enroll live only in bonded + hmac)")
 
 
 @pytest_asyncio.fixture(autouse=True)
@@ -150,12 +182,26 @@ def strip_addr(request: pytest.FixtureRequest) -> str:
     return addr
 
 
+async def _enroll_signing(s) -> None:
+    """Enroll the suite's key and switch the strip to transparent signing, so the mode-agnostic control
+    tests write the same way they do on open/bonded (the transport signs). Re-enrolling is a fw no-op."""
+    await s.debug.open_window()
+    await s.enroll(SECRET)
+    await s.sync_counter()
+    s.secret = SECRET
+
+
 @pytest_asyncio.fixture
 async def strip(strip_addr: str, detected_mode: str):
-    """The workhorse: a connected strip ready for the build's mode. On bonded fw the link is
-    authenticated (bond minted once, then reused); on open/hmac it's a plain connect."""
+    """The workhorse: a connected strip ready to control for the build's mode. bonded → an authenticated
+    link (bond minted once, then reused); hmac → an enrolled link that signs writes transparently; open →
+    a plain connect."""
     if detected_mode == "bonded":
         async with ensure_paired(strip_addr) as s:
+            yield s
+    elif detected_mode == "hmac":
+        async with connect(strip_addr) as s:
+            await _enroll_signing(s)
             yield s
     else:
         async with connect(strip_addr) as s:

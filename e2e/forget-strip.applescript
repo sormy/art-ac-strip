@@ -32,13 +32,21 @@ on run argv
 	end if
 	if not my openBluetooth() then error "could not open System Settings > Bluetooth"
 	set forgotten to 0
-	tell application "System Events" to tell application process "System Settings"
-		set grp to my findRow(window 1, prefix)
-		if grp is not missing value and not checkOnly then
-			my forgetOne(grp, prefix)
-			set forgotten to 1
-		end if
-	end tell
+	set grp to missing value
+	-- Always quit System Settings, even when findRow/forgetOne aborts (a guard refusal) — a window left
+	-- open blocks the next connect with a stray pair dialog.
+	try
+		tell application "System Events" to tell application process "System Settings"
+			set grp to my findRow(window 1, prefix)
+			if grp is not missing value and not checkOnly then
+				my forgetOne(grp, prefix)
+				set forgotten to 1
+			end if
+		end tell
+	on error errMsg number errNum
+		tell application "System Settings" to quit
+		error errMsg number errNum
+	end try
 	tell application "System Settings" to quit -- we only opened it to read/forget the list
 	if checkOnly then
 		if grp is not missing value then return "bonded"

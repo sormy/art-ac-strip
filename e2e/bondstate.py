@@ -13,12 +13,15 @@ number of times and survives running in any order.
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+from contextlib import asynccontextmanager, suppress
 
 from bleak.exc import BleakError
 
 import hostbt
 from harness import connect, factory_reset
+
+BOND_VERIFY_S = 6.0   # a bond-gated read on a dead bond HANGS on macOS (it re-pairs) — bound it, don't wait 20s
 
 # Cached host-bond state so we don't re-open System Settings (the only dialog-free check) every test.
 # None = unknown (check live once); ensure_paired/ensure_unpaired keep it current, and a test that
@@ -32,14 +35,25 @@ def invalidate() -> None:
     _bonded = None
 
 
-def _stale_host_bond(exc: BaseException) -> bool:
-    # macOS: the strip factory-reset and dropped its half, but the host still holds the LTK.
-    return "peer removed pairing information" in str(exc).lower()
+def note_clean() -> None:
+    """Record that the strip was just wiped to unbonded (clean slate) — the next ensure_paired pairs
+    directly instead of the has_bond (System Settings) check."""
+    global _bonded
+    _bonded = False
+
+
+def _stale_bond(exc: BaseException) -> bool:
+    # The host lists a bond the strip no longer honours (a destructive test wiped the strip's half). The
+    # System Settings bond list can't tell — only a bond-gated op does, via one of these signatures.
+    m = str(exc).lower()
+    return ("peer removed pairing information" in m
+            or "insufficient authentication" in m
+            or "insufficient encryption" in m)
 
 
 async def _pair(address: str) -> None:
     async with connect(address) as s:
-        await hostbt.pair_in_window(s)
+        await hostbt.pair_in_window(s)   # retries the open-window + accept cycle internally
 
 
 @asynccontextmanager
@@ -55,9 +69,14 @@ async def ensure_paired(address: str):
         cm = connect(address)
         try:
             s = await cm.__aenter__()
-        except BleakError as e:
-            if attempt == 1 and _stale_host_bond(e):
-                await hostbt.forget(address)   # host lists a bond the strip dropped → clear + re-pair
+            # A bond-gated read proves the bond actually encrypts — the System Settings bond list can be stale.
+            # A dead bond either errors (insufficient-auth) or, worse, hangs while macOS silently re-pairs; bound it.
+            await asyncio.wait_for(s.read_status(), BOND_VERIFY_S)
+        except (BleakError, asyncio.TimeoutError):
+            with suppress(Exception):
+                await cm.__aexit__(None, None, None)
+            if attempt == 1:
+                await hostbt.forget(address)   # the bond doesn't encrypt → clear + re-pair
                 await _pair(address)
                 _bonded = True
                 continue
@@ -82,9 +101,10 @@ async def ensure_unpaired(address: str) -> None:
                 await factory_reset(s)
             break
         except BleakError as e:
-            if attempt == 1 and _stale_host_bond(e):
+            if attempt == 1 and _stale_bond(e):
                 await hostbt.forget(address)   # host lists a bond the strip already dropped → clear, retry
                 continue
             raise
-    await hostbt.forget(address)
+    if _bonded:   # only touch System Settings if a host bond might exist — open/hmac never bond
+        await hostbt.forget(address)
     _bonded = False

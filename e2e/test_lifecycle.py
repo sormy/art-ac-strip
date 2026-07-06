@@ -1,7 +1,8 @@
 """Extended: window lifecycle, LED resolution, and reboot persistence — all via the debug oracle.
 
-These need no pairing (the debug char is open), so they run in any mode. The window/LED behaviour is
-exactly where the pairing-window and armed-LED bugs lived.
+Driven through the open debug char, so no bond is needed. The enrollment window exists in bonded (admits
+bonds) and hmac (admits the enrolled secret) modes but NOT in open mode — window tests carry @window and
+skip on open. The window/LED behaviour is exactly where the pairing-window and armed-LED bugs lived.
 """
 
 import asyncio
@@ -13,12 +14,14 @@ from harness import FACTORY_HOLD_MS, PAIRING_HOLD_MS
 pytestmark = pytest.mark.extended
 
 
+@pytest.mark.window
 async def test_button_opens_window_and_breathes(strip):
     st = await strip.debug.open_window()
     assert st.window_open
     assert st.led == "BREATHE"
 
 
+@pytest.mark.window
 async def test_armed_pairing_led_streams_before_release(strip):
     """The live 'release now to pair' feedback must be observable while held (armed → BREATHE)."""
     await strip.debug.button(PAIRING_HOLD_MS)
@@ -39,6 +42,7 @@ async def test_factory_arm_blinks_slow_while_connected(strip):
     await strip.debug.wait(lambda s: s.led == "BLINK_SLOW", timeout=12.0)
 
 
+@pytest.mark.window
 async def test_window_closes_on_short_press(strip):
     await strip.debug.open_window()
     await strip.debug.button(200)   # a short press cancels the window (CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS)
@@ -46,6 +50,7 @@ async def test_window_closes_on_short_press(strip):
     assert st.window == "closed"
 
 
+@pytest.mark.window
 @pytest.mark.slow
 async def test_window_times_out(strip):
     """Left alone, the window auto-closes (built with a short window for CI, else this is a long wait)."""
@@ -60,7 +65,7 @@ async def test_bonds_survive_reboot(bonded_strip, strip_addr):
     before = bonded_strip.debug.latest.bonds
     assert before >= 1
     await bonded_strip.debug.reboot()
-    await asyncio.sleep(5.0)   # let it come back up and re-advertise
+    await asyncio.sleep(8.0)   # restart + CONFIG_APP_BOOT_DELAY_MS (debug: 5 s) + re-advertise, with margin
     from bleak import BleakClient
 
     from harness import Strip, find

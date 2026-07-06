@@ -29,8 +29,8 @@ async def test_reads_are_open(strip):
 
 
 async def test_unsigned_write_denied(strip):
-    with pytest.raises(BleakError):
-        await strip.write_ports(_ON0)   # bare command, no envelope → too short / unauthenticated
+    with pytest.raises(BleakError):   # bypass the transport's signing — a bare command has no envelope
+        await strip.client.write_gatt_char(proto.CHR_PORTS, _ON0, response=True)
 
 
 async def test_wrong_key_denied(strip):
@@ -64,7 +64,7 @@ async def test_replay_rejected(enrolled_strip):
 @pytest.mark.slow
 async def test_key_persists_and_counter_resyncs_across_reboot(enrolled_strip, strip_addr):
     await enrolled_strip.debug.reboot()
-    await asyncio.sleep(6.0)
+    await asyncio.sleep(8.0)   # restart + CONFIG_APP_BOOT_DELAY_MS (debug: 5 s) + re-advertise, with margin
     async with connect(strip_addr) as s2:
         await s2.sync_counter()                              # counter floor jumped — read + resume
         await s2.signed_ports(SECRET, _ON0)                 # same key still controls, no re-enroll

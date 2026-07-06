@@ -24,12 +24,14 @@ CHR_DEBUG = proto.CHR_DEBUG
 
 PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (10000)
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)
+REFUSED_READ_S = 5.0   # a read the strip must refuse: macOS turns the refusal into a re-pair hang, so bound it
 
 # Connection tuning for a marginal bench link — kept here, not sprinkled as literals.
 CONNECT_ATTEMPTS = 3          # retry connect+discover+subscribe as a unit; a weak link drops it mid-way
 CONNECT_TIMEOUT_S = 10.0      # per attempt — CoreBluetooth connect()/service-discovery hangs forever otherwise
 CONNECT_BACKOFF_S = 0.5       # linear backoff base between attempts (× attempt index)
 DEBUG_PRIME_TIMEOUT_S = 2.0   # best-effort wait for the on-subscribe push when the debug char isn't readable
+DEBUG_POLL_S = 1.0            # debug.wait() re-reads this often — a state-change notify can be dropped under load
 LIST_SCAN_S = 6.0             # passive-scan window for `make list`
 
 SECRET = bytes(range(1, 33))          # the suite's known 32-byte hmac key
@@ -91,14 +93,20 @@ class DebugChannel:
         return self.latest
 
     async def wait(self, pred, timeout: float = 10.0) -> State:
-        """Return the first state (current or future) that satisfies pred, else raise TimeoutError."""
+        """Return the first state (current or future) that satisfies pred, else raise TimeoutError.
+
+        Falls back to polling a read: a debug state-change notify can be dropped under load, so waiting on
+        the notify alone would hang until timeout even after the state already changed."""
 
         async def _spin() -> State:
             while True:
                 if self.latest is not None and pred(self.latest):
                     return self.latest
                 self._changed.clear()
-                await self._changed.wait()
+                try:
+                    await asyncio.wait_for(self._changed.wait(), DEBUG_POLL_S)
+                except asyncio.TimeoutError:
+                    await self.refresh()   # missed notify → read the current state
 
         return await asyncio.wait_for(_spin(), timeout)
 
@@ -172,6 +180,7 @@ class Strip:
         self._c = client
         self.debug = DebugChannel(client)
         self.counter = 0   # next replay counter to sign with (open+hmac-cmd)
+        self.secret: bytes | None = None   # set → ports/policy writes are HMAC-signed (open+hmac-cmd)
 
     async def start_logs(self) -> LogSink:
         sink = LogSink(self._c)
@@ -193,8 +202,17 @@ class Strip:
     async def read_policy(self) -> proto.PowerOnPolicy:
         return proto.decode_policy(bytes(await self._c.read_gatt_char(proto.CHR_POLICY)))
 
+    def _wrap(self, command: bytes) -> bytes:
+        """Sign a control command when a secret is enrolled (hmac mode); pass it through otherwise. So the
+        control/policy tests write the same way in every mode — the transport signs when the strip needs it."""
+        if self.secret is None:
+            return command
+        payload = proto.sign_command(self.secret, self.counter, command)
+        self.counter += 1
+        return payload
+
     async def write_ports(self, command: bytes) -> None:
-        await self._c.write_gatt_char(proto.CHR_PORTS, command, response=True)
+        await self._c.write_gatt_char(proto.CHR_PORTS, self._wrap(command), response=True)
 
     async def set_port(self, port: int, on: bool) -> None:
         await self.write_ports(proto.encode_set_port(port, on))
@@ -203,7 +221,7 @@ class Strip:
         await self.write_ports(proto.encode_set_mask(mask))
 
     async def write_policy(self, policy: proto.PowerOnPolicy) -> None:
-        await self._c.write_gatt_char(proto.CHR_POLICY, proto.encode_policy(policy), response=True)
+        await self._c.write_gatt_char(proto.CHR_POLICY, self._wrap(proto.encode_policy(policy)), response=True)
 
     async def subscribe_status(self, cb) -> None:
         def on(_s: object, data: bytearray) -> None:
@@ -260,10 +278,10 @@ async def connect(address: str, attempts: int = CONNECT_ATTEMPTS):
             await client.disconnect()
 
 
-async def reboot_and_read_status(strip: Strip, address: str, settle: float = 6.0) -> int:
+async def reboot_and_read_status(strip: Strip, address: str, settle: float = 8.0) -> int:
     """Power-cycle via the debug char, reconnect, and return the status mask the strip booted into."""
     await strip.debug.reboot()
-    await asyncio.sleep(settle)   # let it restart, apply power-on policy, and re-advertise
+    await asyncio.sleep(settle)   # restart + CONFIG_APP_BOOT_DELAY_MS (debug: 5 s) + re-advertise, with margin
     async with connect(address) as s2:
         return await s2.read_status()
 

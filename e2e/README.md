@@ -8,14 +8,15 @@ so the suite opens the pairing window and power-cycles with no finger on the but
 ## Prerequisites
 
 - Strip flashed with the **debug profile** (`CONFIG_APP_BLE_DEBUG=y`; `make flash`).
-- A host with a working BLE adapter. The `--destructive` tests pair a fresh client — see
+- A host with a working BLE adapter. On a bonded build the suite pairs a fresh client — see
   [Unattended pairing](#unattended-pairing) for the one-time setup (`brew install blueutil` on macOS).
 - `uv` installed. `uv run` (via `make`) creates the `.venv` on demand — no manual setup.
+- **A bare test strip, not a production one.** Every run starts by factory-resetting the strip and
+  clearing the host bond (clean slate), so all state is wiped each time.
 
 ## Unattended pairing & unpairing
 
-Only the `--destructive` tests mutate bonds — pairing a fresh client and forgetting the host bond.
-Everything else reuses an existing bond.
+On a bonded build the suite pairs a fresh client and forgets the host bond (once per run, then reused).
 
 **Linux (CI)** — a NoInputNoOutput BlueZ agent auto-accepts pairing; `bluetoothctl remove` forgets.
 Nothing to set up beyond `bluetoothctl`.
@@ -70,7 +71,7 @@ build — nothing to pass. No `STRIP_ADDR` → the suite skips (never fails blin
 | `extended`    | window lifecycle, LED resolution, policy, reboot persistence    |
 | `regression`  | one test per shipped bug — must never come back                 |
 | `bonded` / `hmac` / `open` | require the matching build; auto-skip otherwise    |
-| `destructive` | reboots or factory-resets the strip; needs `--destructive`      |
+| `destructive` | wipes bonds (factory reset / forget) — ordered last             |
 | `slow`        | seconds-long (button holds, OTA, window timeout)                |
 
 ## Notes

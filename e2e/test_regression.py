@@ -6,78 +6,93 @@ intent stays recorded so the check is real the day the environment can run it.
 """
 
 import asyncio
+import re
 
 import pytest
-from bleak import BleakClient
 from bleak.exc import BleakError
 
 import hostbt
 import wire as proto
-from harness import Strip, connect, find
+from harness import REFUSED_READ_S, connect
 
 pytestmark = pytest.mark.regression
 
+RECONNECT_SETTLE_S = 1.0   # pause between a drop and the reconnect — a back-to-back reconnect can hang connect
 
-# fd644b9 — a restored-CCCD SUBSCRIBE processed before CONNECT dropped the subscription, so ports
-# notifications were silently dead for the whole reconnected link (fixed: track-on-first-sight).
+
+# fd644b9 + bonded spec — a bonded reconnect must re-materialise the persisted CCCD server-side, with no
+# client re-subscribe, so notifications resume (the track-on-first-sight fix keeps that restore alive).
+# Subscribe (persist the CCCD), drop, reconnect WITHOUT re-subscribing ports, and confirm the strip logs
+# the restore. bleak rewrites the CCCD on every start_notify, so asserting the restore — not a fresh
+# subscribe — is the only way to actually exercise the spec path.
 @pytest.mark.bonded
-async def test_notify_alive_after_reconnect(bonded_strip, strip_addr):
-    device = await find(strip_addr)
-    async with BleakClient(device) as c:   # a second, bonded session — reconnect restores the link
-        s2 = Strip(c)
-        await s2.debug.start()
-        got: list[int] = []
-        ev = asyncio.Event()
-        await s2.subscribe_status(lambda m: (got.append(m), ev.set()))
+async def test_notify_alive_after_reconnect(strip_addr):
+    async with connect(strip_addr) as s:
+        await s.subscribe_status(lambda _m: None)   # persist the ports CCCD for this bond
         await asyncio.sleep(0.5)
-        await s2.set_port(0, True)
-        await asyncio.wait_for(ev.wait(), timeout=5.0)   # regressed: this never fired
-        assert got
+    await asyncio.sleep(RECONNECT_SETTLE_S)         # let the link fully drop + re-advertise before reconnecting
+    async with connect(strip_addr) as s:            # reconnect — do NOT re-subscribe ports
+        logs = await s.start_logs()
+        await logs.replay()
+        await asyncio.sleep(1.0)
+        after = logs.text[logs.text.rfind("enc_change") :]   # this reconnect onward
+        assert re.search(r"subscribe conn=\d+ .*notify=1.*reason=restore", after), \
+            "bonded reconnect did not restore a persisted subscription server-side"
 
 
 # df326b3 / store_write — the enrollment window closed on ANY bonded reconnect; it must close only on
-# a genuinely new bond, so a returning client leaves it open.
+# a genuinely new bond. Open the window, drop, then reconnect (a restore): the window must survive it,
+# breathing intact — the returning peer is not a new enrolment.
 @pytest.mark.bonded
-async def test_window_survives_a_returning_bonded_client(bonded_strip, strip_addr):
-    await bonded_strip.debug.open_window()
-    device = await find(strip_addr)
-    async with BleakClient(device) as c:   # an already-bonded peer reconnecting = a restore
-        s2 = Strip(c)
-        await s2.debug.start()
+async def test_window_survives_a_returning_bonded_client(strip_addr):
+    async with connect(strip_addr) as s:
+        await s.debug.open_window()
+        await asyncio.sleep(0.3)
+        assert s.debug.latest.window_open
+    await asyncio.sleep(RECONNECT_SETTLE_S)
+    async with connect(strip_addr) as s:      # a bonded reconnect = a restore, not a new bond
+        await s.read_info()                    # force encryption → the restore path
+        st = await s.debug.refresh()           # connect() already subscribed debug; just re-read
+        assert st and st.led == "BREATHE", "a bonded reconnect clobbered the armed LED"
+        assert st.window_open, "a bonded reconnect wrongly closed the window"
+        await s.debug.button(200)              # cancel the window we opened — don't leak it to later tests
+
+
+# fd644b9 (restore race) + the window-close family — a bonded reconnect must RESTORE (re-encrypt with the
+# stored LTK), not re-pair. GATT can't tell them apart; the firmware's log is the oracle. The backlog
+# survives the client drop, so read it on the fresh link: the most recent enc_change must be a restore.
+@pytest.mark.bonded
+async def test_reconnect_restores_does_not_repair(strip_addr):
+    async with connect(strip_addr) as s:
+        await s.read_info()                   # establish an encrypted, bonded link
+    await asyncio.sleep(RECONNECT_SETTLE_S)
+    async with connect(strip_addr) as s:      # reconnect
+        logs = await s.start_logs()
+        await logs.replay()                   # since-boot backlog includes this reconnect's enc_change
         await asyncio.sleep(1.0)
-        # The exact LED bug order: breathing first, THEN a connect event — it must not re-derive to SOLID.
-        assert bonded_strip.debug.latest.led == "BREATHE", "a mid-window connect clobbered the armed LED"
-    assert bonded_strip.debug.latest.window_open, "a restore wrongly closed the window"
-
-
-# fd644b9 (restore race) + the window-close family — a bonded reconnect must RESTORE (re-encrypt with
-# the stored LTK), not re-pair. GATT can't tell them apart (both give a working link), so this is only
-# assertable from the firmware's own log. This is the one bonded check that truly needs the logs char.
-@pytest.mark.bonded
-async def test_reconnect_restores_does_not_repair(bonded_strip, strip_addr):
-    logs = await bonded_strip.start_logs()   # watch all strip activity from the held bonded link
-    await asyncio.sleep(1.0)                  # let the pairing backlog replay drain
-    mark = logs.mark()
-    async with connect(strip_addr) as s2:     # a second bonded session = a reconnect
-        await s2.read_info()                  # force encryption on the new link
-        await logs.wait_since(mark, r"enc_change conn=\d+ bonded=1 ok \(restored\)", timeout=15)
-    logs.assert_never_since(mark, r"\(new bond\)")      # it restored — it did NOT re-pair
-    logs.assert_never_since(mark, r"store write failed")  # and nothing silently failed to persist
+        seen = re.findall(r"enc_change conn=\d+ bonded=1 ok \((restored|new bond)\)", logs.text)
+        assert seen, "no bonded enc_change in the backlog"
+        assert seen[-1] == "restored", f"a bonded reconnect re-paired instead of restoring: {seen[-1]!r}"
+        assert "store write failed" not in logs.text
 
 
 # store_entry_unchanged — NimBLE re-persists identical CCCD/CSFC entries on every bonded reconnect
 # (delete + rewrite, no same-value check), so each reconnect used to burn a flash write. The dedup must
 # skip them: a genuine descriptor write logs "descriptor persisted"; a restore of an unchanged one must
-# not. Establish subscriptions on the bond, mark, reconnect — no persist line may appear.
+# not. Subscribe (persist the CCCDs), reconnect, and check no persist line follows the restore.
 @pytest.mark.bonded
-async def test_reconnect_does_not_rewrite_unchanged_cccd(bonded_strip, strip_addr):
-    logs = await bonded_strip.start_logs()   # this subscribe writes the logs CCCD once (pre-mark)
-    await asyncio.sleep(1.0)                  # drain the pairing backlog
-    mark = logs.mark()
-    async with connect(strip_addr) as s2:     # bonded reconnect: restores CCCDs with identical values
-        await s2.read_info()                  # force encryption → the store re-syncs the restored entries
+async def test_reconnect_does_not_rewrite_unchanged_cccd(strip_addr):
+    async with connect(strip_addr) as s:
+        await s.subscribe_status(lambda _m: None)   # persist the ports + logs CCCDs
+        await s.start_logs()
+        await asyncio.sleep(1.0)
+    await asyncio.sleep(RECONNECT_SETTLE_S)
+    async with connect(strip_addr) as s:            # bonded reconnect: restores identical CCCDs
+        logs = await s.start_logs()
+        await logs.replay()
         await asyncio.sleep(1.5)
-    logs.assert_never_since(mark, r"descriptor persisted")   # all unchanged → deduped, zero flash writes
+        after = logs.text[logs.text.rfind("enc_change") :]   # this reconnect's restore onward
+        assert "descriptor persisted" not in after, "a bonded reconnect rewrote an unchanged descriptor"
 
 
 # 1d808bf — a full store pool made the key persist fail silently: paired live, stranger after reboot.
@@ -93,9 +108,13 @@ async def test_new_bond_increments_from_zero(clean_strip):
 # reads-require-bond — an unbonded peer (window shut) must get nothing, not just an unencrypted read.
 @pytest.mark.bonded
 @pytest.mark.destructive
+@pytest.mark.pairing_poison
 async def test_unbonded_read_denied(unbonded_strip):
-    with pytest.raises(BleakError):                       # window shut, no bond → insufficient-authentication
-        await unbonded_strip.client.read_gatt_char(proto.CHR_PORTS)
+    # No bond → the strip refuses the read. macOS turns that refusal into a re-pair attempt that hangs (window
+    # shut, so it never completes) rather than a clean error, so accept either — both mean "got nothing".
+    with pytest.raises((BleakError, asyncio.TimeoutError)):
+        await asyncio.wait_for(unbonded_strip.client.read_gatt_char(proto.CHR_PORTS), REFUSED_READ_S)
+    await hostbt.cancel_pairing_dialog()   # dismiss the dialog the read popped
 
 
 # OTA regressions (0663604 erase-storm, mid-flash safety) are NOT here — automating them needs a real
@@ -106,17 +125,25 @@ async def test_unbonded_read_denied(unbonded_strip):
 # fd644b9 (log framing) — truncated/over-long lines used to emit a NUL and drop their newline; the
 # drain used to cut chunks mid-line. Every streamed log line must be clean UTF-8, newline-framed.
 @pytest.mark.slow
-async def test_log_stream_is_clean_lines(strip):
-    chunks: list[bytes] = []
-    got = asyncio.Event()
+async def test_log_stream_is_clean_lines(strip_addr):
+    for attempt in range(2):
+        try:
+            async with connect(strip_addr) as s:
+                chunks: list[bytes] = []
+                got = asyncio.Event()
 
-    def on(_s: object, data: bytearray) -> None:
-        chunks.append(bytes(data))
-        got.set()
+                def on(_s: object, data: bytearray) -> None:
+                    chunks.append(bytes(data))
+                    got.set()
 
-    await strip.client.start_notify(proto.CHR_LOGS, on)
-    await strip.debug.button(200)   # generate some log traffic (a gesture)
-    await asyncio.wait_for(got.wait(), timeout=8.0)
-    blob = b"".join(chunks)
-    assert b"\x00" not in blob, "a NUL leaked into the log stream"
-    blob.decode("utf-8")           # must be valid UTF-8, not a mid-codepoint cut
+                await s.client.start_notify(proto.CHR_LOGS, on)
+                await s.debug.button(200)   # generate some log traffic (a gesture)
+                await asyncio.wait_for(got.wait(), timeout=8.0)
+                blob = b"".join(chunks)
+                assert b"\x00" not in blob, "a NUL leaked into the log stream"
+                blob.decode("utf-8")        # must be valid UTF-8, not a mid-codepoint cut
+            return
+        except BleakError:   # transient link drop — reconnect and retry
+            if attempt == 1:
+                raise
+            await asyncio.sleep(2.0)

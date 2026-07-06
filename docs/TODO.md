@@ -20,6 +20,58 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   timed hold can't produce); the **OTA** pusher (manual: real image + 2nd adapter); **HASS**
   idle-disconnect (needs a HASS instance — the suite is bleak-direct).
 
+## e2e gaps (found during the 3-mode validation, 2026-07-05)
+
+- [ ] **No mode runs from a guaranteed-clean bond slate.** The open run passed but likely *rode on
+  residual bond state* — flashing a new mode doesn't wipe the strip's NVS bonds, and the host bond is
+  only forgotten ad-hoc. A mode run can false-pass on leftover state. Add a per-mode clean-slate step
+  (factory-reset + host-forget) as a session-scoped precondition, and assert the strip booted `bonds=0`.
+- [ ] **open/hmac never assert "the strip refuses to bond".** The strip is SM-configured (pairable) in
+  *all* modes, yet no open/hmac test checks that a client cannot form a bond (`bonds` stays 0 even if a
+  central tries to pair). So a security regression that let an open/hmac strip bond would pass unnoticed
+  — exactly the hole that hid the macOS pairing behaviour. Add a test per non-bonded mode.
+- [ ] **Bonded workflow leaks into non-bonded modes via the fixtures.** `clean_strip`/`unbonded_strip`
+  → `ensure_unpaired` runs a macOS `forget` (System Settings *unpair*) unconditionally; in open/hmac
+  there is no bond, so it's meaningless and pops macOS UI mid-run. `has_bond`/`forget` should no-op (or
+  not be called) in non-bonded modes — make the bond-state helpers mode-aware.
+- [ ] **hmac reboot test hit the 30 s FAST timeout despite `@slow`.** `test_key_persists_and_counter_
+  resyncs_across_reboot` timed out at 30 s, not the 120 s SLOW cap — the conftest per-test `timeout`
+  marker may not be applied (or is overridden) for some tests. Audit the timeout-marker wiring.
+- [ ] **Rework test markers/names into a simpler taxonomy.** The current set (smoke/main/extended/
+  regression/bonded/hmac/open/destructive/slow/pairing_poison/window) is sprawling. Collapse to a small
+  set — e.g. `basic` (control/state/policy), `auth` (bond/hmac/enroll/window), `misc` — plus the mode
+  gates. Fewer, clearer buckets.
+- [ ] **Per-characteristic coverage: a read/write/notify test for every char, incl. `debug`.** Today
+  chars are exercised incidentally. Add a systematic test per characteristic covering each supported
+  operation (read / write / notify) in each mode, and explicit tests for the `debug` char itself (state
+  read/notify, button/reboot injection) — it's the oracle for everything else yet isn't tested directly.
+
+## macOS pairing dialog in hmac mode — RCA + fix (2026-07-05)
+
+- [x] **hmac mode returned `INSUFFICIENT_AUTHEN` (0x05) for a wrong key / shut enroll window — FIXED +
+  hardware-verified.** 0x05 is a *link-security* code: per the ATT spec a central that gets it
+  authenticates then retries, so macOS/BlueZ open the pairing dialog and the write hangs (~12 s, proven
+  with a wrong-key probe on the bench). But hmac never bonds — it authenticates by HMAC. Fix: a bad tag →
+  new `AUTH_FAILED` (0x80, ATT application-error range 0x80–0x9F — centrals never pair on it); a shut
+  enroll window → `WRITE_REQ_REJECTED` (0xFC). Bonded mode keeps 0x05 (there the pair *is* the intent).
+  Coordinated across firmware (`ble_proto.h`, `ble.c`), `docs/BLE.md`, cli (`_is_auth_refusal` recognises
+  0x80 → `NotAuthorized`, skips the counter-resync), hass README, and the e2e comments. Verified: the
+  wrong-key write now rejects in 0.06 s with no dialog.
+- [ ] **Fold bond-state detection into an auth-error probe.** Mode/bond detection could lean on the codes
+  above: a control-char read that comes back with an auth-related ATT error ⇒ the strip is bonded and we
+  are not bonded to it; a clean read ⇒ open/hmac. Simpler than the current per-char probing. **Caveat:**
+  on a *bonded* strip that read returns 0x05, which makes macOS/BlueZ pair (or hang — BlueZ #21), so the
+  probe is only clean where the stack surfaces 0x05 as an error rather than acting on it. Evaluate per
+  platform before folding; the hmac side (0x80) is always clean.
+- [ ] **hass: map `AUTH_FAILED` (0x80) → `ConfigEntryAuthFailed` (reauth prompt).** Today hass raises
+  reauth only for the *no-key* case (`device._signed`); a *wrong* key just surfaces a raw `BleakError`
+  after `MAX_ATTEMPTS` retries. Recognise the 0x80 rejection on a signed write and route it to the
+  existing reauth flow, so a bad key prompts for the right one instead of failing opaquely.
+- [ ] **Host-test the hmac ATT-code mapping.** `unwrap_signed`'s AUTH_FAILED/REJECTED mapping is only
+  exercised on hardware — the host test build (`tests/stubs/sdkconfig.h`) is bonded-only, so
+  `CONFIG_APP_BLE_HMAC_AUTH` paths never compile in unit tests. Add an hmac-config host target (or a
+  second build) so the wrong-key → 0x80 and enroll-window-closed → 0xFC returns are unit-covered.
+
 ## Bugs to check (live hardware)
 
 - [ ] **Rapid connect/cancel from the harness triggers a connect hang — trigger is the test; deeper
@@ -104,16 +156,17 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   without a re-pair** (2026-07-04). The definitive signal is a reconnect after an RPA rotation logging
   `enc_change bonded=1` with no fresh pairing. Caveat kept: a bonded **public** Mac re-pairing on
   reconnect is NOT an RPA problem — re-diagnose from the connect logs.
-- [ ] **REGRESSION (observed 2026-07-04): a fresh pairing after factory reset does NOT close the
-  window.** It stays breathing after a genuinely new bond. The window shuts only when `store_write`
-  persists a `sec` entry — `close_pairing_window("paired")` at `ble.c:1051-1054`, gated on
-  `s_bond_persisted`; on a post-reset fresh pair that persist isn't shutting it. Check: does the fresh
-  pair actually persist `OUR_SEC`/`PEER_SEC` (vs the client RESTORING with a kept LTK → no sec write →
-  no close), and is the persist skipped/failing? `test_new_bond_closes_pairing_window` covers the direct
-  persist→close, so the gap is in the real pairing/restore sequence it doesn't model. Also re-verify
-  closure under a concurrent connection (timeout / new bond / button) — no mis-close or leak.
-  Reproduced 2026-07-05 via the e2e pair path (`make bond`): a fresh Just-Works pair from macOS lands
-  `bonds=1` but the debug line stays `led=BREATHE window=open` — window never shuts on the new bond.
+- [x] **FIXED + hardware-verified 2026-07-05: a fresh pair did NOT close the window (stayed breathing).**
+  Root cause (by evidence, not the earlier guess): the `store_write` wrapper was **not installed at runtime**.
+  `ble_hs_pvcy`'s startup privacy setup calls `ble_store_config_init()` (gated on `BT_NIMBLE_STATIC_TO_DYNAMIC=y`,
+  a default-y *memory* option, not address privacy), which re-registers the default `store_write_cb` *after*
+  `ble_init` wrapped it — dropping our wrapper. So `s_bond_persisted` was never set, `enc_change` logged
+  `(restored)` on a genuine new bond, and the window only closed on the 60s timeout. Proof: serial showed
+  0× our `descriptor persisted` log while the default `NIMBLE_NVS` handler ran. Fix: (1) window-close moved to
+  the `ENC_CHANGE` handler gated on `fresh` (mainstream — persist runs before enc_event in `ble_sm_process_result`);
+  (2) the wrapper is (re)installed in `on_sync`, after the privacy clobber, and the store lifecycle lives there
+  once (no more double `ble_store_config_init`). Verified on hardware: `enc_change … (new bond)` →
+  `enrollment window closed (new bond)`, LED stops. Regression-guarded by `test_sync_reinstalls_store_wrapper`.
 - [?] **Pairing window no longer closes on a bonded reconnect — only a NEW bond closes it.** Root: a
   bonded peer re-pairing fires `REPEAT_PAIRING` (delete-peer + RETRY inside the window) → `PARING_COMPLETE
   status=0` → `close_pairing_window`, so an open window shut on any re-pair (LED jumped breathe→solid on a
@@ -158,6 +211,11 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   suppresses the paired delete, both live inside the wrapped cb). Keeps first-time/changed persists and
   GATT-mandated bonded-CCCD persistence (Core v3.G.3.3.3.3). Rejected alternative: not persisting
   CCCD/CSFC at all (3 lines, but spec-violating and breaks non-resubscribing clients across reboot).
+- [ ] **e2e: assert no excessive NVS churn.** `test_reconnect_does_not_rewrite_unchanged_cccd` covers a
+  single unchanged-CCCD reconnect; generalise it to a churn budget — subscribe to `logs`, drive N
+  reconnects (and a subscribe/read-initial cycle), count `NIMBLE_NVS: Persisting`/`Deleting` lines, and
+  fail if writes-per-reconnect exceeds a small constant. The `logs` char already streams the backend's
+  persist lines, so it's the oracle. Guards the dedup (and any future store change) against wear regressions.
 - [?] **FIXED (2026-07-03): track-on-first-sight.** `set_subscription` now tracks a not-yet-seen conn
   itself when `ble_gap_conn_find` confirms it's live (and `store_connection` is idempotent, so the
   late CONNECT re-uses the slot without clearing the subscription); a handle `conn_find` rejects is
@@ -423,6 +481,13 @@ the rest was pure split-machinery and is dropped.
   MAC bytes, see `device_id.c`) — so: Linux, match the exact name derived from the MAC; macOS, resolve the
   advertised name for the CoreBluetooth UUID via a scan and match/guard on that specific name (the forget
   row *and* the pair-dialog title both carry it). Prevents touching a second strip or a stranger's dialog.
+- [ ] **macOS pair accepter presses Return without focusing the dialog → the keystroke can land in
+  whatever window is active (types Enter into the user's editor/terminal).** `_MAC_CLICK` sends `key code
+  36`; the BluetoothUIServer alert is only *sometimes* the key window, so a mis-timed press leaks. Can't
+  `set frontmost` it (its AX is frozen while the modal is up — that was the whole hang saga). Options: a
+  pure-HID mouse click at the Connect button's screen coords (needs coords + Quartz/cliclick), or activate
+  the dialog via a non-AX path (`activate` Apple Event / `open -b com.apple.BluetoothUIServer`) before the
+  Return. Check whether `forget-strip` (which uses real button `click`s, not keystrokes) has the same leak.
 - [ ] **(Low priority) `open+hmac-conn` — connection-level (session) auth to lean the read/write protocol.**
   Naming: today's per-command mode is **`open+hmac-cmd`** (renamed 2026-07-04 across docs/strings/comments +
   `sdkconfig.openhmac-cmd`) and this session-auth mode will be **`open+hmac-conn`** — same `open+hmac-`

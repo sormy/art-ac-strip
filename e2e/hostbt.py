@@ -20,11 +20,15 @@ from pathlib import Path
 
 
 PAIR_TIMEOUT_S = 30.0     # auto-accept bonds in ~5s; 30 covers a slow dialog/handshake, then fails fast
+PAIR_IN_WINDOW_ATTEMPTS = 2   # a REPEAT_PAIRING / marginal-link pair drops now and then — re-open + retry
+PAIR_REOPEN_S = 2.0       # settle between attempts so macOS shows a fresh dialog
 CLICK_TIMEOUT_S = 2.5     # the Return keystroke returns at once; this only caps a wedged osascript
 ACCEPT_POLL_S = 0.4       # gap between polls while waiting for the dialog to appear
 ACCEPT_RETRY_S = 1.0      # back off after pressing Return so the bond confirms before a redundant re-press
 RUN_TIMEOUT_S = 20.0      # default subprocess cap
 FORGET_TIMEOUT_S = 30.0   # osascript drives System Settings — reveal + navigate + confirm (~5s typical)
+FORGET_ATTEMPTS = 4       # System Settings' SwiftUI tree races us mid-navigation → transient guard errors
+FORGET_RETRY_S = 1.5      # let System Settings settle before re-driving it
 CAN_UNPAIR = sys.platform.startswith("linux") or sys.platform == "darwin"
 _FORGET_SCRIPT = Path(__file__).with_name("forget-strip.applescript")
 
@@ -46,6 +50,27 @@ tell application "System Events"
   return "ok"
 end tell
 """
+
+# ESC = Cancel. A bond-gated read to an unbonded strip makes macOS pop a pairing dialog; dismiss it so it
+# doesn't linger and get wrongly Return-accepted by a later pair.
+_MAC_ESC = r"""
+tell application "System Events"
+  if not UI elements enabled then return "no-accessibility"
+  key code 53
+  return "ok"
+end tell
+"""
+
+
+async def cancel_pairing_dialog() -> None:
+    """Dismiss any macOS pairing dialog left up by a bond-gated read. No-op elsewhere or if none is showing."""
+    if sys.platform != "darwin":
+        return
+    rc, _ = await _run("pgrep", "-x", "BluetoothUIServer", timeout=RUN_TIMEOUT_S)
+    if rc != 0:
+        return
+    with contextlib.suppress(asyncio.TimeoutError):
+        await _run("osascript", "-e", _MAC_ESC, timeout=CLICK_TIMEOUT_S)
 
 
 def _tty_notice(msg: str) -> None:
@@ -112,10 +137,17 @@ async def forget(address: str) -> None:
         await _run(_require("bluetoothctl"), "remove", address.upper())
         return
     if sys.platform == "darwin":
-        rc, out = await _run(_require("osascript"), str(_FORGET_SCRIPT), timeout=FORGET_TIMEOUT_S)
-        if rc != 0:
-            raise HostBtError(f"macOS forget failed: {out.strip()}")
-        return
+        # The forget drives System Settings, whose SwiftUI tree races us mid-navigation (a row found before
+        # its ⓘ button renders, a stale info sheet) → a transient guard error. Re-running from scratch clears
+        # it, and "no strip listed" already returns success (nothing to forget), so retries are idempotent.
+        last = ""
+        for attempt in range(FORGET_ATTEMPTS):
+            rc, out = await _run(_require("osascript"), str(_FORGET_SCRIPT), timeout=FORGET_TIMEOUT_S)
+            if rc == 0:
+                return
+            last = out.strip()
+            await asyncio.sleep(FORGET_RETRY_S)
+        raise HostBtError(f"macOS forget failed after {FORGET_ATTEMPTS} tries: {last}")
     raise HostBtError(f"no scriptable BLE unpair on {sys.platform}")
 
 
@@ -144,19 +176,6 @@ async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
     appears during this loop; a background accepter presses Return on macOS, a NoInputNoOutput agent on
     Linux — either way unattended.
     """
-    st = await strip.debug.open_window()
-    if not st.window_open:
-        raise HostBtError("window did not open")
-
-    accepter: asyncio.Task | None = None
-    if sys.platform.startswith("linux"):
-        try:
-            await strip.client.pair()   # completes via the registered NoInputNoOutput agent
-        except Exception:               # noqa: BLE001 — the read below is the real check
-            pass
-    elif sys.platform == "darwin":
-        accepter = asyncio.create_task(_mac_accept_pairing())   # auto-accepts; prompts only if Accessibility is off
-
     async def _await_bond() -> None:
         while True:
             try:
@@ -165,15 +184,32 @@ async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
             except Exception:            # noqa: BLE001 — retry while the OS pairs
                 await asyncio.sleep(0.5)
 
-    try:
-        await asyncio.wait_for(_await_bond(), timeout)
-    except asyncio.TimeoutError as e:
-        raise HostBtError(f"did not bond within {timeout:.0f}s — was the Pair dialog clicked? window open?") from e
-    finally:
-        if accepter is not None:
-            accepter.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
-                await accepter
-    st = await strip.debug.refresh()   # latest may predate the bond — read it fresh
-    if st is None or st.bonds < 1:
-        raise HostBtError("bonded read succeeded but strip reports 0 bonds")
+    last = "no attempt"
+    for attempt in range(PAIR_IN_WINDOW_ATTEMPTS):
+        st = await strip.debug.open_window()
+        if not st.window_open:
+            raise HostBtError("window did not open")
+        accepter: asyncio.Task | None = None
+        if sys.platform.startswith("linux"):
+            try:
+                await strip.client.pair()   # completes via the registered NoInputNoOutput agent
+            except Exception:               # noqa: BLE001 — the read below is the real check
+                pass
+        elif sys.platform == "darwin":
+            accepter = asyncio.create_task(_mac_accept_pairing())   # auto-accepts; prompts if Accessibility off
+        try:
+            await asyncio.wait_for(_await_bond(), timeout)
+            st = await strip.debug.refresh()   # latest may predate the bond — read it fresh
+            if st is None or st.bonds < 1:
+                raise HostBtError("bonded read succeeded but strip reports 0 bonds")
+            return
+        except (asyncio.TimeoutError, HostBtError) as e:
+            last = str(e) or type(e).__name__
+        finally:
+            if accepter is not None:
+                accepter.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await accepter
+        await cancel_pairing_dialog()   # clear a stuck dialog, then let macOS reset before a fresh attempt
+        await asyncio.sleep(PAIR_REOPEN_S)
+    raise HostBtError(f"did not bond after {PAIR_IN_WINDOW_ATTEMPTS} tries — last: {last}")
