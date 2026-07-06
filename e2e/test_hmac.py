@@ -11,7 +11,7 @@ import pytest
 from bleak.exc import BleakError
 
 import wire as proto
-from harness import SECRET, SECRET_B, connect
+from harness import REBOOT_SETTLE_S, SECRET, SECRET_B, connect
 
 pytestmark = pytest.mark.hmac
 
@@ -64,7 +64,7 @@ async def test_replay_rejected(enrolled_strip):
 @pytest.mark.slow
 async def test_key_persists_and_counter_resyncs_across_reboot(enrolled_strip, strip_addr):
     await enrolled_strip.debug.reboot()
-    await asyncio.sleep(8.0)   # restart + CONFIG_APP_BOOT_DELAY_MS (debug: 5 s) + re-advertise, with margin
+    await asyncio.sleep(REBOOT_SETTLE_S)
     async with connect(strip_addr) as s2:
         await s2.sync_counter()                              # counter floor jumped — read + resume
         await s2.signed_ports(SECRET, _ON0)                 # same key still controls, no re-enroll

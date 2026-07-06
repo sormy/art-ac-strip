@@ -5,7 +5,7 @@ import asyncio
 import pytest
 from bleak.exc import BleakError
 
-from harness import connect
+from harness import REBOOT_SETTLE_S, connect
 
 pytestmark = pytest.mark.extended
 
@@ -14,7 +14,7 @@ pytestmark = pytest.mark.extended
 async def test_replay_delivers_since_boot(strip_addr):
     async with connect(strip_addr) as s:
         await s.debug.reboot()
-    await asyncio.sleep(9.0)   # restart + CONFIG_APP_BOOT_DELAY_MS (debug: 5 s) + re-advertise, with margin
+    await asyncio.sleep(REBOOT_SETTLE_S)
     for attempt in range(2):
         try:
             async with connect(strip_addr) as s:

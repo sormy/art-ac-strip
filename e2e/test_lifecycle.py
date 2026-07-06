@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 
-from harness import FACTORY_HOLD_MS, PAIRING_HOLD_MS
+from harness import FACTORY_HOLD_MS, PAIRING_HOLD_MS, REBOOT_SETTLE_S
 
 pytestmark = pytest.mark.extended
 
@@ -65,7 +65,7 @@ async def test_bonds_survive_reboot(bonded_strip, strip_addr):
     before = bonded_strip.debug.latest.bonds
     assert before >= 1
     await bonded_strip.debug.reboot()
-    await asyncio.sleep(8.0)   # restart + CONFIG_APP_BOOT_DELAY_MS (debug: 5 s) + re-advertise, with margin
+    await asyncio.sleep(REBOOT_SETTLE_S)
     from bleak import BleakClient
 
     from harness import Strip, find

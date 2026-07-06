@@ -12,9 +12,10 @@ CONFIG_APP_BLE_LOGS=y
 # Test backdoor char (state notify + button/reboot injection) — debug only, never release.
 CONFIG_APP_BLE_DEBUG=y
 
-# Custom knob (Kconfig.projbuild): hold app_main 5 s so monitor can attach.
-CONFIG_APP_BOOT_DELAY_MS=5000
-# the 5 s boot delay above would trip the default 5 s task WDT
+# Boot delay off: the e2e suite reboots ~14x per run and would pay it each time. Raise it (e.g. 5000) so
+# `idf.py monitor` opened after `flash` catches boot logs when debugging boot — then keep the WDT off below.
+CONFIG_APP_BOOT_DELAY_MS=0
+# Task WDT off: a JTAG halt at a breakpoint (or a raised boot delay) would otherwise trip the 5 s WDT.
 CONFIG_ESP_TASK_WDT_INIT=n
 
 # Halt + wait for gdb instead of print-reboot, so register state survives panic.

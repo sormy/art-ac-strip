@@ -25,6 +25,8 @@ CHR_DEBUG = proto.CHR_DEBUG
 PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (10000)
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)
 REFUSED_READ_S = 5.0   # a read the strip must refuse: macOS turns the refusal into a re-pair hang, so bound it
+REBOOT_SETTLE_S = 2.0   # wait after a reboot before reconnecting — the strip re-advertises in ~1 s with
+                        # boot delay 0; connect() retries absorb any variance beyond this
 
 # Connection tuning for a marginal bench link — kept here, not sprinkled as literals.
 CONNECT_ATTEMPTS = 3          # retry connect+discover+subscribe as a unit; a weak link drops it mid-way
@@ -285,15 +287,15 @@ async def connect(address: str, attempts: int = CONNECT_ATTEMPTS):
             await client.disconnect()
 
 
-async def reboot_and_read_status(strip: Strip, address: str, settle: float = 8.0) -> int:
+async def reboot_and_read_status(strip: Strip, address: str, settle: float = REBOOT_SETTLE_S) -> int:
     """Power-cycle via the debug char, reconnect, and return the status mask the strip booted into."""
     await strip.debug.reboot()
-    await asyncio.sleep(settle)   # restart + CONFIG_APP_BOOT_DELAY_MS (debug: 5 s) + re-advertise, with margin
+    await asyncio.sleep(settle)
     async with connect(address) as s2:
         return await s2.read_status()
 
 
-async def factory_reset(strip: Strip, settle: float = 8.0) -> None:
+async def factory_reset(strip: Strip, settle: float = REBOOT_SETTLE_S) -> None:
     """Wipe all bonds + config via the debug `factory` command (immediate, no button hold), then wait out
     the reboot. The old link dies on reboot — the caller reconnects. Guarantees a bonds=0 slate for count
     assertions (a stale strip-side bond turns a re-pair into delete+re-add, not an increment)."""

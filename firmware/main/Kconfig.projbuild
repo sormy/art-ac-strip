@@ -16,8 +16,8 @@ config APP_BOOT_DELAY_MS
     default 0
     help
         Sleep this long at the start of app_main before LED/log activity, so
-        `idf.py monitor` opened after `flash` still catches boot logs.
-        Set 5000 in debug, 0 in release.
+        `idf.py monitor` opened after `flash` still catches boot logs. Off (0)
+        everywhere by default; raise it (e.g. 5000) when debugging boot.
 
 config APP_LED_ENABLE
     bool "Drive the status LED"

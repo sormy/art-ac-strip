@@ -11,7 +11,7 @@ import pytest
 from bleak.exc import BleakError
 
 import hostbt
-from harness import FACTORY_HOLD_MS, REFUSED_READ_S, connect
+from harness import FACTORY_HOLD_MS, REBOOT_SETTLE_S, REFUSED_READ_S, connect
 
 pytestmark = [pytest.mark.bonded, pytest.mark.destructive]
 
@@ -29,7 +29,7 @@ async def test_factory_reset_forgets_bonds(bonded_strip, strip_addr):
     """A factory-length hold wipes bonds; a returning client is a stranger again."""
     assert bonded_strip.debug.latest.bonds >= 1
     await bonded_strip.debug.button(FACTORY_HOLD_MS)      # ~10.5 s hold → BTN_FACTORY → reset + reboot
-    await asyncio.sleep(14.0)                             # hold plays out + reboot
+    await asyncio.sleep(FACTORY_HOLD_MS / 1000 + REBOOT_SETTLE_S)   # hold plays out, then reboot
     await hostbt.forget(strip_addr)                       # strip wiped its half; drop the host's stale half
     async with connect(strip_addr) as s2:                 # else macOS reconnect fails "Peer removed pairing information"
         assert s2.debug.latest.bonds == 0                 # wiped (the real check — via the open debug char)

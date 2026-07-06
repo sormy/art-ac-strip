@@ -95,9 +95,13 @@ reconnects + real button-gesture holds ~27%.
   *and* BLE dropped, needed a physical replug); a 50 ms `esp_timer` one-shot runs it on the esp_timer
   task, like a button hold runs on the button task. Full payoff needs #2: each fast reset is still 8s, 5s
   of which is the boot delay.
-- [ ] **`CONFIG_APP_BOOT_DELAY_MS=0` in an e2e build (~12%).** The 5s debug boot delay exists only so
-  `idf.py monitor` catches boot logs; e2e pays it on every reboot (~14×). Put it in a `sdkconfig.e2e`
-  overlay, not the shared debug profile.
+- [x] **`CONFIG_APP_BOOT_DELAY_MS=0` — DONE 2026-07-06, measured ~17% (62–68s), beat the ~12% estimate.**
+  Set in the shared debug profile (not a separate overlay — simplest, reversible with one line; a dev
+  raises it back to 5000 to catch boot logs). On its own it saves nothing — the tests slept a fixed 8s
+  after each reboot regardless — so the payoff came from also cutting the settle to `REBOOT_SETTLE_S=2.0`
+  (one named constant, replacing the scattered `sleep(8/9/14)`); `connect()`'s retries absorb variance.
+  The WDT-init stays off (JTAG halts, not the boot delay, are its standing reason now). 34 passed, no
+  connect-timeout flakes at 2s.
 - [ ] **Short pairing window in the e2e build (~12%).** `CONFIG_APP_BLE_PAIRING_WINDOW_SEC=10` (the min)
   so `test_window_times_out` stops sitting out the full 60s (62s → ~12s). The test comment already claims
   a short CI window, but no profile sets one — same `sdkconfig.e2e` overlay.

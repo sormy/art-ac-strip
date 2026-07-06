@@ -11,7 +11,7 @@ import pytest
 from bleak.exc import BleakError
 
 import wire as proto
-from harness import connect, reboot_and_read_status
+from harness import REBOOT_SETTLE_S, connect, reboot_and_read_status
 
 pytestmark = pytest.mark.extended
 
@@ -41,7 +41,7 @@ async def test_policy_persists_across_reboot(strip, strip_addr):
     want = _policy(n, _P.ON, [_P.LAST] * n)
     await strip.write_policy(want)
     await strip.debug.reboot()
-    await asyncio.sleep(8.0)   # restart + CONFIG_APP_BOOT_DELAY_MS (debug: 5 s) + re-advertise, with margin
+    await asyncio.sleep(REBOOT_SETTLE_S)
     async with connect(strip_addr) as s2:
         assert await s2.read_policy() == want
 
