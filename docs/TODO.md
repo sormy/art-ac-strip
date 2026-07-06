@@ -72,6 +72,42 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Covera
   `CONFIG_APP_BLE_HMAC_AUTH` paths never compile in unit tests. Add an hmac-config host target (or a
   second build) so the wrong-key → 0x80 and enroll-window-closed → 0xFC returns are unit-covered.
 
+## e2e runtime — where the ~7 min goes, and how to ~halve it (measured 2026-07-06)
+
+Bonded run, 34 tests: 399s pytest + ~21s session clean-slate (~7 min). `pytest --durations=0`: setup
+126s (connects + pairing + destructive factory-resets), call 273s. Buckets as a share of the ~420s wall
+clock; fixes highest-impact first. #1–#4 project ~420s → ~180s (~55% cut), no coverage lost — each is a
+test-build knob or a faster path to the same state. Don't sum the percentages: #1/#2/#4 all touch
+reboots and overlap; the ~180s already nets it out.
+
+Buckets: factory-reset+forget in destructive setups & clean-slate ~31%; reboot-and-wait persistence
+tests ~27%; `test_window_times_out` waiting out the full window ~15%; per-test connects + regression
+reconnects + real button-gesture holds ~27%.
+
+- [ ] **Fast debug factory-reset (~21%, biggest single win).** Every destructive setup wipes bonds with a
+  10.5s button-hold (`FACTORY_HOLD_MS`) + slow reboot — `test_new_bond` setup 36s, `test_window_shuts`
+  23s, `test_unbonded_read` 19s, `test_factory_reset` call 29s, + clean-slate. Add a `factory` command to
+  the debug char (immediate wipe + reboot); `_clean_slate`/`factory_reset()`/the destructive fixtures use
+  it. Keep the button-hold path only where the *gesture* is under test (`test_factory_arm_blinks_slow`,
+  and `test_factory_reset_forgets_bonds` if it asserts the button trigger).
+- [ ] **`CONFIG_APP_BOOT_DELAY_MS=0` in an e2e build (~12%).** The 5s debug boot delay exists only so
+  `idf.py monitor` catches boot logs; e2e pays it on every reboot (~14×). Put it in a `sdkconfig.e2e`
+  overlay, not the shared debug profile.
+- [ ] **Short pairing window in the e2e build (~12%).** `CONFIG_APP_BLE_PAIRING_WINDOW_SEC=10` (the min)
+  so `test_window_times_out` stops sitting out the full 60s (62s → ~12s). The test comment already claims
+  a short CI window, but no profile sets one — same `sdkconfig.e2e` overlay.
+- [ ] **Poll-for-ready instead of fixed post-reboot sleeps (~10%, overlaps the boot delay).** The 8–14s
+  `asyncio.sleep()` after each reboot is worst-case padding — replace with a reconnect-until-advertises
+  loop (the connect retry already exists). `test_replay_delivers_since_boot` (46s, anomalous: reboot + a
+  10s `wait_since` + connect retries) is the worst offender; profile it while here.
+- [ ] **(Held — design tension) Per-test fresh connect (~27%, the bucket left after the above).** ~34
+  connects + regression reconnects. README says function-scoped is deliberate (it tests connection
+  races), so only pure read/control tests (control, policy round-trip, smoke) could safely share a link.
+  Revisit only if sub-3-min still isn't enough.
+
+Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` with a per-mode overlay
+(open/hmac) needs a semicolon list or a second knob.
+
 ## Bugs to check (live hardware)
 
 - [ ] **Rapid connect/cancel from the harness triggers a connect hang — trigger is the test; deeper
