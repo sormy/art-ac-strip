@@ -120,6 +120,18 @@ reconnects + real button-gesture holds ~27%.
 Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` with a per-mode overlay
 (open/hmac) needs a semicolon list or a second knob.
 
+## `logs` replay disconnects the link on a fresh boot (found 2026-07-06 via profiling)
+
+- [ ] **The since-boot backlog `replay()` drops the link on the first post-reboot connect.** Reproduced:
+  reconnect + `start_notify(logs)` both succeed, then the replay write (`\x00` to `CHR_LOGS`) →
+  `BleakError: disconnected`. `test_replay_delivers_since_boot` survives only on its 2nd attempt, costing
+  ~30s (its whole 37s call time) — the single biggest reducible item in the run, and pre-existing (46s at
+  the original baseline). Likely the full debug-level boot backlog (up to the 32 KB ring) floods notifies
+  faster than mbufs free → the firmware's notify path fails and the link drops (matches the known
+  `notify: mbuf alloc failed`). Fix in firmware: pace the replay drain (yield between chunks / respect
+  buffer availability) or cap the replayed volume; the harness retry then becomes unnecessary. Fixing it
+  both reclaims ~30s and hardens the `logs` feature.
+
 ## Bugs to check (live hardware)
 
 - [ ] **Rapid connect/cancel from the harness triggers a connect hang — trigger is the test; deeper
