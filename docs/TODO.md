@@ -84,12 +84,17 @@ Buckets: factory-reset+forget in destructive setups & clean-slate ~31%; reboot-a
 tests ~27%; `test_window_times_out` waiting out the full window ~15%; per-test connects + regression
 reconnects + real button-gesture holds ~27%.
 
-- [ ] **Fast debug factory-reset (~21%, biggest single win).** Every destructive setup wipes bonds with a
-  10.5s button-hold (`FACTORY_HOLD_MS`) + slow reboot — `test_new_bond` setup 36s, `test_window_shuts`
-  23s, `test_unbonded_read` 19s, `test_factory_reset` call 29s, + clean-slate. Add a `factory` command to
-  the debug char (immediate wipe + reboot); `_clean_slate`/`factory_reset()`/the destructive fixtures use
-  it. Keep the button-hold path only where the *gesture* is under test (`test_factory_arm_blinks_slow`,
-  and `test_factory_reset_forgets_bonds` if it asserts the button trigger).
+- [x] **Fast debug factory-reset — DONE 2026-07-06, measured ~6% (26s), not the estimated ~21%.** A
+  `factory` command on the debug char wipes NVS + reboots at once; `_clean_slate`/`factory_reset()`/the
+  destructive fixtures use it, while the two gesture-asserting tests (`test_factory_arm_blinks_slow`,
+  `test_factory_reset_forgets_bonds`) keep the real 10.5s hold. Setups dropped `test_new_bond` 36→27s,
+  `test_window_shuts` 23→17s, `test_unbonded_read` 19→10s (34 passed, hardware-verified). The estimate was
+  high: the old button-hold *overlapped* the reboot settle (not additive), and two resets keep the slow
+  path on purpose. **Must defer the wipe off the host task** — a first cut that called
+  `config_factory_reset()` (→`nvs_flash_erase`) synchronously in the GATT callback wedged the strip (USB
+  *and* BLE dropped, needed a physical replug); a 50 ms `esp_timer` one-shot runs it on the esp_timer
+  task, like a button hold runs on the button task. Full payoff needs #2: each fast reset is still 8s, 5s
+  of which is the boot delay.
 - [ ] **`CONFIG_APP_BOOT_DELAY_MS=0` in an e2e build (~12%).** The 5s debug boot delay exists only so
   `idf.py monitor` catches boot logs; e2e pays it on every reboot (~14×). Put it in a `sdkconfig.e2e`
   overlay, not the shared debug profile.

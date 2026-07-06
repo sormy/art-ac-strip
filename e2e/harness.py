@@ -124,6 +124,13 @@ class DebugChannel:
         except Exception:  # noqa: BLE001 — the disconnect races the ACK; that IS the reboot
             pass
 
+    async def factory(self) -> None:
+        """Wipe bonds + config and reboot at once — same result as a factory button hold, no 10.5 s wait."""
+        try:
+            await self._c.write_gatt_char(CHR_DEBUG, b"factory", response=True)
+        except Exception:  # noqa: BLE001 — the disconnect races the ACK; that IS the reset+reboot
+            pass
+
     async def open_window(self) -> State:
         """Inject a pairing-length hold and confirm the enrollment window opened."""
         await self.button(PAIRING_HOLD_MS)
@@ -286,13 +293,11 @@ async def reboot_and_read_status(strip: Strip, address: str, settle: float = 8.0
         return await s2.read_status()
 
 
-async def factory_reset(strip: Strip, settle: float = 14.0) -> None:
-    """Wipe all bonds + config with a factory-length button hold, then wait out the hold + reboot.
-
-    The old link dies when it reboots — the caller reconnects. Guarantees a bonds=0 slate for count
-    assertions (a stale strip-side bond turns a re-pair into delete+re-add, not an increment).
-    """
-    await strip.debug.button(FACTORY_HOLD_MS)   # plays out over real time → BTN_FACTORY → reset + reboot
+async def factory_reset(strip: Strip, settle: float = 8.0) -> None:
+    """Wipe all bonds + config via the debug `factory` command (immediate, no button hold), then wait out
+    the reboot. The old link dies on reboot — the caller reconnects. Guarantees a bonds=0 slate for count
+    assertions (a stale strip-side bond turns a re-pair into delete+re-add, not an increment)."""
+    await strip.debug.factory()
     await asyncio.sleep(settle)
 
 

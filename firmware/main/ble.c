@@ -28,6 +28,7 @@ extern void ble_store_config_init(void);
 #include "auth.h"
 #include "ble_proto.h"
 #include "button.h"
+#include "config.h"
 #include "debug_log.h"
 #include "device_id.h"
 #include "led.h"
@@ -326,6 +327,15 @@ static void debug_on_led_change(led_pattern_t p) {
     debug_notify_state();
 }
 
+// The wipe must run off the host task — erasing NVS from inside the GATT write callback (where the bond
+// store lives) wedges the stack. A short one-shot lands it on the esp_timer task, like a button factory
+// hold runs on the button task.
+static void factory_timeout(void *arg) {
+    (void)arg;
+    if (config_factory_reset() != ESP_OK) ESP_LOGE(TAG, "factory reset failed");
+    esp_restart();
+}
+
 static int debug_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ch; (void)ah; (void)arg;
     if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {   // read the current state line — a reliable prime,
@@ -341,6 +351,14 @@ static int debug_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *c
     if (strcmp(cmd, "reboot") == 0) {
         ESP_LOGW(TAG, "debug: reboot");
         esp_restart();
+        return 0;
+    }
+    if (strcmp(cmd, "factory") == 0) {   // same wipe+reboot as a BTN_FACTORY hold, minus the 10 s gesture
+        ESP_LOGW(TAG, "debug: factory reset");
+        static esp_timer_handle_t t;
+        const esp_timer_create_args_t a = { .callback = factory_timeout, .name = "factory" };
+        if (!t && esp_timer_create(&a, &t) != ESP_OK) return BLE_ATT_ERR_INSUFFICIENT_RES;
+        esp_timer_start_once(t, 50000);   // 50 ms: let the write response go out, then wipe+reboot off-task
         return 0;
     }
     if (strncmp(cmd, "button ", 7) == 0) {

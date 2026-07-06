@@ -42,4 +42,8 @@ esp_err_t config_set_system_policy(port_power_on_policy_t policy) {
     return 0;
 }
 
-esp_err_t config_factory_reset(void) { return 0; }
+int g_fake_config_factory_reset_calls = 0;
+esp_err_t config_factory_reset(void) {
+    g_fake_config_factory_reset_calls++;
+    return 0;
+}

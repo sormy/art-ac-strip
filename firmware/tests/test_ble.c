@@ -83,6 +83,7 @@ extern uint32_t g_fake_ota_last_total;
 extern size_t   g_fake_ota_last_write_len;
 extern ota_result_t g_fake_ota_begin_ret, g_fake_ota_write_ret, g_fake_ota_end_ret;
 extern int g_stub_esp_restart_calls;
+extern int g_fake_config_factory_reset_calls;
 
 enum { SVC_DIS = 0, SVC_CUSTOM = 1 };
 enum { CHR_DIS_SERIAL = 0, CHR_DIS_FW_REV = 1 };
@@ -174,6 +175,7 @@ static void reset_world(void) {
     g_fake_ota_last_total = 0;
     g_fake_ota_last_write_len = 0;
     g_stub_esp_restart_calls = 0;
+    g_fake_config_factory_reset_calls = 0;
     g_fake_button_inject_calls = 0;
     g_fake_button_inject_ms = 0;
     ble_hs_cfg.store_write_cb = NULL;   // so ble_init re-inits the bond store each test
@@ -607,6 +609,16 @@ static void test_debug_write_reboot_restarts(void) {
     reset_world();
     TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "reboot", 6, NULL), 0);
     TT_ASSERT_EQ(g_stub_esp_restart_calls, 1);
+}
+
+static void test_debug_write_factory_wipes_and_restarts(void) {
+    reset_world();
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "factory", 7, NULL), 0);
+    TT_ASSERT_EQ(g_fake_config_factory_reset_calls, 0);   // deferred off the host task, not wiped in the callback
+    TT_ASSERT(g_stub_esp_timer_cb != NULL);
+    g_stub_esp_timer_cb(g_stub_esp_timer_arg);            // fire the one-shot (runs on the esp_timer task)
+    TT_ASSERT_EQ(g_fake_config_factory_reset_calls, 1);   // NVS (config + bonds) wiped
+    TT_ASSERT_EQ(g_stub_esp_restart_calls, 1);            // then reboot
 }
 
 static void test_debug_write_garbage_rejected(void) {
@@ -1217,6 +1229,7 @@ TT_MAIN(
     TT_RUN(test_debug_read_returns_state);
     TT_RUN(test_debug_write_button_injects_hold);
     TT_RUN(test_debug_write_reboot_restarts);
+    TT_RUN(test_debug_write_factory_wipes_and_restarts);
     TT_RUN(test_debug_write_garbage_rejected);
     TT_RUN(test_subscribe_before_connect_still_notifies);
     TT_RUN(test_unbonded_subscribe_gets_no_notify);

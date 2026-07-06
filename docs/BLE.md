@@ -338,11 +338,13 @@ A verb and its args, space-separated:
 | ------------- | ----------------------------------------------- |
 | `button <ms>` | inject an `<ms>`-ms hold via the real gesture SM |
 | `reboot`      | `esp_restart()` — imitate a power cycle         |
+| `factory`     | wipe NVS (config + bonds) and reboot, at once   |
 
 ```
 button 1000    # hold 1 s  → opens the pairing window (if ≥ pairing threshold)
 button 60000   # hold 60 s → factory reset (≥ factory threshold)
 reboot         # power-cycle imitation
+factory        # immediate factory reset (skips the 10 s button hold)
 ```
 
 - **`button`** plays the hold out over **real time** through the actual gesture state machine, so the
@@ -351,6 +353,9 @@ reboot         # power-cycle imitation
 - **`reboot`** restarts now (the link drops). Bonds and committed NVS survive — testing bond
   persistence across "power loss"; anything still inside the last-state debounce window is lost, as a
   real cut would.
+- **`factory`** is the button-hold's end state without the wait: same `config_factory_reset()` + reboot
+  as a ≥ factory-threshold hold, for tests that need a bonds=0 slate fast (`button 60000` still exercises
+  the gesture path itself). The link drops on reboot.
 
 Unknown verb, unparseable args, or `button` outside 1–60000 ms → `WRITE_REQ_REJECTED` (0xFC).
 

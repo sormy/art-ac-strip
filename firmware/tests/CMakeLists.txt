@@ -46,4 +46,5 @@ add_tt_test_stubbed(test_ports     ../main/ports.c ../main/ports_sm.c
 
 add_tt_test_stubbed(test_ble       ../main/ble.c ../main/ble_proto.c
                                    stubs/ble_stubs.c
-                                   fakes/fake_ports.c fakes/fake_led.c fakes/fake_ota.c)
+                                   fakes/fake_ports.c fakes/fake_led.c fakes/fake_ota.c
+                                   fakes/fake_config.c)
