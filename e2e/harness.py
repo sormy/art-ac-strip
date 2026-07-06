@@ -25,8 +25,9 @@ CHR_DEBUG = proto.CHR_DEBUG
 PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (10000)
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)
 REFUSED_READ_S = 5.0   # a read the strip must refuse: macOS turns the refusal into a re-pair hang, so bound it
-REBOOT_SETTLE_S = 2.0   # wait after a reboot before reconnecting — the strip re-advertises in ~1 s with
-                        # boot delay 0; connect() retries absorb any variance beyond this
+REBOOT_SETTLE_S = 0.5   # brief pause before reconnecting: connect()'s scan already waits for re-advertise
+                        # (~1 s boot floor), so this only has to outlast the fast `factory` reboot's 50 ms
+                        # defer — a 0 here could grab the still-up pre-reboot strip
 
 # Connection tuning for a marginal bench link — kept here, not sprinkled as literals.
 CONNECT_ATTEMPTS = 3          # retry connect+discover+subscribe as a unit; a weak link drops it mid-way
