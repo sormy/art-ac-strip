@@ -5,7 +5,8 @@ Order: **stabilize the wire contract → split into three repos → refine docs.
 Status markers: `[ ]` open · `[x]` done & verified (or no hardware needed) · `[?]` **done + unit-tested,
 awaiting hardware/e2e confirmation** (each carries a **Confirm** note) · `[~]` partially done.
 
-A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. Coverage of the current `[?]`s:
+A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. The 2026-07-07 3-mode green run
+(open/hmac/bonded) marked the **Covered** items below `[x]`; the map still records which test closes which:
 
 - **Covered** by `e2e/test_regression.py` (+ `test_bonded.py`, `test_lifecycle.py`) — a clean run closes:
   `enc_change`-terminate & window-survives-reconnect (`test_window_survives_a_returning_bonded_client`,
@@ -160,16 +161,17 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
   `led_set_connected(connection_count() > 0)` with no write activity in it, refreshed on CONNECT (once the
   conn is tracked via `conn_find`) and DISCONNECT — so any open link lights it, writes or not. Resolved by
   the same connect-status tracking as the green-LED item above; link-driven by construction.
-- [?] **Pairing/factory-reset LED now outranks the connection — single owner + real priority.** Root was
+- [x] **Pairing/factory-reset LED now outranks the connection — single owner + real priority.** Root was
   two uncoordinated writers: ble.c's `update_connection_led` and direct `led_set_pattern` pokes in app.c,
   so any connect re-derived to `LED_SOLID` and clobbered the breathe/armed feedback (no cross-cutting
   priority existed). Fixed by extracting the indicator into `led.c`: semantic setters
   (`led_set_fault/ota/pairing/connected/armed`), one priority chain (fault > armed-factory > armed-pairing
   > OTA > pairing > connected > off), `led_set_pattern` made private. ble.c forwards flags (`refresh_led`);
   app.c sets `led_set_armed`. Resolver is unit-tested (priority order + armed-survives-connect + pairing/
-  factory/OTA scenarios); `fake_led` mirrors it so `test_ble` stays end-to-end. **Confirm on hardware:**
-  the breathing→connected jump on a mid-bond connect is gone, and a factory-hold blinks slow even while
-  connected.
+  factory/OTA scenarios); `fake_led` mirrors it so `test_ble` stays end-to-end. **Confirmed via e2e
+  2026-07-07** (3-mode green): breathe survives a mid-window connect
+  (`test_window_survives_a_returning_bonded_client`) and factory-arm slow-blink outranks a held link
+  (`test_factory_arm_blinks_slow_while_connected`).
 - [?] **Stale armed-LED bled into the next hold's first ~2 s (looked like a factory-reset warning).**
   `s_armed` was a latch cleared only on release-to-pair or reboot — nothing disarmed it at press-start, so
   a prior factory-arm (or a hold whose release wasn't delivered) left `LED_ARM_FACTORY` (slow blink)
@@ -197,13 +199,13 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
   (`s_subscribed` set by the RESTORE event). **Confirm on hardware:** HASS load no longer times out;
   a flip from another client notifies in while the link is held. Firmware still pushes on subscribe
   (`notify_initial`/Fix B) — now dead vs the read contract; candidate for removal.
-- [?] **`enc_change` terminate replaced — bonded reconnect no longer needs the pairing window.** The
+- [x] **`enc_change` terminate replaced — bonded reconnect no longer needs the pairing window.** The
   old `!bonded`-at-`enc_change` drop killed a bonded reconnect whenever `sec_state.bonded` wasn't set yet
   at that event (the "needs pairing on 100 %" symptom). New-bond gating moved to `PARING_COMPLETE` (fires
   only on a *fresh* pair — a reconnect re-encrypts and never lands there): admit one inside the window and
-  shut it, terminate an out-of-window pair; `enc_change` is now log-only. **Confirm on hardware:** a
-  reconnect with the window CLOSED connects + controls; firmware log shows `enc_change ok` and NO
-  `pairing … status=0` on reconnect.
+  shut it, terminate an out-of-window pair; `enc_change` is now log-only. **Confirmed via e2e 2026-07-07**
+  (3-mode green): a reconnect with the window CLOSED connects + controls and restores without re-pairing
+  (`test_reconnect_restores_does_not_repair`, `test_window_survives_a_returning_bonded_client`).
 - [x] **HASS read-fallback if the initial notify push is dropped — MOOT (superseded 2026-07-04).** The
   notify-load contract change already made HASS **read** the initial value and use notify for changes
   only, so there's no initial-notify-push to wait on or drop — this defense-in-depth is now the default
@@ -227,17 +229,18 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
   (2) the wrapper is (re)installed in `on_sync`, after the privacy clobber, and the store lifecycle lives there
   once (no more double `ble_store_config_init`). Verified on hardware: `enc_change … (new bond)` →
   `enrollment window closed (new bond)`, LED stops. Regression-guarded by `test_sync_reinstalls_store_wrapper`.
-- [?] **Pairing window no longer closes on a bonded reconnect — only a NEW bond closes it.** Root: a
+- [x] **Pairing window no longer closes on a bonded reconnect — only a NEW bond closes it.** Root: a
   bonded peer re-pairing fires `REPEAT_PAIRING` (delete-peer + RETRY inside the window) → `PARING_COMPLETE
   status=0` → `close_pairing_window`, so an open window shut on any re-pair (LED jumped breathe→solid on a
   bonded `make ui`). Fix: `REPEAT_PAIRING` stamps `s_repair_conn`; `PARING_COMPLETE` closes the window only
   when the conn is NOT that re-pair (a genuinely new arrival). Unit-tested
-  (`test_repeat_pairing_keeps_window_open`); **confirm on hardware:** open window, `make ui` from the
-  already-bonded Mac, LED keeps breathing and the window survives.
-- [?] **Why does a bonded peer re-pair on every reconnect instead of restoring? — hypothesized fix shipped,
-  needs a reconnect to confirm.** Update 2026-07-04: the leading fix below (distribute `KEY_DIST_ID`) has
-  since landed with the RPA work (`ble.c:1082-83`, both directions), so this is now a confirmation task —
-  reconnect a bonded peer and check for `enc_change bonded=1` with NO `pairing … status=0`. Original:
+  (`test_repeat_pairing_keeps_window_open`); **confirmed via e2e 2026-07-07** (3-mode green): a returning
+  bonded client keeps the window breathing (`test_window_survives_a_returning_bonded_client`).
+- [x] **Why does a bonded peer re-pair on every reconnect instead of restoring? — CONFIRMED restores, no
+  re-pair.** Update 2026-07-04: the leading fix below (distribute `KEY_DIST_ID`) has
+  since landed with the RPA work (`ble.c:1082-83`, both directions). **Confirmed via e2e 2026-07-07**
+  (3-mode green): a bonded reconnect restores rather than re-pairs (`test_reconnect_restores_does_not_repair`).
+  Original:
   `REPEAT_PAIRING` fires
   only when the peer sends a fresh **SMP Pairing Request** and a bond already exists — so the **Mac is
   re-pairing**, not encrypting with its stored LTK (a clean restore is `ENC_CHANGE bonded=1`, no SMP). It's
@@ -247,13 +250,14 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
   needs**, so it likely fixes both. **Disambiguate:** reconnect from a non-Mac central (nRF Connect / BlueZ)
   — restores cleanly ⇒ macOS/CLI quirk, our keys are fine; also re-pairs ⇒ our side, add `KEY_DIST_ID`.
   Highest-value next step (unblocks RPA too). See the RPA-support backlog item.
-- [?] **NVS write churn on the bond partition — FIXED (2026-07-03) with same-value dedup.** `store_write`
+- [x] **NVS write churn on the bond partition — FIXED (2026-07-03) with same-value dedup.** `store_write`
   wrapper now reads the stored entry first (via the raw `store_read_cb` — `ble_store_write()` holds
   `ble_hs_lock` around the wrapper, so `ble_store_read()` would deadlock) and skips byte-identical
   CCCD/CSFC persists; sec/IRK always write (fresh keys are never identical, keeps the window-close
   sound). Suppresses both halves of the backend's delete+rewrite sync. Unit-tested (identical
-  CCCD/CSFC skipped, changed CCCD writes, sec never deduped). **Confirm on hardware:** a bonded
-  reconnect shows no `NIMBLE_NVS: Deleting/Persisting CSFC` pair. Original analysis: Two sources, both real writes (the `D nvs:`/`NIMBLE_NVS`
+  CCCD/CSFC skipped, changed CCCD writes, sec never deduped). **Confirmed via e2e 2026-07-07** (3-mode
+  green): a bonded reconnect rewrites no unchanged CCCD (`test_reconnect_does_not_rewrite_unchanged_cccd`);
+  a multi-reconnect churn budget is still open (item below). Original analysis: Two sources, both real writes (the `D nvs:`/`NIMBLE_NVS`
   flood itself is debug-log-only — release is `LOG_MAXIMUM_LEVEL_INFO`, strips it). (1) `CONFIG_BT_NIMBLE_
   NVS_PERSIST=y` persists each bonded peer's **CCCD on every subscribe** (`cccd_sec_N` blob write) — benign
   at normal connect rates, but multiplies under a churning link. (2) The **re-pair-on-reconnect** above
@@ -276,10 +280,12 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
   reconnects (and a subscribe/read-initial cycle), count `NIMBLE_NVS: Persisting`/`Deleting` lines, and
   fail if writes-per-reconnect exceeds a small constant. The `logs` char already streams the backend's
   persist lines, so it's the oracle. Guards the dedup (and any future store change) against wear regressions.
-- [?] **FIXED (2026-07-03): track-on-first-sight.** `set_subscription` now tracks a not-yet-seen conn
+- [x] **FIXED (2026-07-03): track-on-first-sight.** `set_subscription` now tracks a not-yet-seen conn
   itself when `ble_gap_conn_find` confirms it's live (and `store_connection` is idempotent, so the
   late CONNECT re-uses the slot without clearing the subscription); a handle `conn_find` rejects is
-  still dropped. Unit-tested (`test_subscribe_before_connect_still_notifies`). This also fixes the
+  still dropped. Unit-tested (`test_subscribe_before_connect_still_notifies`); **confirmed via e2e
+  2026-07-07** (3-mode green): change-notifies flow after a bonded reconnect
+  (`test_notify_alive_after_reconnect`). This also fixes the
   logs-dead-until-reconnect symptom and the review finding below. Original analysis:
   SUBSCRIBE (the persisted-CCCD restore) — and even the SMP/`enc_change` events — are processed *before* the
   CONNECT handler tracked the connection in `s_conns`, so the subscription is dropped and `conn_handle=N
@@ -287,8 +293,8 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
   track the conn on the CONNECT event before any later event can reference it, or tolerate a not-yet-tracked
   subscribe (queue it pending). Reproduces on every bonded Mac reconnect; capture the CONNECT/SUBSCRIBE/
   `enc_change` order in `on_gap_event`.
-- [?] **Bonds don't persist — new bond gone after disconnect (2026-07-03 incident, concurrent logs-watcher
-  + bonded client).** Source-verified mechanism (not yet confirmed on hardware): we never set
+- [x] **Bonds don't persist — new bond gone after disconnect (2026-07-03 incident, concurrent logs-watcher
+  + bonded client).** Source-verified mechanism: we never set
   `ble_hs_cfg.store_status_cb`, and NimBLE leaves it NULL — so on a store-pool overflow
   `ble_store_status()` returns `BLE_HS_ENOTSUP` (`ble_store.c:121`) and the **persist fails silently**:
   the pairing completes live (encrypted, `bonded=1`) but no keys reach NVS → the bond evaporates on
@@ -306,10 +312,12 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
   `EVICT_OLDEST=y` rolling allow-list, and safe — new bonds only persist in-window, so eviction is
   button-gated), CCCD overflow drops just the descriptor, never a bond (unlike NimBLE's stock
   `status_rr`, which trades a whole bond for a CCCD slot). Unit-tested: failed persist keeps the window
-  open; sec overflow → `unpair_oldest`; CCCD overflow → no eviction. **Confirm on hardware:** `bonds N/6`
-  at boot; a new in-window bond now survives disconnect; a 7th bond evicts the oldest instead of
-  silently not persisting.
-- [?] **FIXED (2026-07-03), and it was four bugs.** (1) logs-dead-until-reconnect = the restored-CCCD
+  open; sec overflow → `unpair_oldest`; CCCD overflow → no eviction. **Confirmed via e2e 2026-07-07**
+  (3-mode green): a new in-window bond survives disconnect (`test_new_bond_increments_from_zero`, 0→1).
+  Still unconfirmed on hardware (can't force from one host): the 7th-bond-evicts-oldest pool-overflow path.
+- [x] **FIXED (2026-07-03), and it was four bugs. Confirmed via e2e 2026-07-07** (3-mode green):
+  clean log framing (`test_log_stream_is_clean_lines`) + live notifies after reconnect
+  (`test_notify_alive_after_reconnect`). (1) logs-dead-until-reconnect = the restored-CCCD
   SUBSCRIBE race above (`has_subscriber` stayed false → drain never activated) — fixed by
   track-on-first-sight. (2) a truncated long line emitted its NUL terminator and lost its newline
   (`log_hook` stored `sizeof line` bytes incl. the NUL) — now clamps to `CHUNK_MAX-1` and forces a
@@ -334,7 +342,8 @@ correct (bond-gated read/write/notify, one bond per window, restore never re-ope
 window-close driven by the `sec` persist which precedes `enc_change` in `ble_sm.c:1121→1126`).
 The items below are the gaps found, most-severe first.
 
-- [?] **(Bug, FIXED 2026-07-03 via track-on-first-sight — see the subscribe-race item above.)
+- [x] **(Bug, FIXED 2026-07-03 via track-on-first-sight; confirmed via e2e 2026-07-07,
+  `test_notify_alive_after_reconnect`, 3-mode green.)
   Notify silently dead on a bonded reconnect.** Same root as the `W subscribe for
   unknown handle` item above: the restored-CCCD SUBSCRIBE is processed before CONNECT tracks the
   conn in `s_conns` (and/or before the link re-encrypts, so `peer_is_bonded` is briefly false), so
