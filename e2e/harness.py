@@ -25,11 +25,11 @@ CHR_DEBUG = proto.CHR_DEBUG
 PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (10000)
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)
 REFUSED_READ_S = 5.0   # a read the strip must refuse: macOS turns the refusal into a re-pair hang, so bound it
-REBOOT_SETTLE_S = 0.5   # brief pause before reconnecting: connect()'s scan already waits for re-advertise
-                        # (~1 s boot floor), so this only has to outlast the fast `factory` reboot's 50 ms
-                        # defer — a 0 here could grab the still-up pre-reboot strip
+REBOOT_SETTLE_S = 0.5   # pause before the reconnect: it only has to outlast the fast `factory` reboot's
+                        # 50 ms defer (a 0 could grab the still-up pre-reboot strip); connect() then blocks
+                        # until the strip is reachable again (~1 s boot floor)
 
-# Connection tuning for a marginal bench link — kept here, not sprinkled as literals.
+# Connection tuning for a marginal bench link.
 CONNECT_ATTEMPTS = 3          # retry connect+discover+subscribe as a unit; a weak link drops it mid-way
 CONNECT_TIMEOUT_S = 10.0      # per attempt — CoreBluetooth connect()/service-discovery hangs forever otherwise
 CONNECT_BACKOFF_S = 0.5       # linear backoff base between attempts (× attempt index)
@@ -201,7 +201,7 @@ class Strip:
     def client(self) -> BleakClient:
         return self._c
 
-    # ---- reads / control (wire format from protocol.py) ----------------------
+    # ---- reads / control -----------------------------------------------------
 
     async def read_info(self) -> tuple[int, int]:
         return proto.decode_info(bytes(await self._c.read_gatt_char(proto.CHR_INFO)))

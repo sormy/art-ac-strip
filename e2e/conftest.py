@@ -88,7 +88,7 @@ async def _clean_slate(address: str) -> None:
     """Wipe the strip to factory + drop any host bond, so a run can't false-pass on leftover state. The
     host forget (macOS System Settings) runs only when a bond can exist — bonded mode, or a stale bond
     that blocks the connect — so open/hmac runs touch no macOS UI."""
-    mode = await detect_mode(address)      # reads the open info char; no pairing in any mode
+    mode = await detect_mode(address)      # advert mode-byte, else a probe connect — never pairs
     for attempt in (1, 2):
         try:
             async with connect(address) as s:
