@@ -23,21 +23,24 @@ A bench run of the `e2e/` suite closes most `[?]` items, but **not all**. The 20
 
 ## e2e gaps (found during the 3-mode validation, 2026-07-05)
 
-- [ ] **No mode runs from a guaranteed-clean bond slate.** The open run passed but likely *rode on
-  residual bond state* — flashing a new mode doesn't wipe the strip's NVS bonds, and the host bond is
-  only forgotten ad-hoc. A mode run can false-pass on leftover state. Add a per-mode clean-slate step
-  (factory-reset + host-forget) as a session-scoped precondition, and assert the strip booted `bonds=0`.
+- [~] **No mode runs from a guaranteed-clean bond slate — clean-slate DONE 2026-07-07, `bonds=0` assert
+  pending.** `_clean_slate` (conftest `pytest_sessionstart`) now factory-resets the strip and clears any
+  host bond before every run, so no run false-passes on leftover state (validated across the 3-mode run).
+  Residual: it doesn't yet *assert* the strip booted `bonds=0` (read the debug char) — a failed reset
+  would surface only via later test failures, not loudly at session start.
 - [ ] **open/hmac never assert "the strip refuses to bond".** The strip is SM-configured (pairable) in
   *all* modes, yet no open/hmac test checks that a client cannot form a bond (`bonds` stays 0 even if a
   central tries to pair). So a security regression that let an open/hmac strip bond would pass unnoticed
   — exactly the hole that hid the macOS pairing behaviour. Add a test per non-bonded mode.
-- [ ] **Bonded workflow leaks into non-bonded modes via the fixtures.** `clean_strip`/`unbonded_strip`
-  → `ensure_unpaired` runs a macOS `forget` (System Settings *unpair*) unconditionally; in open/hmac
-  there is no bond, so it's meaningless and pops macOS UI mid-run. `has_bond`/`forget` should no-op (or
-  not be called) in non-bonded modes — make the bond-state helpers mode-aware.
-- [ ] **hmac reboot test hit the 30 s FAST timeout despite `@slow`.** `test_key_persists_and_counter_
-  resyncs_across_reboot` timed out at 30 s, not the 120 s SLOW cap — the conftest per-test `timeout`
-  marker may not be applied (or is overridden) for some tests. Audit the timeout-marker wiring.
+- [x] **Bonded workflow leaks into non-bonded modes via the fixtures — DONE 2026-07-07.** The bond-state
+  helpers are now mode-aware: `ensure_unpaired` and `_clean_slate` call `hostbt.forget` only when a host
+  bond can exist (`if _bonded` / `mode == "bonded"` / a stale-bond connect failure), and `has_bond` isn't
+  reached in open/hmac. Confirmed by the 3-mode green run: open and hmac touched no macOS UI.
+- [x] **hmac reboot test hit the 30 s FAST timeout despite `@slow` — AUDITED 2026-07-07, wiring is
+  correct.** `pytest_collection_modifyitems` gives any `@slow`/`@destructive` test with no explicit
+  `@timeout` the 120 s `SLOW_TIMEOUT_S`; there's no global `timeout` config to override the marker, and
+  `test_key_persists_and_counter_resyncs_across_reboot` (`@slow @destructive`) now completes well under
+  cap (boot-delay 0 + 0.5 s settle). No wiring defect remains.
 - [ ] **Rework test markers/names into a simpler taxonomy.** The current set (smoke/main/extended/
   regression/bonded/hmac/open/destructive/slow/pairing_poison/window) is sprawling. Collapse to a small
   set — e.g. `basic` (control/state/policy), `auth` (bond/hmac/enroll/window), `misc` — plus the mode
@@ -109,10 +112,11 @@ reconnects + real button-gesture holds ~27%.
   shorter window is also a smaller Just-Works opening (a security plus). 30s clears the bonded pairing
   automation (needs ~8s) comfortably. `sdkconfig` untouched; the change is the Kconfig default + the docs
   that cited 60s + the test's own 90 → 45s timeout. 10s (the min) would save more but risks the pairing UI.
-- [ ] **Poll-for-ready instead of fixed post-reboot sleeps (~10%, overlaps the boot delay).** The 8–14s
-  `asyncio.sleep()` after each reboot is worst-case padding — replace with a reconnect-until-advertises
-  loop (the connect retry already exists). `test_replay_delivers_since_boot` (46s, anomalous: reboot + a
-  10s `wait_since` + connect retries) is the worst offender; profile it while here.
+- [x] **Poll-for-ready instead of fixed post-reboot sleeps — DONE 2026-07-06/07.** The 8–14 s worst-case
+  `asyncio.sleep()`s collapsed into one `REBOOT_SETTLE_S = 0.5` (a small margin over the fast `factory`
+  reboot's 50 ms defer); `connect()` then blocks until the strip is reachable again, so it *is* the
+  reconnect-until-ready wait — no separate loop needed. `test_replay_delivers_since_boot` was profiled: the
+  cost is a real replay-disconnect bug (own item above), not padding.
 - [ ] **(Held — design tension) Per-test fresh connect (~27%, the bucket left after the above).** ~34
   connects + regression reconnects. README says function-scoped is deliberate (it tests connection
   races), so only pure read/control tests (control, policy round-trip, smoke) could safely share a link.
@@ -535,15 +539,15 @@ the rest was pure split-machinery and is dropped.
   consumes it (backlog item below). Original spec:
   simulate a button press (open the pairing window) + report LED state over notify. Lets the integration
   suite drive button-gated paths. Compile out of release.
-- [~] **End-to-end integration test suite — SCAFFOLDED 2026-07-04 (`e2e/`).** pytest over BLE,
-  debug char (slot 0A) as the oracle; harness + fixtures + mode/destructive gating; suites `smoke` /
-  `main` / `extended` / `regression` (one test per shipped bug, each citing its commit). 23 tests
-  collect clean; run on the bench with `STRIP_ADDR=… pytest e2e`. `docs/E2E.md` split into
-  automated-vs-manual. **Remaining:** (1) wire the BlueZ Just-Works agent so the pair-a-fresh-client
-  tests (`test_new_bond_increments_count`, hmac enroll) run unattended instead of `skip`; (2) the
-  two-connection OTA test needs a real image + a second adapter/proxy; (3) run the whole thing on
-  hardware and iterate (authored blind — never executed against a strip). Independent of the CLI — its
-  own `wire.py` re-implements the BLE.md contract (black-box second implementation).
+- [~] **End-to-end integration test suite — HARDWARE-VALIDATED 2026-07-07 (`e2e/`).** pytest over BLE,
+  debug char (slot 0A) as the oracle; harness + fixtures + mode gating; every run starts from a
+  factory-reset clean slate. Runs **green on hardware across all three firmware modes** (open 24 / hmac 33
+  / bonded 34, ×3 each), optimized ~7→4.5 min. macOS pairing is fully unattended (`make bond`/`unbond`
+  drive System Settings + the pair dialog), and hmac control tests sign transparently, so no suite is
+  `skip`-blocked on macOS. `docs/E2E.md` split into automated-vs-manual. Independent of the CLI — its own
+  `wire.py` re-implements the BLE.md contract (black-box second implementation). **Remaining:** (1) a
+  Linux/BlueZ Just-Works agent so the same pair-a-fresh-client tests run unattended in CI (macOS already
+  does); (2) the two-connection OTA test (real image + a second adapter/proxy — still manual).
 - [ ] **`make bond`/`make unbond` should target only the strip at `STRIP_ADDR`, not any `art-ac-strip-*`.**
   Today unbond forgets *every* `art-ac-strip-*` row and the pair accepter presses Return on *any*
   `BluetoothUIServer` dialog. The strip name embeds its address — `art-ac-strip-<mac[3..5]>` (last three
