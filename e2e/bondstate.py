@@ -72,7 +72,7 @@ async def ensure_paired(address: str):
             # A bond-gated read proves the bond actually encrypts — the System Settings bond list can be stale.
             # A dead bond either errors (insufficient-auth) or, worse, hangs while macOS silently re-pairs; bound it.
             await asyncio.wait_for(s.read_status(), BOND_VERIFY_S)
-        except (BleakError, asyncio.TimeoutError):
+        except (TimeoutError, BleakError):
             with suppress(Exception):
                 await cm.__aexit__(None, None, None)
             if attempt == 1:

@@ -52,7 +52,7 @@ class State:
     raw: str
 
     @classmethod
-    def parse(cls, line: str) -> "State":
+    def parse(cls, line: str) -> State:
         f = dict(tok.split("=", 1) for tok in line.split())
         return cls(f["led"], f["window"], int(f["bonds"]), int(f["conns"]), line)
 
@@ -86,7 +86,7 @@ class DebugChannel:
         except Exception:  # noqa: BLE001
             try:
                 await self.wait(lambda s: True, timeout=DEBUG_PRIME_TIMEOUT_S)
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 pass
 
     async def refresh(self) -> State | None:
@@ -108,7 +108,7 @@ class DebugChannel:
                 self._changed.clear()
                 try:
                     await asyncio.wait_for(self._changed.wait(), DEBUG_POLL_S)
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     await self.refresh()   # missed notify → read the current state
 
         return await asyncio.wait_for(_spin(), timeout)
@@ -122,17 +122,13 @@ class DebugChannel:
 
     async def reboot(self) -> None:
         """Imitate a power cut. The link drops as the strip restarts — a write error is expected."""
-        try:
+        with contextlib.suppress(Exception):  # the disconnect races the ACK; that IS the reboot
             await self._c.write_gatt_char(CHR_DEBUG, b"reboot", response=True)
-        except Exception:  # noqa: BLE001 — the disconnect races the ACK; that IS the reboot
-            pass
 
     async def factory(self) -> None:
         """Wipe bonds + config and reboot at once — same result as a factory button hold, no 10.5 s wait."""
-        try:
+        with contextlib.suppress(Exception):  # the disconnect races the ACK; that IS the reset+reboot
             await self._c.write_gatt_char(CHR_DEBUG, b"factory", response=True)
-        except Exception:  # noqa: BLE001 — the disconnect races the ACK; that IS the reset+reboot
-            pass
 
     async def open_window(self) -> State:
         """Inject a pairing-length hold and confirm the enrollment window opened."""
@@ -275,7 +271,7 @@ async def connect(address: str, attempts: int = CONNECT_ATTEMPTS):
             s = Strip(client)
             await s.debug.start()
             break
-        except Exception:  # noqa: BLE001 — flaky link; drop this client and retry
+        except Exception:  # flaky link; drop this client and retry
             with contextlib.suppress(Exception):
                 await client.disconnect()
             if i == attempts - 1:
@@ -320,7 +316,7 @@ async def _advert(address: str, timeout: float = 10.0):
                     return adv
     try:
         return await asyncio.wait_for(_first(), timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return None
 
 
@@ -374,7 +370,7 @@ async def list_strips(timeout: float = LIST_SCAN_S) -> list[Found]:
 
     try:
         await asyncio.wait_for(_collect(), timeout)
-    except asyncio.TimeoutError:
+    except TimeoutError:
         pass
     return sorted(found.values(), key=lambda f: f.rssi, reverse=True)
 

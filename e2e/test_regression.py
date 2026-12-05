@@ -122,6 +122,20 @@ async def test_unbonded_read_denied(unbonded_strip):
 # in docs/E2E.md as manual checks.
 
 
+async def _stream_logs(s) -> bytes:
+    chunks: list[bytes] = []
+    got = asyncio.Event()
+
+    def on(_s: object, data: bytearray) -> None:
+        chunks.append(bytes(data))
+        got.set()
+
+    await s.client.start_notify(proto.CHR_LOGS, on)
+    await s.debug.button(200)   # generate some log traffic (a gesture)
+    await asyncio.wait_for(got.wait(), timeout=8.0)
+    return b"".join(chunks)
+
+
 # fd644b9 (log framing) — truncated/over-long lines used to emit a NUL and drop their newline; the
 # drain used to cut chunks mid-line. Every streamed log line must be clean UTF-8, newline-framed.
 @pytest.mark.slow
@@ -129,17 +143,7 @@ async def test_log_stream_is_clean_lines(strip_addr):
     for attempt in range(2):
         try:
             async with connect(strip_addr) as s:
-                chunks: list[bytes] = []
-                got = asyncio.Event()
-
-                def on(_s: object, data: bytearray) -> None:
-                    chunks.append(bytes(data))
-                    got.set()
-
-                await s.client.start_notify(proto.CHR_LOGS, on)
-                await s.debug.button(200)   # generate some log traffic (a gesture)
-                await asyncio.wait_for(got.wait(), timeout=8.0)
-                blob = b"".join(chunks)
+                blob = await _stream_logs(s)
                 assert b"\x00" not in blob, "a NUL leaked into the log stream"
                 blob.decode("utf-8")        # must be valid UTF-8, not a mid-codepoint cut
             return

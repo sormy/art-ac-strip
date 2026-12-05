@@ -18,7 +18,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-
 PAIR_TIMEOUT_S = 30.0     # auto-accept bonds in ~5s; 30 covers a slow dialog/handshake, then fails fast
 PAIR_IN_WINDOW_ATTEMPTS = 2   # a REPEAT_PAIRING / marginal-link pair drops now and then — re-open + retry
 PAIR_REOPEN_S = 2.0       # settle between attempts so macOS shows a fresh dialog
@@ -98,7 +97,7 @@ async def _mac_accept_pairing() -> None:
             continue
         try:
             _, out = await _run("osascript", "-e", _MAC_CLICK, timeout=CLICK_TIMEOUT_S)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             out = ""
         if ("no-accessibility" in out or "not allowed" in out.lower() or "-1719" in out) and not prompted:
             _tty_notice(">>> click 'Connect' on the macOS dialog (auto-click setup: e2e/README.md)\n")
@@ -111,12 +110,12 @@ async def _run(*argv: str, timeout: float = RUN_TIMEOUT_S) -> tuple[int, str]:
     # pytest-asyncio event loop on this Python doesn't support asyncio subprocesses, so
     # create_subprocess_exec silently hangs there — that's why forget/pair no-op'd under pytest.
     def _blocking() -> tuple[int, str]:
-        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout)
+        p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=timeout, check=False)
         return p.returncode, p.stdout
     try:
         return await asyncio.to_thread(_blocking)
     except subprocess.TimeoutExpired as e:
-        raise asyncio.TimeoutError from e
+        raise TimeoutError from e
 
 
 def _require(tool: str) -> str:
@@ -191,10 +190,8 @@ async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
             raise HostBtError("window did not open")
         accepter: asyncio.Task | None = None
         if sys.platform.startswith("linux"):
-            try:
+            with contextlib.suppress(Exception):   # the read below is the real check
                 await strip.client.pair()   # completes via the registered NoInputNoOutput agent
-            except Exception:               # noqa: BLE001 — the read below is the real check
-                pass
         elif sys.platform == "darwin":
             accepter = asyncio.create_task(_mac_accept_pairing())   # auto-accepts; prompts if Accessibility off
         try:
@@ -203,7 +200,7 @@ async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
             if st is None or st.bonds < 1:
                 raise HostBtError("bonded read succeeded but strip reports 0 bonds")
             return
-        except (asyncio.TimeoutError, HostBtError) as e:
+        except (TimeoutError, HostBtError) as e:
             last = str(e) or type(e).__name__
         finally:
             if accepter is not None:

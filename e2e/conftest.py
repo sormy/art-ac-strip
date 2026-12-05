@@ -94,7 +94,7 @@ async def _clean_slate(address: str) -> None:
             async with connect(address) as s:
                 await factory_reset(s)     # strip → bonds=0, keys/config wiped, reboots
             break
-        except Exception as e:             # noqa: BLE001
+        except Exception as e:
             if attempt == 1 and hostbt.CAN_UNPAIR and bondstate._stale_bond(e):
                 await hostbt.forget(address)   # a stale host bond blocks the connect → clear it, retry
                 continue

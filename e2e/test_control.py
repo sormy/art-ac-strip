@@ -48,7 +48,6 @@ async def test_invalid_rejected_no_change(strip, command):
 
 
 async def test_notify_echoes_a_flip(strip):
-    _, n = await strip.read_info()
     got: list[int] = []
     ev = asyncio.Event()
     await strip.subscribe_status(lambda m: (got.append(m), ev.set()))
