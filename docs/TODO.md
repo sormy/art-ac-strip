@@ -519,7 +519,11 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
 - [ ] **(Code org) Decompose the 1144-line `ble.c` monolith** into `ble_conn` / `ble_pairing` /
   `ble_bond_conn` / `ble_hmac_cmd` (absorbs `auth.{c,h}`) behind a `ble_auth.h` build-mode seam, leaving
   `ble.c` as thin BLE wiring. Detailed plan, steps, and the seam design in
-  [BLE_REFACTOR.md](BLE_REFACTOR.md).
+  [BLE_REFACTOR.md](BLE_REFACTOR.md). The Wi-Fi plan amends it: `ble_pairing` → transport-neutral
+  `pairing`, `auth` stays standalone.
+- [ ] **Wi-Fi transport** — REST + JSON + SSE beside BLE, `APP_TRANSPORT` = `BLE` / `WIFI` / `BLE_WIFI`,
+  button-gated setup-AP provisioning, mDNS, LAN OTA, CLI + hass `LanStrip`, transport-parametrized e2e.
+  Design, open questions, and order of work in [WIFI_PLAN.md](WIFI_PLAN.md).
 - [ ] **Security modes as make-modifiers (`open`/`hmac`/`bonding`) + README.** Replace
   `make flash EXTRA_SDKCFG=…` with phony goals like `make hmac ota` (each picks its `sdkconfig.*`),
   composing with the profile. Document in README.
