@@ -68,10 +68,14 @@ scale by adding radios you own, not by routing through someone else's.
 > Somewhere in a warehouse, a Tuya CB2S wifi chip sits soldered to a power strip, blissfully unaware
 > that you are coming for it with a desoldering iron and a NimBLE GATT vendetta.
 
-The **reference donor** is the **Yozisital** 8-outlet station (Amazon
-[`B0DZWLRKGW`](https://www.amazon.com/dp/B0DZWLRKGW)) — 6 smart outlets, 2 always-on, 2 USB-C, 2
-USB-A, running a Tuya **CB2S** module that's begging to be evicted. It's the one strip actually cut
-open and documented end to end, so the wiring just works.
+Tested donors — strips cut open, rewired, and running this firmware:
+
+| Photo                                                                              | Strip                                                                                 | Outlets              | USB              | Stock module | Caveats                                                                                                                                                         |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- | -------------------- | ---------------- | ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <img src="images/donor-yozisital.webp" alt="Yozisital 8-outlet strip" width="200"> | **Yozisital** 8-outlet station ([`B0DZWLRKGW`](https://www.amazon.com/dp/B0DZWLRKGW)) | 6 smart, 2 always-on | 2 USB-A, 2 USB-C | Tuya CB2S    | No pull-downs on the relay lines: 3 outlets can blip on at power-on, before the firmware takes the pins ([why, and the fix](docs/HARDWARE.md#boot-safe-relays)) |
+
+Converted another one? Add a row: the photo goes in `images/`, the pin and polarity changes in
+[HARDWARE.md](docs/HARDWARE.md).
 
 Any **6-relay strip with one LED and one button** comes along quietly with minor tweaks — relay
 GPIOs in `firmware/main/pins.h`, relay/LED polarity in Kconfig/`led.c`. A different outlet count is a
