@@ -214,8 +214,8 @@ persist in NVS, so a paired client comes home without knocking twice.
   contact bonds and then gets in. (The mirror of `open+hmac-cmd`'s `AUTH_FAILED`, which must *not*.)
 - **Pairing window** — a medium button-hold cracks it open (`CONFIG_APP_BLE_PAIRING_WINDOW_SEC`,
   default 30 s, LED breathing). New bonds are accepted only while it's open. It shuts on the first
-  of: a new bond completing (a _returning_ bonded client doesn't count), a short button press, or
-  the timeout.
+  of: a new bond completing (a _returning_ bonded client doesn't count), an accepted `enroll` write
+  (one credential per window), a short button press, or the timeout.
 - **Factory reset** (long button-hold) — wipes NVS, config _and_ bonds, then reboots with no memory
   of anyone.
 
@@ -246,8 +246,9 @@ command ‖ counter (8 B LE) ‖ HMAC-SHA256(secret, command ‖ counter)[:16]
   `counter`, resume at `+1`.
 
 **Enrollment** reuses the button window: a 32-byte write to `enroll` stores a secret (re-enrolling
-an existing one is a no-op). Outside the window → `WRITE_REQ_REJECTED` (a shut window is a state
-refusal, no pairing); wrong length → `INVALID_ATTR_VALUE_LEN`. The table holds a few secrets (6 by
+an existing one is a no-op) and shuts the window — one credential per window, as with a bond.
+Outside the window → `WRITE_REQ_REJECTED` (a shut window is a state refusal, no pairing); wrong
+length → `INVALID_ATTR_VALUE_LEN`. The table holds a few secrets (6 by
 default); when **full**:
 
 - default (`…EVICT_OLDEST=y`) — overwrite the oldest (rolling allow-list); enrollment never
