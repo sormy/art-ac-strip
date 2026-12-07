@@ -8,9 +8,10 @@
 #include <freertos/FreeRTOS.h>
 
 #include "led.h"
+#include "timer_util.h"
 
 #define WINDOW_SEC CONFIG_APP_PAIRING_WINDOW_SEC
-#define WINDOW_US ((uint64_t)WINDOW_SEC * 1000000u)
+#define WINDOW_US (WINDOW_SEC * US_PER_SEC)
 
 static const char *TAG = "pairing";
 
@@ -33,8 +34,7 @@ static void on_timeout(void *arg) {
 esp_err_t pairing_init(void) {
     s_open = false;
     s_observer_count = 0;
-    const esp_timer_create_args_t args = { .callback = on_timeout, .name = "pairing" };
-    esp_err_t err = esp_timer_create(&args, &s_timer);
+    esp_err_t err = timer_create_named(on_timeout, "pairing", &s_timer);
     if (err != ESP_OK) ESP_LOGE(TAG, "timer create err=%d", err);
     return err;
 }

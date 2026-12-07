@@ -10,6 +10,7 @@
 
 #include "button_sm.h"
 #include "pins.h"
+#include "timer_util.h"
 
 #define POLL_MS      20
 #define TASK_NAME    "button"
@@ -39,7 +40,7 @@ static button_sm_t         s_sm;
 static button_gesture_cb_t s_cb;
 
 static uint32_t now_ms(void) {
-    return (uint32_t)(esp_timer_get_time() / 1000);
+    return (uint32_t)(esp_timer_get_time() / US_PER_MS);
 }
 
 static const char *gesture_name(button_gesture_t g) {
@@ -58,7 +59,7 @@ static const char *gesture_name(button_gesture_t g) {
 static volatile int64_t s_inject_until_us;
 
 void button_inject_hold(uint32_t ms) {
-    s_inject_until_us = esp_timer_get_time() + (int64_t)ms * 1000;
+    s_inject_until_us = esp_timer_get_time() + (int64_t)(ms * US_PER_MS);
 }
 
 static bool inject_pressed(void) { return esp_timer_get_time() < s_inject_until_us; }

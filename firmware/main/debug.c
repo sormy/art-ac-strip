@@ -17,6 +17,7 @@
 #include "config.h"
 #include "led.h"
 #include "pairing.h"
+#include "timer_util.h"
 
 #define CMD_BUTTON      "button "
 #define CMD_REBOOT      "reboot"
@@ -24,7 +25,6 @@
 #define VERB_DELIMITERS " "
 #define BUTTON_MAX_MS   60000
 #define ACTION_DELAY_MS 500
-#define US_PER_MS       1000
 
 static const char *TAG = "debug";
 
@@ -79,8 +79,7 @@ static void restart(void *arg) {
 esp_err_t debug_init(void) {
     s_observer_count = 0;
     s_busy = false;
-    const esp_timer_create_args_t args = { .callback = restart, .name = "debug" };
-    esp_err_t err = esp_timer_create(&args, &s_action);
+    esp_err_t err = timer_create_named(restart, "debug", &s_action);
     if (err != ESP_OK) return err;
     if (!pairing_add_observer(on_window)) return ESP_ERR_NO_MEM;
     led_set_observer(on_led);
@@ -90,7 +89,7 @@ esp_err_t debug_init(void) {
 static esp_err_t schedule_restart(bool wipe) {
     if (!claim()) return ESP_ERR_INVALID_STATE;
     s_wipe = wipe;
-    esp_err_t err = esp_timer_start_once(s_action, ACTION_DELAY_MS * US_PER_MS);
+    esp_err_t err = timer_start_once_ms(s_action, ACTION_DELAY_MS);
     if (err != ESP_OK) release_claim();
     return err;
 }

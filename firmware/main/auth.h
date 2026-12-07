@@ -8,6 +8,7 @@
 
 #define AUTH_SECRET_LEN  32
 #define AUTH_TAG_LEN     16   // truncated HMAC-SHA256
+#define AUTH_COUNTER_LEN 8    // u64, little-endian on BLE
 #define AUTH_MAX_SECRETS 6    // table size; the no-bond analogue of the bond table
 
 typedef enum {

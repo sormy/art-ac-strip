@@ -10,7 +10,7 @@ idf_component_register(
         "button_sm.c" "button.c"
         "ota_sm.c" "ota.c"
         "ble_proto.c" "ble.c"
-        "auth.c"
+        "auth.c" "bytes.c"
         "debug.c" "debug_log.c"
         "pm.c"
     INCLUDE_DIRS "."

@@ -29,12 +29,14 @@ extern void ble_store_config_init(void);
 #include "api.h"
 #include "auth.h"
 #include "ble_proto.h"
+#include "bytes.h"
 #include "debug.h"
 #include "debug_log.h"
 #include "device_id.h"
 #include "led.h"
 #include "ota.h"
 #include "pairing.h"
+#include "timer_util.h"
 
 #define ADV_INTERVAL_MS       100
 #define CONN_INT_MIN_MS       30
@@ -44,9 +46,9 @@ extern void ble_store_config_init(void);
 #define CONN_INT_UNIT_US      1250
 #define SUPERVISION_UNIT_MS   10
 
-#define CONN_INT_MIN_UNITS    ((CONN_INT_MIN_MS * 1000) / CONN_INT_UNIT_US)
-#define CONN_INT_MAX_UNITS    ((CONN_INT_MAX_MS * 1000) / CONN_INT_UNIT_US)
-#define ADV_INTERVAL_UNITS    ((ADV_INTERVAL_MS * 1000) / ADV_UNIT_US)
+#define CONN_INT_MIN_UNITS    ((CONN_INT_MIN_MS * US_PER_MS) / CONN_INT_UNIT_US)
+#define CONN_INT_MAX_UNITS    ((CONN_INT_MAX_MS * US_PER_MS) / CONN_INT_UNIT_US)
+#define ADV_INTERVAL_UNITS    ((ADV_INTERVAL_MS * US_PER_MS) / ADV_UNIT_US)
 #define SUPERVISION_UNITS     (SUPERVISION_TO_MS / SUPERVISION_UNIT_MS)
 
 #define MAX_CLIENTS           CONFIG_BT_NIMBLE_MAX_CONNECTIONS
@@ -91,12 +93,6 @@ static const ble_uuid128_t UUID_ENROLL   = BLE_UUID128_INIT(UUID_BYTES(0x07, 0x0
 static const ble_uuid16_t UUID_DIS           = BLE_UUID16_INIT(DIS_UUID16_SVC);
 static const ble_uuid16_t UUID_SERIAL_NUMBER = BLE_UUID16_INIT(DIS_UUID16_SERIAL_NUMBER);
 static const ble_uuid16_t UUID_FW_REVISION   = BLE_UUID16_INIT(DIS_UUID16_FW_REVISION);
-
-#if CONFIG_APP_BLE_OTA
-static uint32_t get_u32_le(const uint8_t *p) {
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-#endif
 
 // ble_gatts_notify_custom skips CCCD — track subscriptions ourselves.
 typedef enum {
@@ -392,16 +388,15 @@ static void signal_fault(void);
 static void refresh_led(void);
 
 #if CONFIG_APP_BLE_HMAC_AUTH
-#define SIGNED_OVERHEAD (8 + AUTH_TAG_LEN)   // counter ‖ tag appended to every control write
+#define SIGNED_OVERHEAD (AUTH_COUNTER_LEN + AUTH_TAG_LEN)   // counter ‖ tag appended to every control write
 
 // Control writes are signed: cmd ‖ counter(8 B LE) ‖ tag. Verify in place; the inner command stays
 // at the front of buf, its length handed back via cmd_len. Returns an ATT error, or 0 on success.
 static int unwrap_signed(const uint8_t *buf, uint16_t len, size_t *cmd_len) {
     if (len < SIGNED_OVERHEAD) return BLE_PROTO_ATT_INVALID_LEN;
     size_t n = (size_t)len - SIGNED_OVERHEAD;
-    uint64_t counter = 0;
-    for (size_t i = 0; i < 8; i++) counter |= (uint64_t)buf[n + i] << (8 * i);   // LE
-    switch (auth_check(buf, n, counter, buf + n + 8)) {
+    uint64_t counter = bytes_get_le64(buf + n);
+    switch (auth_check(buf, n, counter, buf + n + AUTH_COUNTER_LEN)) {
     case AUTH_OK:     *cmd_len = n; return 0;
     case AUTH_REPLAY: return BLE_PROTO_ATT_REJECTED;
     default:          return BLE_PROTO_ATT_AUTH_FAILED;   // wrong/unknown key — reject, never invite pairing
@@ -598,7 +593,7 @@ static int ota_ctrl_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
     switch (buf[0]) {
     case OTA_OP_BEGIN:
         if (cmd_len != 5) return BLE_PROTO_ATT_INVALID_LEN;
-        r = ota_begin(get_u32_le(&buf[1]));
+        r = ota_begin(bytes_get_le32(&buf[1]));
         if (r == OTA_RESULT_OK) { s_ota_active = true; refresh_led(); }
         break;
     case OTA_OP_END:    r = ota_end(); s_ota_active = false; refresh_led(); break;
@@ -631,9 +626,8 @@ static int ota_data_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
 static int counter_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ch; (void)ah; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
-    uint8_t buf[8];
-    uint64_t c = auth_counter();
-    for (size_t i = 0; i < 8; i++) buf[i] = (uint8_t)(c >> (8 * i));   // LE
+    uint8_t buf[AUTH_COUNTER_LEN];
+    bytes_put_le64(buf, auth_counter());
     return os_mbuf_append(ctxt->om, buf, sizeof buf) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 

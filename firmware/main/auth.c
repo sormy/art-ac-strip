@@ -8,6 +8,8 @@
 #include <nvs.h>
 #include <psa/crypto.h>
 
+#include "bytes.h"
+
 #define NVS_NS    "acstrip_sec"
 #define KEY_BLOB  "secrets"
 #define KEY_NEXT  "next"        // ring-buffer eviction cursor (evict mode only)
@@ -46,16 +48,9 @@ esp_err_t auth_init(void) {
     return ESP_OK;
 }
 
-// Don't leak the match position via timing: OR every byte, no early-out.
-static bool const_time_eq(const uint8_t *a, const uint8_t *b, size_t n) {
-    uint8_t diff = 0;
-    for (size_t i = 0; i < n; i++) diff |= (uint8_t)(a[i] ^ b[i]);
-    return diff == 0;
-}
-
 static bool already_have(const uint8_t secret[AUTH_SECRET_LEN]) {
     for (uint8_t i = 0; i < s_count; i++) {
-        if (const_time_eq(s_secrets[i], secret, AUTH_SECRET_LEN)) return true;   // per-byte const-time, like auth_check
+        if (bytes_equal_ct(s_secrets[i], secret, AUTH_SECRET_LEN)) return true;
     }
     return false;
 }
@@ -103,9 +98,10 @@ static void commit_counter(void) {
     }
 }
 
-#define HMAC_SHA256 PSA_ALG_HMAC(PSA_ALG_SHA_256)
+#define HMAC_SHA256     PSA_ALG_HMAC(PSA_ALG_SHA_256)
+#define HMAC_SHA256_LEN 32
 static int hmac_sha256(const uint8_t key[AUTH_SECRET_LEN],
-                       const uint8_t *msg, size_t msg_len, uint8_t out[32]) {
+                       const uint8_t *msg, size_t msg_len, uint8_t out[HMAC_SHA256_LEN]) {
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
     psa_set_key_usage_flags(&attr, PSA_KEY_USAGE_SIGN_MESSAGE);
     psa_set_key_algorithm(&attr, HMAC_SHA256);
@@ -113,25 +109,25 @@ static int hmac_sha256(const uint8_t key[AUTH_SECRET_LEN],
     psa_key_id_t id;
     if (psa_import_key(&attr, key, AUTH_SECRET_LEN, &id) != PSA_SUCCESS) return -1;
     size_t olen = 0;
-    psa_status_t st = psa_mac_compute(id, HMAC_SHA256, msg, msg_len, out, 32, &olen);
+    psa_status_t st = psa_mac_compute(id, HMAC_SHA256, msg, msg_len, out, HMAC_SHA256_LEN, &olen);
     psa_destroy_key(id);
-    return (st == PSA_SUCCESS && olen == 32) ? 0 : -1;
+    return (st == PSA_SUCCESS && olen == HMAC_SHA256_LEN) ? 0 : -1;
 }
 
 auth_result_t auth_check(const uint8_t *cmd, size_t cmd_len,
                          uint64_t counter, const uint8_t tag[AUTH_TAG_LEN]) {
     // Static, not on-stack: ~½ KB, and auth_check runs frames deep in NimBLE's ATT server on the 4 KB
     // host task. ATT callbacks are serialized on that task, so one shared scratch buffer is safe.
-    static uint8_t msg[512 + 8];   // largest control write (an OTA data chunk) + the 8-byte counter
-    if (cmd_len > sizeof msg - 8) return AUTH_BAD_SIG;
+    static uint8_t msg[512 + AUTH_COUNTER_LEN];   // largest control write (an OTA data chunk) + the counter
+    if (cmd_len > sizeof msg - AUTH_COUNTER_LEN) return AUTH_BAD_SIG;
     memcpy(msg, cmd, cmd_len);
-    for (size_t i = 0; i < 8; i++) msg[cmd_len + i] = (uint8_t)(counter >> (8 * i));   // LE
+    bytes_put_le64(msg + cmd_len, counter);
 
     bool sig_ok = false;
     for (uint8_t i = 0; i < s_count; i++) {           // try every secret, flat timing
-        uint8_t mac[32];
-        if (hmac_sha256(s_secrets[i], msg, cmd_len + 8, mac) == 0 &&
-            const_time_eq(mac, tag, AUTH_TAG_LEN)) sig_ok = true;
+        uint8_t mac[HMAC_SHA256_LEN];
+        if (hmac_sha256(s_secrets[i], msg, cmd_len + AUTH_COUNTER_LEN, mac) == 0 &&
+            bytes_equal_ct(mac, tag, AUTH_TAG_LEN)) sig_ok = true;
     }
     if (!sig_ok) return AUTH_BAD_SIG;
     if (counter <= s_counter) return AUTH_REPLAY;
