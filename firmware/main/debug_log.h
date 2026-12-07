@@ -17,7 +17,7 @@
 // drain holds that sink's cursor and retries the same bytes rather than dropping them.
 typedef bool (*debug_log_sink_t)(const uint8_t *data, size_t len);
 
-void      debug_log_init(void);   // install the capture hook + ring, no sinks; first in app_main so the backlog spans boot
+esp_err_t debug_log_init(void);   // install the capture hook + ring, no sinks; first in app_main so the backlog spans boot
 esp_err_t debug_log_add_sink(debug_log_sink_t deliver, int *id);   // inactive, at the oldest byte; ESP_ERR_NO_MEM when full
 void      debug_log_set_active(int id, bool active);   // inactive → the sink's cursor waits
 void      debug_log_replay(int id);                    // rewind the sink's cursor to the oldest retained byte

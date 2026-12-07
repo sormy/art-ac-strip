@@ -12,6 +12,9 @@
 #include <freertos/task.h>
 
 #define RING_SZ    ((size_t)CONFIG_APP_DEBUG_LOGS_BUFFER_BYTES)
+#define DRAIN_IDLE_MS  20
+#define DRAIN_STACK    4096
+#define DRAIN_PRIORITY 1   // low; idle until a sink is active
 #define CHUNK_MAX  180u   // ~smallest negotiated ATT MTU payload; longer lines split across deliveries
 
 typedef struct {
@@ -106,15 +109,16 @@ bool debug_log_drain_step(void) {
 static void drain_task(void *arg) {
     (void)arg;
     for (;;) {
-        if (!debug_log_drain_step()) vTaskDelay(pdMS_TO_TICKS(20));
+        if (!debug_log_drain_step()) vTaskDelay(pdMS_TO_TICKS(DRAIN_IDLE_MS));
     }
 }
 
-void debug_log_init(void) {
+esp_err_t debug_log_init(void) {
     s_w = 0;
     s_sink_count = 0;
-    xTaskCreate(drain_task, "dbglog", 4096, NULL, 1, &s_drain);   // low prio; idle until a sink is active
+    if (xTaskCreate(drain_task, "dbglog", DRAIN_STACK, NULL, DRAIN_PRIORITY, &s_drain) != pdPASS) return ESP_ERR_NO_MEM;
     s_serial = esp_log_set_vprintf(log_hook);
+    return ESP_OK;
 }
 
 esp_err_t debug_log_add_sink(debug_log_sink_t deliver, int *id) {

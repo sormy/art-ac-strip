@@ -38,7 +38,7 @@ static void setup(bool active) {
     g_rx_len = 0;
     g_notify_calls = 0;
     g_notify_fail = false;
-    debug_log_init();            // installs the hook, spawns the drain task, resets the ring
+    TT_ASSERT_EQ(debug_log_init(), ESP_OK);   // installs the hook, spawns the drain task, resets the ring
     TT_ASSERT_EQ(debug_log_add_sink(notify_cb, &g_sink), ESP_OK);
     debug_log_set_active(g_sink, active);
 }

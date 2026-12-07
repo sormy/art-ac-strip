@@ -25,6 +25,7 @@
 #define VERB_DELIMITERS " "
 #define BUTTON_MAX_MS   60000
 #define ACTION_DELAY_MS 500
+#define DECIMAL_BASE    10
 
 static const char *TAG = "debug";
 
@@ -105,7 +106,7 @@ esp_err_t debug_command(const char *cmd) {
     }
     if (strncmp(cmd, CMD_BUTTON, strlen(CMD_BUTTON)) == 0) {
         char *end;
-        unsigned long ms = strtoul(cmd + strlen(CMD_BUTTON), &end, 10);
+        unsigned long ms = strtoul(cmd + strlen(CMD_BUTTON), &end, DECIMAL_BASE);
         if (*end == '\0' && ms >= 1 && ms <= BUTTON_MAX_MS) {
             ESP_LOGI(TAG, "button %lums", ms);
             button_inject_hold((uint32_t)ms);

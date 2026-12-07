@@ -69,7 +69,7 @@ void app_main(void) {
     // ledc's duty_config spam is ESP_EARLY_LOGD (skips this runtime filter); it's muted at compile time in
     // main/CMakeLists.txt instead.
 #if CONFIG_APP_DEBUG_LOGS
-    debug_log_init();        // install the capture ring first so the backlog spans the whole boot
+    ESP_ERROR_CHECK(debug_log_init());   // install the capture ring first so the backlog spans the whole boot
 #endif
     nvs_bootstrap();
     ESP_ERROR_CHECK(led_init());     // LED HW up early (D9 OD) while BOOT may be held
