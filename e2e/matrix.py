@@ -28,7 +28,7 @@ BENCH = HERE / "bench.toml"
 LOGS = HERE / ".matrix"
 USB_PORTS = ("/dev/cu.usbmodem*", "/dev/ttyACM*")   # macOS, Linux: the XIAO's USB-Serial-JTAG
 BOOT_SETTLE_S = 8.0                                   # app boot + first advert
-QUICK = "smoke or lan or cli or hass"
+QUICK = "smoke or wifi or cli or hass"
 
 
 @dataclass(frozen=True)

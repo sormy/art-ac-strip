@@ -24,14 +24,14 @@ The whole procedure — bench setup, every firmware variant, the CLI and Home As
 
 ## LAN tests (Wi-Fi builds)
 
-`make lan` runs the REST API against the strip over HTTP — control, policy, events, the error
+`make wifi` runs the REST API against the strip over HTTP — control, policy, events, the error
 contract, Wi-Fi status, OTA refusals, `hmac` signing — cross-checked against BLE where both radios
 see the same state. The run's factory reset wipes Wi-Fi, so the suite rejoins it over BLE `wifi`, with
 the bench network from the environment (never logged):
 
 ```bash
 export E2E_WIFI_SSID='My Network' E2E_WIFI_PSK='…'
-make lan                  # the strip is reached at <its BLE name>.local; STRIP_HOST overrides
+make wifi                  # the strip is reached at <its BLE name>.local; STRIP_HOST overrides
 ```
 
 Unset, or on a BLE-only build, the LAN tests skip.
@@ -97,7 +97,7 @@ works too: `uv run pytest -m smoke`.
 | `bonded` / `hmac` / `open` | require the matching build; auto-skip otherwise                |
 | `destructive`              | wipes bonds (factory reset / forget) — ordered last            |
 | `slow`                     | seconds-long (button holds, OTA, window timeout)               |
-| `lan`                      | Wi-Fi builds: the REST API over the LAN                        |
+| `wifi`                      | Wi-Fi builds: the REST API over the LAN                        |
 | `cli`                      | the `art-ac-strip` CLI end to end, over BLE and the LAN        |
 | `hass`                     | Home Assistant adds, switches, follows and removes the strip   |
 

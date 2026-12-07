@@ -1,4 +1,4 @@
-"""What every transport offers: ble_client.StripClient over BLE, lan_client.LanStrip over the LAN."""
+"""What every transport offers: ble_client.StripClient over BLE, wifi_client.WifiStrip over the LAN."""
 
 from __future__ import annotations
 

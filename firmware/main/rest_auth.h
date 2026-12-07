@@ -10,7 +10,7 @@
 #include "rest.h"
 
 // How a LAN write is signed (docs/WIFI.md): two headers carry the counter and
-// hex(HMAC-SHA256(lan_key, METHOD \n path \n counter \n payload)[:16]), where lan_key is
+// hex(HMAC-SHA256(wifi_key, METHOD \n path \n counter \n payload)[:16]), where wifi_key is
 // HMAC-SHA256(secret, REST_AUTH_KEY_LABEL) and the payload is the body, or for an OTA upload the image's
 // SHA-256, declared up front in a third header.
 

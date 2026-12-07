@@ -10,7 +10,7 @@
 #define FD_BASE    1000   // well clear of real descriptors: close_fn closes these
 #define STUB_FDS   16
 #define SENT_MAX   2048
-#define LAN_IP     0x0a01a8c0u   // 192.168.1.10
+#define WIFI_IP     0x0a01a8c0u   // 192.168.1.10
 
 esp_err_t g_stub_httpd_start_err, g_stub_httpd_register_err;
 int       g_stub_httpd_recv_err;
@@ -47,7 +47,7 @@ void stub_httpd_reset(void) {
     g_stub_httpd_start_err = g_stub_httpd_register_err = ESP_OK;
     g_stub_httpd_recv_err = 0;
     g_stub_httpd_local_family = AF_INET;
-    g_stub_httpd_local_ip = LAN_IP;
+    g_stub_httpd_local_ip = WIFI_IP;
     g_stub_httpd_sockname_err = 0;
     g_stub_httpd_last_fd = g_stub_httpd_dead_fd = g_stub_httpd_closed_fd = -1;
     g_stub_httpd_send_err = 0;

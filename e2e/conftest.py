@@ -30,7 +30,7 @@ import hostbt
 import wire as proto
 from bondstate import ensure_paired, ensure_unpaired
 from harness import PAIRING_HOLD_MS, SECRET, connect, detect_mode, eventually, factory_reset, find
-from lan import Lan
+from wifi_client import WifiClient
 
 MODES = ("open", "hmac", "bonded")
 _MODE_CACHE: dict[str, str] = {}
@@ -62,7 +62,7 @@ def pytest_configure(config: pytest.Config) -> None:
         "slow": "seconds-long (button holds, OTA)",
         "pairing_poison": "a refused bond-gated read that leaves macOS unable to re-pair — must run LAST",
         "window": "needs the enrollment window (bonded admits bonds, hmac admits the secret); skips on open",
-        "lan": f"Wi-Fi builds: the REST API over the LAN; needs {WIFI_SSID_ENV} + {WIFI_PSK_ENV}",
+        "wifi": f"Wi-Fi builds: the REST API over the LAN; needs {WIFI_SSID_ENV} + {WIFI_PSK_ENV}",
         "cli": "the shipped CLI (../cli) against the strip",
         "hass": "a live Home Assistant drives the strip; needs E2E_HASS_URL + a token",
     }.items():
@@ -89,7 +89,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     # Per-test timeout so nothing hangs forever — generous for the slow (reset/pair/reboot) tests.
     for item in items:
         if item.get_closest_marker("timeout") is None:
-            slow = any(k in item.keywords for k in ("slow", "destructive", "lan"))   # lan: the first joins Wi-Fi
+            slow = any(k in item.keywords for k in ("slow", "destructive", "wifi"))   # wifi: the first joins Wi-Fi
             item.add_marker(pytest.mark.timeout(SLOW_TIMEOUT_S if slow else FAST_TIMEOUT_S))
 
 
@@ -256,13 +256,13 @@ async def _connected_ip(host: str) -> str | None:
     """The strip's IP once its station is up — fixed for the session, so no per-request mDNS."""
     try:
         ip = socket.gethostbyname(host)
-        return ip if Lan(ip).get("/v1/wifi").json()["state"] == "connected" else None
+        return ip if WifiClient(ip).get("/v1/wifi").json()["state"] == "connected" else None
     except OSError:
         return None
 
 
 @pytest.fixture(scope="session")
-def lan_host(request: pytest.FixtureRequest, strip_addr: str) -> str:
+def wifi_host(request: pytest.FixtureRequest, strip_addr: str) -> str:
     """Joins the session's clean-slated strip to the bench Wi-Fi once; its IP."""
     ssid, psk = os.environ.get(WIFI_SSID_ENV), os.environ.get(WIFI_PSK_ENV)
     if not ssid or psk is None:
@@ -273,9 +273,9 @@ def lan_host(request: pytest.FixtureRequest, strip_addr: str) -> str:
 
 
 @pytest.fixture
-def lan(lan_host: str) -> Lan:
+def wifi(wifi_host: str) -> WifiClient:
     """A LAN client for the strip's security: `hmac` → the suite's key enrolled, writes signed."""
-    client = Lan(lan_host)
+    client = WifiClient(wifi_host)
     if client.get("/v1/info").json()["security"] == "hmac":
         client.write("POST", "/v1/debug", {"command": f"button {PAIRING_HOLD_MS}"})
         time.sleep(PAIRING_HOLD_MS / 1000 + JOIN_POLL_S)

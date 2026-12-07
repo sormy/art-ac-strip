@@ -280,11 +280,11 @@ async def test_hmac_advert_skips_the_gatt_probe(hass: HomeAssistant, enable_blue
     probe.assert_not_awaited()
 
 
-async def test_wifi_build_is_left_to_its_lan_discovery(hass: HomeAssistant, enable_bluetooth) -> None:
+async def test_wifi_build_is_left_to_its_wifi_discovery(hass: HomeAssistant, enable_bluetooth) -> None:
     result = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info(wifi=True)
     )
-    assert result["type"] is FlowResultType.ABORT and result["reason"] == "use_lan"
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "use_wifi"
 
 
 async def test_user_flow_lists_no_wifi_build(hass: HomeAssistant, enable_bluetooth) -> None:

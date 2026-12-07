@@ -45,7 +45,7 @@ bool rest_json_info(const rest_info_t *info, char *out, size_t cap) {
     cJSON_AddStringToObject(doc, "id", info->id);
     add_string_or_null(doc, KEY_NAME, info->name);
     cJSON_AddStringToObject(doc, "firmware", info->firmware);
-    cJSON_AddStringToObject(doc, "security", WIFI_LAN_SECURITY);
+    cJSON_AddStringToObject(doc, "security", WIFI_SECURITY);
     return print(doc, out, cap);
 }
 

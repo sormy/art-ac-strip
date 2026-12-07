@@ -27,9 +27,9 @@
 #include "wifi.h"
 
 #if CONFIG_APP_WIFI_AUTH_HMAC
-#define LAN_SIGNED true
+#define WIFI_SIGNED true
 #else
-#define LAN_SIGNED false
+#define WIFI_SIGNED false
 #endif
 
 #define RESP_MAX         REST_JSON_MAX
@@ -176,7 +176,7 @@ static bool accepted(httpd_req_t *r, auth_result_t result, esp_err_t *reply) {
 // A write's body, checked against its signature when the LAN signs, unless `window_grants` and the
 // button window is open. false after replying.
 static bool read_write(httpd_req_t *r, char *body, size_t cap, bool window_grants, esp_err_t *reply) {
-    bool check = LAN_SIGNED && !(window_grants && pairing_is_open());
+    bool check = WIFI_SIGNED && !(window_grants && pairing_is_open());
     rest_auth_t a;
     if (check && !signature_of(r, &a, reply)) return false;
     if (!read_body(r, body, cap, reply)) return false;
@@ -238,7 +238,7 @@ static esp_err_t put_wifi(httpd_req_t *r) {
         return send_error(r, HTTP_400, ERR_BAD_REQUEST, "expected {\"mode\":\"station\"|\"ap\",\"ssid\",\"psk\"}");
     bool station = put.mode != WIFI_SM_MODE_AP;
     if (!wifi_creds_valid(put.ssid, put.psk, station)) return send_error(r, HTTP_400, ERR_BAD_REQUEST, WIFI_CREDS_DETAIL);
-    if (LAN_SIGNED && put.has_secret && !enrolled(r, put.secret, &reply)) return reply;   // before the change closes the window
+    if (WIFI_SIGNED && put.has_secret && !enrolled(r, put.secret, &reply)) return reply;   // before the change closes the window
     if (!station) return send_wifi_result(r, wifi_set_ap(put.ssid, put.psk), HTTP_200);
     if (!wifi_in_range(put.ssid)) return send_error(r, HTTP_404, ERR_SSID_NOT_FOUND, NULL);
     return send_wifi_result(r, wifi_join(put.ssid, put.psk), HTTP_202);   // the join runs on after the reply
@@ -460,13 +460,13 @@ static esp_err_t post_ota(httpd_req_t *r) {
     if (refused_on_setup(r, &reply)) return reply;
     rest_auth_t signature;
     uint8_t digest[REST_AUTH_IMAGE_DIGEST];
-    if (LAN_SIGNED && !(signature_of(r, &signature, &reply) && declared_digest(r, &signature, digest, &reply)))
+    if (WIFI_SIGNED && !(signature_of(r, &signature, &reply) && declared_digest(r, &signature, digest, &reply)))
         return reply;   // before a byte is flashed
     ota_result_t result = ota_begin(&OTA_OWNER, (uint32_t)r->content_len);
     if (result != OTA_RESULT_OK) return send_ota_error(r, result);
     ESP_LOGI(TAG, "ota upload %u B", (unsigned)r->content_len);
     led_set_ota(LED_LINK_WIFI, true);
-    bool received = receive_image(r, LAN_SIGNED ? &signature : NULL, digest, &reply);
+    bool received = receive_image(r, WIFI_SIGNED ? &signature : NULL, digest, &reply);
     if (received) result = ota_end(&OTA_OWNER);
     led_set_ota(LED_LINK_WIFI, false);
     if (!received) return reply;
@@ -585,7 +585,7 @@ esp_err_t rest_init(const char *device_id) {
     strncpy(s_device_id, device_id, sizeof s_device_id - 1);
     s_device_id[sizeof s_device_id - 1] = '\0';
     ESP_RETURN_ON_ERROR(timer_create_named(reboot_now, "rest_reboot", &s_reboot_timer), TAG, "reboot timer");
-    if (LAN_SIGNED && !pairing_add_observer(on_window)) return ESP_ERR_NO_MEM;
+    if (WIFI_SIGNED && !pairing_add_observer(on_window)) return ESP_ERR_NO_MEM;
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.server_port = WIFI_HTTP_PORT;
     cfg.max_uri_handlers = MAX_URI_HANDLERS;
@@ -596,7 +596,7 @@ esp_err_t rest_init(const char *device_id) {
     httpd_handle_t server;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &cfg), TAG, "httpd_start");
     ESP_RETURN_ON_ERROR(register_routes(server, ROUTES, COUNT(ROUTES)), TAG, "routes");
-    if (LAN_SIGNED) ESP_RETURN_ON_ERROR(register_routes(server, AUTH_ROUTES, COUNT(AUTH_ROUTES)), TAG, "routes");
+    if (WIFI_SIGNED) ESP_RETURN_ON_ERROR(register_routes(server, AUTH_ROUTES, COUNT(AUTH_ROUTES)), TAG, "routes");
 #if CONFIG_APP_DEBUG_HOOKS
     ESP_RETURN_ON_ERROR(register_routes(server, DEBUG_ROUTES, COUNT(DEBUG_ROUTES)), TAG, "routes");
 #endif

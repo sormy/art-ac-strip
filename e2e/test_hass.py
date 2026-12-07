@@ -12,7 +12,7 @@ import pytest_asyncio
 import wire as proto
 from harness import PAIRING_HOLD_MS, eventually, find, scan_adv_settings
 from hass_client import DOMAIN, SSH_ENV, URL_ENV, Hass, deploy, refresh_ble_table, token
-from lan import Lan
+from wifi_client import WifiClient
 
 HASS_TEST_TIMEOUT_S = 600     # an HA restart, a reboot to rediscover, the flow, and the round trips
 
@@ -25,7 +25,7 @@ POLL_S = 1.0
 ZEROCONF = "zeroconf"
 UNAVAILABLE = "unavailable"
 ID_PREFIX = f"{proto.NAME_PREFIX}-"
-LAN_KEY_STEP = "lan_key"
+WIFI_KEY_STEP = "wifi_key"
 CREATED = "create_entry"
 E2E_NAME = "e2e"
 
@@ -59,14 +59,14 @@ def _same_strip(unique_id: str | None, device_id: str) -> bool:
     return bool(unique_id) and unique_id.replace(":", "").lower().endswith(device_id.removeprefix(ID_PREFIX))
 
 
-async def _zeroconf_flow(hass: Hass, lan: Lan, device_id: str) -> str:
+async def _zeroconf_flow(hass: Hass, wifi: WifiClient, device_id: str) -> str:
     """HA's flow for the strip's LAN announcement. Each round renames the strip: HA's zeroconf acts only on a new
     or changed record, and the TXT `name` changes."""
     async def nudge() -> str | None:
         flows = await hass.flows()
         if flow_id := next((f.flow_id for f in flows if f.source == ZEROCONF and f.unique_id == device_id), None):
             return flow_id
-        assert lan.write("PUT", "/v1/name", {"name": f"{E2E_NAME} {time.monotonic_ns()}"}).status == 200
+        assert wifi.write("PUT", "/v1/name", {"name": f"{E2E_NAME} {time.monotonic_ns()}"}).status == 200
         await asyncio.sleep(NUDGE_S)
         return None
 
@@ -82,14 +82,14 @@ async def _outlet(hass: Hass, title: str, port: int) -> str:
     return await eventually(entity, f"{title}'s outlet {port + 1} entity", FOLLOW_TIMEOUT_S)
 
 
-@pytest.mark.lan
-async def test_hass_adds_switches_follows_and_removes(hass: Hass, lan: Lan):
-    device_id = lan.get("/v1/info").json()["id"]
+@pytest.mark.wifi
+async def test_hass_adds_switches_follows_and_removes(hass: Hass, wifi: WifiClient):
+    device_id = wifi.get("/v1/info").json()["id"]
     await _remove_entries(hass, device_id)
-    flow_id = await _zeroconf_flow(hass, lan, device_id)
+    flow_id = await _zeroconf_flow(hass, wifi, device_id)
     result = await hass.step(flow_id, {})
-    if result.get("step_id") == LAN_KEY_STEP:   # hmac: HA enrolls its own key in a button window
-        lan.write("POST", "/v1/debug", {"command": f"button {PAIRING_HOLD_MS}"})
+    if result.get("step_id") == WIFI_KEY_STEP:   # hmac: HA enrolls its own key in a button window
+        wifi.write("POST", "/v1/debug", {"command": f"button {PAIRING_HOLD_MS}"})
         await asyncio.sleep(PAIRING_HOLD_MS / 1000 + POLL_S)
         result = await hass.step(flow_id, {"key": ""})
     assert result["type"] == CREATED, result
@@ -97,19 +97,19 @@ async def test_hass_adds_switches_follows_and_removes(hass: Hass, lan: Lan):
     try:
         switch = await _outlet(hass, result["title"], 0)
         await hass.service("switch", "turn_on", entity_id=switch)
-        await eventually(lambda: _lan_port(lan, 0, True), "HA's turn_on to reach the strip", FOLLOW_TIMEOUT_S)
-        if lan.secret is not None:
-            lan.sync_counter()   # HA's signed writes spent counters
-        assert lan.write("PUT", "/v1/ports", {"on": [False] * len(lan.get("/v1/ports").json()["on"])}).status == 200
+        await eventually(lambda: _wifi_port(wifi, 0, True), "HA's turn_on to reach the strip", FOLLOW_TIMEOUT_S)
+        if wifi.secret is not None:
+            wifi.sync_counter()   # HA's signed writes spent counters
+        assert wifi.write("PUT", "/v1/ports", {"on": [False] * len(wifi.get("/v1/ports").json()["on"])}).status == 200
         await eventually(lambda: _state_is(hass, switch, "off"), "HA to follow a change made on the strip", FOLLOW_TIMEOUT_S)
     finally:
         await hass.remove_entry(entry_id)
-        lan.write("PUT", "/v1/name", {"name": None})
+        wifi.write("PUT", "/v1/name", {"name": None})
     assert all(e["entry_id"] != entry_id for e in await hass.entries())
 
 
-async def _lan_port(lan: Lan, port: int, on: bool) -> bool:
-    return lan.get("/v1/ports").json()["on"][port] == on
+async def _wifi_port(wifi: WifiClient, port: int, on: bool) -> bool:
+    return wifi.get("/v1/ports").json()["on"][port] == on
 
 
 async def _state_is(hass: Hass, entity_id: str, state: str) -> bool:

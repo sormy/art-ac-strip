@@ -7,7 +7,7 @@ import pytest
 
 import wire as proto
 from harness import SECRET
-from lan import Lan
+from wifi_client import WifiClient
 
 pytestmark = pytest.mark.cli
 
@@ -65,24 +65,24 @@ async def test_name_over_ble(strip, strip_addr):
         await strip.write_name(None)
 
 
-@pytest.mark.lan
-async def test_wifi_status_over_ble(strip, strip_addr, lan_host):
+@pytest.mark.wifi
+async def test_wifi_status_over_ble(strip, strip_addr, wifi_host):
     rc, out, err = await cli("-a", strip_addr, "wifi", "status")
     assert rc == 0, err
-    assert out.strip() == f"station: connected  ip {lan_host}"
+    assert out.strip() == f"station: connected  ip {wifi_host}"
 
 
-@pytest.mark.lan
-async def test_switch_over_the_lan(lan: Lan, strip):
-    key = SECRET if lan.secret is not None else None
+@pytest.mark.wifi
+async def test_switch_over_wifi(wifi: WifiClient, strip):
+    key = SECRET if wifi.secret is not None else None
     try:
-        rc, _, err = await cli("-H", lan.host, "on", "1", key=key)
+        rc, _, err = await cli("-H", wifi.host, "on", "1", key=key)
         assert rc == 0, err
         assert proto.port_states(await strip.read_status())[1]
-        rc, out, err = await cli("-H", lan.host, "status")
+        rc, out, err = await cli("-H", wifi.host, "status")
         assert rc == 0, err
         assert "1/" in out.splitlines()[0]
     finally:
-        rc, _, err = await cli("-H", lan.host, "all-off", key=key)
+        rc, _, err = await cli("-H", wifi.host, "all-off", key=key)
     assert rc == 0, err
 

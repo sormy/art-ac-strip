@@ -1,5 +1,5 @@
 """What entities see of a strip, whatever the transport: BLE (device.StripDevice) or LAN
-(lan_device.LanStripDevice). Holds the shared state; each transport supplies the writes."""
+(wifi_device.WifiStripDevice). Holds the shared state; each transport supplies the writes."""
 
 from __future__ import annotations
 

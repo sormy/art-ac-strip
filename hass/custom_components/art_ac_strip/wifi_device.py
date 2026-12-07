@@ -19,16 +19,16 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from .const import (
     AUTH_TAG_LEN,
     DOMAIN,
-    LAN_API,
-    LAN_API_VERSION,
-    LAN_BACKOFF_GROWTH,
-    LAN_BACKOFF_MAX,
-    LAN_BACKOFF_MIN,
-    LAN_COUNTER_HEADER,
-    LAN_EVENT_IDLE,
-    LAN_KEY_LABEL,
-    LAN_REQUEST_TIMEOUT,
-    LAN_SIGNATURE_HEADER,
+    WIFI_API,
+    WIFI_API_VERSION,
+    WIFI_BACKOFF_GROWTH,
+    WIFI_BACKOFF_MAX,
+    WIFI_BACKOFF_MIN,
+    WIFI_COUNTER_HEADER,
+    WIFI_EVENT_IDLE,
+    WIFI_KEY_LABEL,
+    WIFI_REQUEST_TIMEOUT,
+    WIFI_SIGNATURE_HEADER,
 )
 from .strip import PowerOnPolicy, Strip, StripInfo
 
@@ -45,7 +45,7 @@ TABLE_FULL: Final = "table_full"
 JSON_TYPE: Final = "application/json"
 
 
-class LanError(Exception):
+class WifiError(Exception):
     """The strip refused a request (`code` is its error), or answered with something that isn't its API."""
 
     def __init__(self, message: str, code: str = BAD_RESPONSE) -> None:
@@ -56,7 +56,7 @@ class LanError(Exception):
 def _list(doc: object, key: str, length: int) -> list[object]:
     value = cast(dict[str, object], doc).get(key) if isinstance(doc, dict) else None
     if not isinstance(value, list) or len(cast(list[object], value)) != length:
-        raise LanError(f"{key}: expected {length} items")
+        raise WifiError(f"{key}: expected {length} items")
     return cast(list[object], value)
 
 
@@ -64,14 +64,14 @@ def decode_mask(doc: object, port_count: int) -> int:
     mask = 0
     for i, on in enumerate(_list(doc, "on", port_count)):
         if not isinstance(on, bool):
-            raise LanError("on: expected booleans")
+            raise WifiError("on: expected booleans")
         mask |= on << i
     return mask
 
 
 def _policy(token: object) -> int:
     if token not in POLICY_TOKENS:
-        raise LanError(f"unknown policy {token!r}")
+        raise WifiError(f"unknown policy {token!r}")
     return POLICY_TOKENS.index(cast(str, token))
 
 
@@ -85,12 +85,12 @@ def encode_policy(policy: PowerOnPolicy) -> dict[str, object]:
 
 
 def _url(host: str, path: str) -> str:
-    return f"http://{host}{LAN_API}{path}"
+    return f"http://{host}{WIFI_API}{path}"
 
 
-def derive_lan_key(secret: bytes) -> bytes:
+def derive_wifi_key(secret: bytes) -> bytes:
     """The LAN signing key: kept apart from BLE, which signs with the secret itself."""
-    return hmac.new(secret, LAN_KEY_LABEL, hashlib.sha256).digest()
+    return hmac.new(secret, WIFI_KEY_LABEL, hashlib.sha256).digest()
 
 
 def sign_request(key: bytes, method: str, path: str, counter: int, payload: bytes) -> str:
@@ -113,7 +113,7 @@ async def _request(
 ) -> object:
     data = None if body is None else _encode(body)
     headers = (headers or {}) | ({} if body is None else {"Content-Type": JSON_TYPE})
-    timeout = aiohttp.ClientTimeout(total=LAN_REQUEST_TIMEOUT)
+    timeout = aiohttp.ClientTimeout(total=WIFI_REQUEST_TIMEOUT)
     async with session.request(method, _url(host, path), data=data, headers=headers, timeout=timeout) as resp:
         try:
             doc: object = await resp.json(content_type=None)
@@ -122,41 +122,41 @@ async def _request(
         if resp.status >= HTTPStatus.BAD_REQUEST:
             error = cast(dict[str, object], doc).get("error") if isinstance(doc, dict) else None
             code = error if isinstance(error, str) else f"http_{resp.status}"
-            raise LanError(f"{method} {path}: {code}", code)
+            raise WifiError(f"{method} {path}: {code}", code)
         return doc
 
 
 def decode_counter(doc: object) -> int:
     value = cast(dict[str, object], doc).get("counter") if isinstance(doc, dict) else None
     if not isinstance(value, str) or not (value.isascii() and value.isdecimal()):
-        raise LanError(f"counter: unexpected {doc!r}")
+        raise WifiError(f"counter: unexpected {doc!r}")
     return int(value)
 
 
 async def async_enroll(session: aiohttp.ClientSession, host: str, secret: bytes) -> None:
-    """Hand the strip a new secret; only its button window admits one (else LanError window_closed)."""
+    """Hand the strip a new secret; only its button window admits one (else WifiError window_closed)."""
     await _request(session, host, "POST", "/auth/secrets", {"secret": secret.hex()})
 
 
 @dataclass(frozen=True, slots=True)
-class LanInfo(StripInfo):
+class WifiInfo(StripInfo):
     security: str
 
 
-async def async_read_info(session: aiohttp.ClientSession, host: str) -> LanInfo:
+async def async_read_info(session: aiohttp.ClientSession, host: str) -> WifiInfo:
     doc = await _request(session, host, "GET", "/info")
     fields = cast(dict[str, object], doc) if isinstance(doc, dict) else {}
     version, ports, security = fields.get("version"), fields.get("ports"), fields.get("security")
     name = fields.get("name")  # absent on firmware from before names
-    if type(version) is not int or version != LAN_API_VERSION:
-        raise LanError(f"info: strip speaks API v{version!r}, this integration v{LAN_API_VERSION}")
+    if type(version) is not int or version != WIFI_API_VERSION:
+        raise WifiError(f"info: strip speaks API v{version!r}, this integration v{WIFI_API_VERSION}")
     if type(ports) is not int or ports < 1 or not isinstance(security, str) or not isinstance(name, str | None):
-        raise LanError(f"info: unexpected {doc!r}")
-    return LanInfo(port_count=ports, name=name or None, security=security)
+        raise WifiError(f"info: unexpected {doc!r}")
+    return WifiInfo(port_count=ports, name=name or None, security=security)
 
 
-class LanStripDevice(Strip):
-    transport_errors = (LanError, aiohttp.ClientError, TimeoutError)
+class WifiStripDevice(Strip):
+    transport_errors = (WifiError, aiohttp.ClientError, TimeoutError)
 
     def __init__(
         self,
@@ -171,10 +171,10 @@ class LanStripDevice(Strip):
         self._session = session
         self.host = host
         self.port_count = port_count
-        self._key = None if secret is None else derive_lan_key(secret)  # None: an open strip
+        self._key = None if secret is None else derive_wifi_key(secret)  # None: an open strip
         self._counter: int | None = None  # the strip's last honoured counter, as far as we know
         self._write_lock = asyncio.Lock()  # one signed write in flight, so counters reach the strip in order
-        self._backoff = LAN_BACKOFF_MIN
+        self._backoff = WIFI_BACKOFF_MIN
         self._stream_lost = False  # warned of an outage no event has ended yet
 
     @property
@@ -191,7 +191,7 @@ class LanStripDevice(Strip):
             return await _request(self._session, self.host, method, path, body)
         try:
             return await self._write(method, path, body)
-        except LanError as e:
+        except WifiError as e:
             if e.code == BAD_SIGNATURE:  # unsigned to a strip that signs, or a key it doesn't know
                 raise ConfigEntryAuthFailed(f"{self.address}: the strip refused our key") from e
             raise
@@ -202,7 +202,7 @@ class LanStripDevice(Strip):
         async with self._write_lock:
             try:
                 return await self._signed(self._key, method, path, body)
-            except LanError as e:
+            except WifiError as e:
                 if e.code != STALE_COUNTER:
                     raise
                 self._counter = None  # refused, so nothing happened: resync and resend
@@ -213,8 +213,8 @@ class LanStripDevice(Strip):
             self._counter = decode_counter(await _request(self._session, self.host, "GET", "/auth/counter"))
         self._counter += 1
         payload = b"" if body is None else _encode(body)
-        signature = sign_request(key, method, LAN_API + path, self._counter, payload)
-        headers = {LAN_COUNTER_HEADER: str(self._counter), LAN_SIGNATURE_HEADER: signature}
+        signature = sign_request(key, method, WIFI_API + path, self._counter, payload)
+        headers = {WIFI_COUNTER_HEADER: str(self._counter), WIFI_SIGNATURE_HEADER: signature}
         return await _request(self._session, self.host, method, path, body, headers)
 
     async def _set_port(self, port: int, on: bool) -> None:
@@ -239,7 +239,7 @@ class LanStripDevice(Strip):
             try:
                 await self._read_stream()
                 reason = "stream closed"
-            except (aiohttp.ClientError, TimeoutError, ValueError, LanError) as e:
+            except (aiohttp.ClientError, TimeoutError, ValueError, WifiError) as e:
                 reason = repr(e)
             if not self._stream_lost:
                 _LOGGER.warning("%s: event stream lost (%s); retrying", self.address, reason)
@@ -247,13 +247,13 @@ class LanStripDevice(Strip):
             self._set_mask(None)
             self._apply_policy(None)
             await asyncio.sleep(self._backoff)
-            self._backoff = min(self._backoff * LAN_BACKOFF_GROWTH, LAN_BACKOFF_MAX)
+            self._backoff = min(self._backoff * WIFI_BACKOFF_GROWTH, WIFI_BACKOFF_MAX)
 
     async def _read_stream(self) -> None:
-        timeout = aiohttp.ClientTimeout(total=None, sock_read=LAN_EVENT_IDLE)
+        timeout = aiohttp.ClientTimeout(total=None, sock_read=WIFI_EVENT_IDLE)
         async with self._session.get(_url(self.host, "/events"), timeout=timeout) as resp:
             if resp.status >= HTTPStatus.BAD_REQUEST:
-                raise LanError(f"events: http {resp.status}")
+                raise WifiError(f"events: http {resp.status}")
             event = ""
             async for raw in resp.content:
                 line = raw.decode(errors="replace").rstrip("\r\n")
@@ -272,4 +272,4 @@ class LanStripDevice(Strip):
         if self._stream_lost:
             _LOGGER.info("%s: event stream restored", self.address)
             self._stream_lost = False
-        self._backoff = LAN_BACKOFF_MIN  # the stream is delivering: a later drop retries fast
+        self._backoff = WIFI_BACKOFF_MIN  # the stream is delivering: a later drop retries fast

@@ -34,7 +34,7 @@ SECURITY_HMAC = "hmac"
 COUNTER_HEADER = "X-Strip-Counter"
 SIGNATURE_HEADER = "X-Strip-Signature"
 DIGEST_HEADER = "X-Strip-Image-Digest"
-LAN_KEY_LABEL = b"art-ac-strip lan"
+WIFI_KEY_LABEL = b"art-ac-strip lan"
 STALE_COUNTER = "stale_counter"
 BAD_SIGNATURE = "bad_signature"
 BAD_RESPONSE = "bad_response"
@@ -47,7 +47,7 @@ IMAGE_TYPE = "application/octet-stream"
 T = TypeVar("T")
 
 
-class LanError(Exception):
+class WifiError(Exception):
     """The strip answered with an error, or with something that isn't its API."""
 
     def __init__(self, code: str, detail: str | None = None) -> None:
@@ -80,7 +80,7 @@ class Info:
 
 
 @dataclass(frozen=True, slots=True)
-class LanFound:
+class WifiFound:
     id: str
     host: str  # "ip:port"
     ports: int | None
@@ -92,7 +92,7 @@ class LanFound:
 def _field(doc: dict[str, object], key: str, kind: type[T]) -> T:
     value = doc.get(key)
     if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
-        raise LanError(BAD_RESPONSE, f"{key}: expected {kind.__name__}")
+        raise WifiError(BAD_RESPONSE, f"{key}: expected {kind.__name__}")
     return value
 
 
@@ -102,7 +102,7 @@ def _optional(doc: dict[str, object], key: str, kind: type[T]) -> T | None:
 
 def _object(body: object) -> dict[str, object]:
     if not isinstance(body, dict):
-        raise LanError(BAD_RESPONSE, "expected a JSON object")
+        raise WifiError(BAD_RESPONSE, "expected a JSON object")
     return {str(k): v for k, v in body.items()}
 
 
@@ -125,7 +125,7 @@ def decode_info(body: object) -> Info:
     doc = _object(body)
     version = _field(doc, "version", int)
     if version != API_VERSION:
-        raise LanError(UNSUPPORTED_VERSION, f"strip speaks API v{version}, this client v{API_VERSION}")
+        raise WifiError(UNSUPPORTED_VERSION, f"strip speaks API v{version}, this client v{API_VERSION}")
     return Info(
         version=version,
         ports=_field(doc, "ports", int),
@@ -136,18 +136,18 @@ def decode_info(body: object) -> Info:
     )
 
 
-def decode_error(body: object, status: int) -> LanError:
+def decode_error(body: object, status: int) -> WifiError:
     try:
         doc = _object(body)
-        return LanError(_field(doc, "error", str), _optional(doc, "detail", str))
-    except LanError:
-        return LanError(f"http_{status}")
+        return WifiError(_field(doc, "error", str), _optional(doc, "detail", str))
+    except WifiError:
+        return WifiError(f"http_{status}")
 
 
 def _list(doc: dict[str, object], key: str, length: int) -> list[object]:
     value = doc.get(key)
     if not isinstance(value, list) or len(cast(list[object], value)) != length:
-        raise LanError(BAD_RESPONSE, f"{key}: expected {length} items")
+        raise WifiError(BAD_RESPONSE, f"{key}: expected {length} items")
     return cast(list[object], value)
 
 
@@ -156,14 +156,14 @@ def decode_ports(body: object, port_count: int) -> int:
     mask = 0
     for i, on in enumerate(_list(_object(body), "on", port_count)):
         if not isinstance(on, bool):
-            raise LanError(BAD_RESPONSE, "on: expected booleans")
+            raise WifiError(BAD_RESPONSE, "on: expected booleans")
         mask |= on << i
     return mask
 
 
 def _policy(token: object) -> proto.PortPowerOnPolicy:
     if not isinstance(token, str) or token not in POLICY_TOKENS:
-        raise LanError(BAD_RESPONSE, f"unknown policy {token!r}")
+        raise WifiError(BAD_RESPONSE, f"unknown policy {token!r}")
     return POLICY_TOKENS[token]
 
 
@@ -179,13 +179,13 @@ def encode_policy(policy: proto.PowerOnPolicy) -> dict[str, object]:
 def decode_counter(body: object) -> int:
     value = _field(_object(body), "counter", str)
     if not (value.isascii() and value.isdecimal()):
-        raise LanError(BAD_RESPONSE, "counter: expected decimal digits")
+        raise WifiError(BAD_RESPONSE, "counter: expected decimal digits")
     return int(value)
 
 
-def derive_lan_key(secret: bytes) -> bytes:
+def derive_wifi_key(secret: bytes) -> bytes:
     """The LAN signing key: kept apart from BLE, which signs with the secret itself."""
-    return hmac.new(secret, LAN_KEY_LABEL, hashlib.sha256).digest()
+    return hmac.new(secret, WIFI_KEY_LABEL, hashlib.sha256).digest()
 
 
 def sign_request(key: bytes, method: str, path: str, counter: int, payload: bytes) -> str:
@@ -198,7 +198,7 @@ class Signer:
     """Signs writes with an enrolled secret, counting up from the strip's last honoured counter."""
 
     def __init__(self, secret: bytes) -> None:
-        self._key = derive_lan_key(secret)
+        self._key = derive_wifi_key(secret)
         self._counter: int | None = None  # unknown until read from the strip
         self._lock = asyncio.Lock()  # one write in flight, so counters reach the strip in order
 
@@ -215,7 +215,7 @@ class Signer:
         async with self._lock:
             try:
                 return await attempt(await self._headers(session, host, method, path, payload))
-            except LanError as e:
+            except WifiError as e:
                 if e.code != STALE_COUNTER:
                     raise
                 self._counter = None  # the strip refused that counter, so nothing happened: resending is safe
@@ -278,7 +278,7 @@ async def _request(method: str, host: str, path: str, body: object = None, signe
         return await _call(session, method, host, path, body, signer)
 
 
-class LanStrip:
+class WifiStrip:
     """A strip over its REST API; the same surface as ble_client.StripClient (strip.Strip)."""
 
     def __init__(self, session: aiohttp.ClientSession, host: str, info: Info) -> None:
@@ -406,7 +406,7 @@ class LanStrip:
                         self._dispatch(event, line.removeprefix("data:").removeprefix(" "))
         except (aiohttp.ClientError, TimeoutError):
             pass  # a dropped stream
-        except (ValueError, LanError) as e:
+        except (ValueError, WifiError) as e:
             self.link_error = e  # an event this client can't read: say so, not just "closed"
         finally:
             self.disconnected.set()
@@ -432,10 +432,10 @@ class LanStrip:
 
 
 @contextlib.asynccontextmanager
-async def connect(host: str) -> AsyncGenerator[LanStrip]:
+async def connect(host: str) -> AsyncGenerator[WifiStrip]:
     """A strip at host; call use_secret before writing to one with LAN `hmac`."""
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_S)) as session:
-        strip = LanStrip(session, host, decode_info(await _call(session, "GET", host, "/info")))
+        strip = WifiStrip(session, host, decode_info(await _call(session, "GET", host, "/info")))
         try:
             yield strip
         finally:
@@ -477,7 +477,7 @@ async def wifi_forget(host: str, *, signer: Signer | None = None) -> WifiStatus:
     return decode_wifi_status(await _request("DELETE", host, "/wifi", signer=signer))
 
 
-def decode_service(info: AsyncServiceInfo) -> LanFound | None:
+def decode_service(info: AsyncServiceInfo) -> WifiFound | None:
     """A discovered strip from its mDNS record, or None if the record has no address yet."""
     addresses = info.parsed_addresses()
     if not addresses or info.port is None:
@@ -485,7 +485,7 @@ def decode_service(info: AsyncServiceInfo) -> LanFound | None:
     # Relax on input: a foreign record's bytes needn't be UTF-8.
     txt = {k.decode(errors="replace"): v.decode(errors="replace") for k, v in info.properties.items() if v is not None}
     ports = txt.get(TXT_PORTS)
-    return LanFound(
+    return WifiFound(
         id=info.name.removesuffix("." + MDNS_SERVICE),
         host=f"{addresses[0]}:{info.port}",
         ports=int(ports) if ports and ports.isdigit() else None,
@@ -495,7 +495,7 @@ def decode_service(info: AsyncServiceInfo) -> LanFound | None:
     )
 
 
-async def discover(timeout: float = proto.SCAN_TIMEOUT_S) -> list[LanFound]:
+async def discover(timeout: float = proto.SCAN_TIMEOUT_S) -> list[WifiFound]:
     """Strips announcing `_art-ac-strip._tcp` on the LAN."""
     names: set[str] = set()
 

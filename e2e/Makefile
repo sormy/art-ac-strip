@@ -7,7 +7,7 @@
 PYTEST := uv run pytest $(if $(V),-v,-q)
 ADDR   := $(if $(STRIP_ADDR),--strip-addr $(STRIP_ADDR),)
 
-.PHONY: help setup list bond unbond smoke main extended regression bonded hmac lan test all integ integ-quick clean
+.PHONY: help setup list bond unbond smoke main extended regression bonded hmac wifi test all integ integ-quick clean
 
 help: ## list targets
 	@grep -hE '^[a-z_-]+:.*## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN{FS=":.*## "}{printf "  \033[36m%-12s\033[0m %s\n",$$1,$$2}'
@@ -42,8 +42,8 @@ bonded: ## bonded-only (pairs and factory-resets)
 hmac: ## open+hmac-cmd only
 	$(PYTEST) -m hmac $(ADDR)
 
-lan: ## Wi-Fi builds: the REST API over the LAN (needs E2E_WIFI_SSID + E2E_WIFI_PSK)
-	$(PYTEST) -m lan $(ADDR)
+wifi: ## Wi-Fi builds: the REST API over the LAN (needs E2E_WIFI_SSID + E2E_WIFI_PSK)
+	$(PYTEST) -m wifi $(ADDR)
 
 test: ## every applicable test (each run starts from a factory-reset, host-forgotten clean slate)
 	$(PYTEST) $(ADDR)

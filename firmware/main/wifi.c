@@ -288,7 +288,7 @@ static esp_err_t start_mdns(void) {
     mdns_txt_item_t txt[] = {
         { "v", version },
         { "n", ports },
-        { "sec", WIFI_LAN_SECURITY },
+        { "sec", WIFI_SECURITY },
         { "fw", ota_version() },
     };
     ESP_RETURN_ON_ERROR(mdns_init(), TAG, "mdns_init");

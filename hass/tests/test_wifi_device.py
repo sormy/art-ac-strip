@@ -1,4 +1,4 @@
-"""LanStripDevice against a local stand-in for the strip's REST API and event stream."""
+"""WifiStripDevice against a local stand-in for the strip's REST API and event stream."""
 
 from __future__ import annotations
 
@@ -16,9 +16,9 @@ from aiohttp.test_utils import TestServer
 
 from homeassistant.exceptions import HomeAssistantError
 
-from custom_components.art_ac_strip import lan_device
-from custom_components.art_ac_strip.lan_device import LanError, LanInfo, LanStripDevice, async_read_info
+from custom_components.art_ac_strip import wifi_device
 from custom_components.art_ac_strip.strip import PowerOnPolicy, device_id_for_address
+from custom_components.art_ac_strip.wifi_device import WifiError, WifiInfo, WifiStripDevice, async_read_info
 
 DEVICE_ID = "art-ac-strip-a1b2c3"
 END = None  # pushed into an event queue: the strip closes that stream
@@ -96,8 +96,8 @@ async def session() -> AsyncIterator[aiohttp.ClientSession]:
 
 
 @pytest.fixture
-async def strip(monkeypatch, socket_enabled, session) -> AsyncIterator[tuple[FakeStrip, LanStripDevice]]:
-    monkeypatch.setattr(lan_device, "LAN_BACKOFF_MIN", 0)
+async def strip(monkeypatch, socket_enabled, session) -> AsyncIterator[tuple[FakeStrip, WifiStripDevice]]:
+    monkeypatch.setattr(wifi_device, "WIFI_BACKOFF_MIN", 0)
     fake = FakeStrip()
     app = web.Application(middlewares=[fake.verify])
     app.router.add_get("/v1/auth/counter", fake.get_counter)
@@ -108,12 +108,12 @@ async def strip(monkeypatch, socket_enabled, session) -> AsyncIterator[tuple[Fak
     app.router.add_get("/v1/events", fake.events)
     server = TestServer(app)
     await server.start_server()
-    yield fake, LanStripDevice(session, f"{server.host}:{server.port}", DEVICE_ID, "Strip", 6)
+    yield fake, WifiStripDevice(session, f"{server.host}:{server.port}", DEVICE_ID, "Strip", 6)
     await server.close()
 
 
 @pytest.fixture
-async def follow() -> AsyncIterator[Callable[[LanStripDevice], None]]:
+async def follow() -> AsyncIterator[Callable[[WifiStripDevice], None]]:
     """Run a device's event loop for the test, as the config entry does."""
     tasks: list[asyncio.Task[None]] = []
     yield lambda device: tasks.append(asyncio.create_task(device.async_follow_events()))
@@ -164,7 +164,7 @@ async def test_refused_write_raises(strip) -> None:
 
 
 async def test_unreachable_strip_raises(socket_enabled, session) -> None:
-    gone = LanStripDevice(session, "127.0.0.1:1", DEVICE_ID, "Strip", 6)
+    gone = WifiStripDevice(session, "127.0.0.1:1", DEVICE_ID, "Strip", 6)
     with pytest.raises(HomeAssistantError, match=DEVICE_ID):
         await gone.set_port(0, True)
 
@@ -206,16 +206,16 @@ async def test_garbled_event_drops_the_stream(strip, follow) -> None:
 @pytest.mark.parametrize(
     ("decode", "doc"),
     [
-        (lan_device.decode_mask, {"on": [True] * 5}),
-        (lan_device.decode_mask, {"on": [1, 0, 0, 0, 0, 0]}),
-        (lan_device.decode_mask, ["on"]),
-        (lan_device.decode_policy, {"system": "last_state", "ports": ["on"] * 6}),
-        (lan_device.decode_policy, {"system": "on", "ports": ["On"] * 6}),
-        (lan_device.decode_policy, {"system": "on"}),
+        (wifi_device.decode_mask, {"on": [True] * 5}),
+        (wifi_device.decode_mask, {"on": [1, 0, 0, 0, 0, 0]}),
+        (wifi_device.decode_mask, ["on"]),
+        (wifi_device.decode_policy, {"system": "last_state", "ports": ["on"] * 6}),
+        (wifi_device.decode_policy, {"system": "on", "ports": ["On"] * 6}),
+        (wifi_device.decode_policy, {"system": "on"}),
     ],
 )
 def test_decoders_reject(decode, doc) -> None:
-    with pytest.raises(LanError):
+    with pytest.raises(WifiError):
         decode(doc, 6)
 
 
@@ -230,7 +230,7 @@ def test_decoders_reject(decode, doc) -> None:
 async def test_read_info(strip, session, fields, name) -> None:
     fake, device = strip
     fake.info = {"version": 1, "ports": 6, "id": DEVICE_ID, "security": "open"} | fields
-    assert await async_read_info(session, device.host) == LanInfo(port_count=6, name=name, security="open")
+    assert await async_read_info(session, device.host) == WifiInfo(port_count=6, name=name, security="open")
 
 
 @pytest.mark.parametrize(
@@ -247,7 +247,7 @@ async def test_read_info(strip, session, fields, name) -> None:
 async def test_read_info_rejects(strip, session, info) -> None:
     fake, device = strip
     fake.info = info
-    with pytest.raises(LanError, match="info"):
+    with pytest.raises(WifiError, match="info"):
         await async_read_info(session, device.host)
 
 
@@ -263,17 +263,17 @@ def test_device_id_for_address(address, device_id) -> None:
 
 
 SECRET = b"\x42" * 32
-LAN_KEY_HEX = "b1405606dfce302eca975c879f07dbae3c41401bd79b59e284f3280ca653eea5"  # HMAC-SHA256(SECRET, label)
+WIFI_KEY_HEX = "b1405606dfce302eca975c879f07dbae3c41401bd79b59e284f3280ca653eea5"  # HMAC-SHA256(SECRET, label)
 
 
-def test_lan_key_is_derived_from_the_secret() -> None:
-    assert lan_device.derive_lan_key(SECRET).hex() == LAN_KEY_HEX
+def test_wifi_key_is_derived_from_the_secret() -> None:
+    assert wifi_device.derive_wifi_key(SECRET).hex() == WIFI_KEY_HEX
 
 
 async def test_concurrent_signed_writes_take_turns(strip, session) -> None:
     fake, device = strip
     fake.secret, fake.counter = SECRET, 7
-    signed = LanStripDevice(session, device.host, DEVICE_ID, "Strip", 6, SECRET)
+    signed = WifiStripDevice(session, device.host, DEVICE_ID, "Strip", 6, SECRET)
     await asyncio.gather(*(signed.set_port(n, True) for n in range(6)))
     assert fake.counter == 13
     assert fake.on == [True] * 6
@@ -282,7 +282,7 @@ async def test_concurrent_signed_writes_take_turns(strip, session) -> None:
 async def test_signed_writes_resync_a_stale_counter(strip, session) -> None:
     fake, device = strip
     fake.secret, fake.counter = SECRET, 7
-    signed = LanStripDevice(session, device.host, DEVICE_ID, "Strip", 6, SECRET)
+    signed = WifiStripDevice(session, device.host, DEVICE_ID, "Strip", 6, SECRET)
     await signed.set_port(0, True)
     assert fake.counter == 8
     fake.counter = 50  # another client spent counters meanwhile
@@ -295,7 +295,7 @@ async def test_unknown_key_asks_for_reauth(strip, session) -> None:
     fake, device = strip
     fake.secret = SECRET
     reauths: list[None] = []
-    stranger = LanStripDevice(session, device.host, DEVICE_ID, "Strip", 6, b"\x00" * 32)
+    stranger = WifiStripDevice(session, device.host, DEVICE_ID, "Strip", 6, b"\x00" * 32)
     for refused in (device, stranger):  # no key at all, a key the strip doesn't know
         refused.on_auth_failed = lambda: reauths.append(None)
         with pytest.raises(HomeAssistantError, match="refused our key"):
@@ -305,5 +305,5 @@ async def test_unknown_key_asks_for_reauth(strip, session) -> None:
 
 @pytest.mark.parametrize("doc", [{"counter": 5}, {"counter": "x"}, {"counter": "\u00b2"}, []])
 def test_decode_counter_rejects(doc) -> None:
-    with pytest.raises(LanError):
-        lan_device.decode_counter(doc)
+    with pytest.raises(WifiError):
+        wifi_device.decode_counter(doc)

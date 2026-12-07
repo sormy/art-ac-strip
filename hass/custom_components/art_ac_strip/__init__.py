@@ -22,9 +22,9 @@ from .const import (
     STATUS_ADVERT_GRACE,
 )
 from .device import StripDevice
-from .lan_device import LanStripDevice
 from .pairing_agent import remove_bond
 from .strip import Strip
+from .wifi_device import WifiStripDevice
 
 PLATFORMS = [Platform.SWITCH, Platform.SELECT]
 
@@ -36,15 +36,15 @@ type StripConfigEntry = ConfigEntry[Strip]
 async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> bool:
     """Set up art-ac-strip from a config entry: over the LAN if it has a host, else over BLE."""
     if CONF_HOST in entry.data:
-        return await _setup_lan(hass, entry)
+        return await _setup_wifi(hass, entry)
     return await _setup_ble(hass, entry)
 
 
-async def _setup_lan(hass: HomeAssistant, entry: StripConfigEntry) -> bool:
+async def _setup_wifi(hass: HomeAssistant, entry: StripConfigEntry) -> bool:
     host: str = entry.data[CONF_HOST]
     _LOGGER.info("%s: setting up '%s' at %s", entry.data[CONF_DEVICE_ID], entry.title, host)
     key_hex: str = entry.data.get(CONF_KEY) or ""
-    device = LanStripDevice(
+    device = WifiStripDevice(
         async_get_clientsession(hass),
         host,
         entry.data[CONF_DEVICE_ID],

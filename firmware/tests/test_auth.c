@@ -213,12 +213,12 @@ static void test_failed_enroll_leaves_table_as_it_was(void) {
 }
 
 #define LABEL "lan"
-static const uint8_t LAN_MSG[] = "PUT\n/v1/ports/0\n5\n{\"on\":true}";
+static const uint8_t WIFI_MSG[] = "PUT\n/v1/ports/0\n5\n{\"on\":true}";
 
 static void sign_labelled(const uint8_t secret[AUTH_SECRET_LEN], uint8_t full[32]) {
     uint8_t key[AUTH_SECRET_LEN];
     stub_hmac_fake(secret, AUTH_SECRET_LEN, (const uint8_t *)LABEL, strlen(LABEL), key);
-    stub_hmac_fake(key, AUTH_SECRET_LEN, LAN_MSG, sizeof LAN_MSG - 1, full);
+    stub_hmac_fake(key, AUTH_SECRET_LEN, WIFI_MSG, sizeof WIFI_MSG - 1, full);
 }
 
 static void test_any_framing_one_counter(void) {
@@ -229,7 +229,7 @@ static void test_any_framing_one_counter(void) {
     auth_enroll(secret);
     uint8_t full[32];
     sign_labelled(secret, full);
-    TT_ASSERT_EQ(auth_check(LABEL, LAN_MSG, sizeof LAN_MSG - 1, 5, full), AUTH_OK);
+    TT_ASSERT_EQ(auth_check(LABEL, WIFI_MSG, sizeof WIFI_MSG - 1, 5, full), AUTH_OK);
     uint8_t tag[AUTH_TAG_LEN];
     sign(secret, CMD, sizeof CMD, 5, tag);
     TT_ASSERT_EQ(check(CMD, sizeof CMD, 5, tag), AUTH_REPLAY);   // counter 5 is spent, whatever the framing
@@ -243,9 +243,9 @@ static void test_label_separates_transports(void) {
     auth_enroll(secret);
     uint8_t labelled[32], raw[32];
     sign_labelled(secret, labelled);
-    stub_hmac_fake(secret, AUTH_SECRET_LEN, LAN_MSG, sizeof LAN_MSG - 1, raw);
-    TT_ASSERT_EQ(auth_check(NULL, LAN_MSG, sizeof LAN_MSG - 1, 5, labelled), AUTH_BAD_SIG);
-    TT_ASSERT_EQ(auth_check(LABEL, LAN_MSG, sizeof LAN_MSG - 1, 5, raw), AUTH_BAD_SIG);
+    stub_hmac_fake(secret, AUTH_SECRET_LEN, WIFI_MSG, sizeof WIFI_MSG - 1, raw);
+    TT_ASSERT_EQ(auth_check(NULL, WIFI_MSG, sizeof WIFI_MSG - 1, 5, labelled), AUTH_BAD_SIG);
+    TT_ASSERT_EQ(auth_check(LABEL, WIFI_MSG, sizeof WIFI_MSG - 1, 5, raw), AUTH_BAD_SIG);
 }
 
 extern int g_stub_nvs_set_u64_err;

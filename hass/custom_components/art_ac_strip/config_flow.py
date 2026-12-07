@@ -25,22 +25,22 @@ from .const import (
     CONF_KEY,
     CONF_PORT_COUNT,
     DOMAIN,
-    LAN_HTTP_PORT,
-    LAN_SECURITY_HMAC,
-    LAN_SECURITY_OPEN,
-    LAN_TXT_NAME,
     NAME_PREFIX,
+    WIFI_HTTP_PORT,
+    WIFI_SECURITY_HMAC,
+    WIFI_SECURITY_OPEN,
+    WIFI_TXT_NAME,
 )
 from .device import StripDevice, advert_requires_bonding, advert_says_hmac, advert_says_wifi
-from .lan_device import TABLE_FULL, WINDOW_CLOSED, LanError, async_enroll, async_read_info
 from .pairing_agent import is_bonded, remove_bond
 from .strip import StripInfo, device_id_for_address
+from .wifi_device import TABLE_FULL, WINDOW_CLOSED, WifiError, async_enroll, async_read_info
 
 _LOGGER = logging.getLogger(__name__)
 
 ALREADY_CONFIGURED: Final = "already_configured"
 ALREADY_IN_PROGRESS: Final = "already_in_progress"
-USE_LAN: Final = "use_lan"
+USE_WIFI: Final = "use_wifi"
 ENROLL_FAILED: Final = "enroll_failed"
 CANNOT_CONNECT: Final = "cannot_connect"
 CANNOT_REACH: Final = "cannot_reach"
@@ -87,9 +87,9 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._discovered: dict[str, BluetoothServiceInfoBleak] = {}
         self._info: BluetoothServiceInfoBleak | None = None
-        self._lan_host: str | None = None
-        self._lan_port_count: int | None = None
-        self._lan_name: str | None = None
+        self._wifi_host: str | None = None
+        self._wifi_port_count: int | None = None
+        self._wifi_name: str | None = None
         self._strip: StripDevice | None = None
 
     def _claim(self, device_id: str | None) -> str | None:
@@ -108,7 +108,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         """Triggered when a write fails for a key the strip won't take."""
         if CONF_HOST in entry_data:
             _LOGGER.info("%s: reauth started — the strip refused our key", entry_data[CONF_DEVICE_ID])
-            return await self.async_step_lan_key()  # can enroll a fresh key
+            return await self.async_step_wifi_key()  # can enroll a fresh key
         _LOGGER.info("%s: reauth started — the strip refused our key", entry_data[CONF_ADDRESS])
         return await self.async_step_reauth_confirm()
 
@@ -137,7 +137,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=claim)
         if advert_says_wifi(discovery_info.manufacturer_data):
             _LOGGER.debug("%s: Bluetooth discovery dropped: a Wi-Fi build, set up over the LAN", discovery_info.address)
-            return self.async_abort(reason=USE_LAN)
+            return self.async_abort(reason=USE_WIFI)
         self._info = discovery_info
         self.context["title_placeholders"] = {"name": discovery_info.name}
         _LOGGER.info("%s: discovered '%s' — starting setup", discovery_info.address, discovery_info.name)
@@ -171,53 +171,53 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
             return self.async_abort(reason=NOT_ART_AC_STRIP)
         if discovery_info.ip_address.version != 4:
             return self.async_abort(reason=NOT_IPV4_ADDRESS)
-        host = f"{discovery_info.host}:{discovery_info.port or LAN_HTTP_PORT}"
+        host = f"{discovery_info.host}:{discovery_info.port or WIFI_HTTP_PORT}"
         await self.async_set_unique_id(device_id)
         self._abort_if_unique_id_configured(updates={CONF_HOST: host})  # follow a new DHCP lease
         if claim := self._claim(device_id):
             _LOGGER.debug("%s: LAN discovery dropped: %s", device_id, claim)
             return self.async_abort(reason=claim)
-        self._lan_host = host
-        txt_name = discovery_info.properties.get(LAN_TXT_NAME)
-        self._lan_name = txt_name if isinstance(txt_name, str) and txt_name else None
-        self.context["title_placeholders"] = {"name": _label(device_id, self._lan_name)}
+        self._wifi_host = host
+        txt_name = discovery_info.properties.get(WIFI_TXT_NAME)
+        self._wifi_name = txt_name if isinstance(txt_name, str) and txt_name else None
+        self.context["title_placeholders"] = {"name": _label(device_id, self._wifi_name)}
         _LOGGER.info("%s: discovered on the LAN at %s", device_id, host)
         return await self.async_step_zeroconf_confirm()
 
     async def async_step_zeroconf_confirm(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Confirm, then read the strip's info: its outlet count and LAN security."""
-        assert self._lan_host is not None and self.unique_id is not None
+        assert self._wifi_host is not None and self.unique_id is not None
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
-                info = await async_read_info(async_get_clientsession(self.hass), self._lan_host)
-            except (aiohttp.ClientError, TimeoutError, LanError) as err:
+                info = await async_read_info(async_get_clientsession(self.hass), self._wifi_host)
+            except (aiohttp.ClientError, TimeoutError, WifiError) as err:
                 _LOGGER.warning("%s: info read failed: %r", self.unique_id, err)
                 errors["base"] = CANNOT_REACH
             else:
-                self._lan_port_count = info.port_count
-                self._lan_name = info.name
-                if info.security == LAN_SECURITY_OPEN:
-                    return self._create_lan_entry("")
-                if info.security == LAN_SECURITY_HMAC:
-                    return await self.async_step_lan_key()
+                self._wifi_port_count = info.port_count
+                self._wifi_name = info.name
+                if info.security == WIFI_SECURITY_OPEN:
+                    return self._create_wifi_entry("")
+                if info.security == WIFI_SECURITY_HMAC:
+                    return await self.async_step_wifi_key()
                 return self.async_abort(reason=UNSUPPORTED_SECURITY)
         return self.async_show_form(
             step_id="zeroconf_confirm",
             data_schema=vol.Schema({}),
             errors=errors,
-            description_placeholders={"name": _label(self.unique_id, self._lan_name)},
+            description_placeholders={"name": _label(self.unique_id, self._wifi_name)},
         )
 
-    async def async_step_lan_key(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+    async def async_step_wifi_key(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         """Key for a strip with LAN hmac, at setup, reconfigure, or reauth. Blank enrolls a fresh key during
         the button window; a pasted key is stored at setup (enrolled elsewhere) and re-enrolled on repair."""
         entry = self._repaired_entry()
         if entry is not None:
             host, device_id, stored = entry.data[CONF_HOST], entry.data[CONF_DEVICE_ID], entry.data.get(CONF_KEY, "")
         else:
-            assert self._lan_host is not None and self.unique_id is not None
-            host, device_id, stored = self._lan_host, self.unique_id, ""
+            assert self._wifi_host is not None and self.unique_id is not None
+            host, device_id, stored = self._wifi_host, self.unique_id, ""
         errors: dict[str, str] = {}
         if user_input is not None:
             try:
@@ -226,11 +226,11 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
                 errors["key"] = "invalid_key"
             else:
                 if key and entry is None:
-                    return self._create_lan_entry(key)
+                    return self._create_wifi_entry(key)
                 secret = bytes.fromhex(key) if key else secrets.token_bytes(AUTH_SECRET_LEN)
                 try:
                     await async_enroll(async_get_clientsession(self.hass), host, secret)
-                except LanError as err:
+                except WifiError as err:
                     _LOGGER.warning("%s: enroll failed: %r", device_id, err)
                     errors["base"] = err.code if err.code in (TABLE_FULL, WINDOW_CLOSED) else ENROLL_FAILED
                 except (aiohttp.ClientError, TimeoutError) as err:
@@ -240,9 +240,9 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
                     _LOGGER.info("%s: key enrolled over the LAN", device_id)
                     if entry is not None:
                         return self.async_update_reload_and_abort(entry, data={**entry.data, CONF_KEY: secret.hex()})
-                    return self._create_lan_entry(secret.hex())
+                    return self._create_wifi_entry(secret.hex())
         return self.async_show_form(
-            step_id="lan_key",
+            step_id="wifi_key",
             data_schema=vol.Schema({vol.Optional(CONF_KEY, default=stored): str}),
             errors=errors,
             description_placeholders={"name": device_id},
@@ -256,14 +256,14 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._get_reauth_entry()
         return None
 
-    def _create_lan_entry(self, key: str) -> ConfigFlowResult:
+    def _create_wifi_entry(self, key: str) -> ConfigFlowResult:
         assert self.unique_id is not None
         return self.async_create_entry(
-            title=self._lan_name or self.unique_id,
+            title=self._wifi_name or self.unique_id,
             data={
-                CONF_HOST: self._lan_host,
+                CONF_HOST: self._wifi_host,
                 CONF_DEVICE_ID: self.unique_id,
-                CONF_PORT_COUNT: self._lan_port_count,
+                CONF_PORT_COUNT: self._wifi_port_count,
                 CONF_KEY: key,
             },
         )
@@ -363,7 +363,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         """
         entry = self._get_reconfigure_entry()
         if CONF_ADDRESS not in entry.data:
-            return await self._reconfigure_lan(entry)
+            return await self._reconfigure_wifi(entry)
         address: str = entry.data[CONF_ADDRESS]
         _LOGGER.info("%s: reconfigure started", address)
         info = bluetooth.async_last_service_info(self.hass, address, connectable=True)
@@ -383,18 +383,18 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self.async_step_key()  # pre-fills the current key, or enrolls
         return self.async_abort(reason=NOTHING_TO_RECONFIGURE)  # open → nothing to re-establish
 
-    async def _reconfigure_lan(self, entry: ConfigEntry) -> ConfigFlowResult:
+    async def _reconfigure_wifi(self, entry: ConfigEntry) -> ConfigFlowResult:
         """LAN: read the strip's live security; hmac goes to the key screen, open has nothing to repair."""
         device_id: str = entry.data[CONF_DEVICE_ID]
         try:
             info = await async_read_info(async_get_clientsession(self.hass), entry.data[CONF_HOST])
-        except (aiohttp.ClientError, TimeoutError, LanError) as err:
+        except (aiohttp.ClientError, TimeoutError, WifiError) as err:
             _LOGGER.warning("%s: reconfigure info read failed: %r", device_id, err)
             return self.async_abort(reason=CANNOT_REACH)
         _LOGGER.info("%s: reconfigure detected LAN security %s", device_id, info.security)
-        if info.security == LAN_SECURITY_HMAC:
-            return await self.async_step_lan_key()  # re-enroll after a reset or a reflash to hmac
-        if info.security == LAN_SECURITY_OPEN:
+        if info.security == WIFI_SECURITY_HMAC:
+            return await self.async_step_wifi_key()  # re-enroll after a reset or a reflash to hmac
+        if info.security == WIFI_SECURITY_OPEN:
             return self.async_abort(reason=NOTHING_TO_RECONFIGURE)
         return self.async_abort(reason=UNSUPPORTED_SECURITY)
 

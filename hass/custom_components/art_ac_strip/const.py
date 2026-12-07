@@ -51,20 +51,20 @@ POLICY_RETRY_INTERVAL: Final = 60  # not yet loaded: retry sooner, healing the l
 
 # LAN (Wi-Fi builds; docs/WIFI.md)
 CONF_DEVICE_ID: Final = "device_id"  # LAN entries: the strip's id (art-ac-strip-xxxxxx), also its unique id
-LAN_API: Final = "/v1"
-LAN_HTTP_PORT: Final = 80
-LAN_SECURITY_OPEN: Final = "open"
-LAN_SECURITY_HMAC: Final = "hmac"
-LAN_COUNTER_HEADER: Final = "X-Strip-Counter"
-LAN_SIGNATURE_HEADER: Final = "X-Strip-Signature"
-LAN_KEY_LABEL: Final = b"art-ac-strip lan"  # derives the LAN signing key from an enrolled secret
-LAN_API_VERSION: Final = 1
-LAN_TXT_NAME: Final = "name"  # mDNS TXT key: the strip's name, when set
-LAN_REQUEST_TIMEOUT: Final = 10
-LAN_EVENT_IDLE: Final = 45  # three missed keepalives → the stream is dead
-LAN_BACKOFF_MIN: Final = 5
-LAN_BACKOFF_MAX: Final = 60
-LAN_BACKOFF_GROWTH: Final = 2
+WIFI_API: Final = "/v1"
+WIFI_HTTP_PORT: Final = 80
+WIFI_SECURITY_OPEN: Final = "open"
+WIFI_SECURITY_HMAC: Final = "hmac"
+WIFI_COUNTER_HEADER: Final = "X-Strip-Counter"
+WIFI_SIGNATURE_HEADER: Final = "X-Strip-Signature"
+WIFI_KEY_LABEL: Final = b"art-ac-strip lan"  # derives the Wi-Fi signing key from an enrolled secret
+WIFI_API_VERSION: Final = 1
+WIFI_TXT_NAME: Final = "name"  # mDNS TXT key: the strip's name, when set
+WIFI_REQUEST_TIMEOUT: Final = 10
+WIFI_EVENT_IDLE: Final = 45  # three missed keepalives → the stream is dead
+WIFI_BACKOFF_MIN: Final = 5
+WIFI_BACKOFF_MAX: Final = 60
+WIFI_BACKOFF_GROWTH: Final = 2
 
 # ports write op codes (op | port | _): HA sets ports one at a time.
 OP_PORT_ON: Final = 0x02

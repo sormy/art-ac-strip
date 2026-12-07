@@ -11,7 +11,7 @@ import sys
 
 import aiohttp
 
-from . import ble_client, keystore, lan_client, protocol as proto, tui
+from . import ble_client, keystore, protocol as proto, tui, wifi_client
 from .protocol import PortPowerOnPolicy
 from .strip import Strip, set_port_policy, set_system_policy
 
@@ -23,10 +23,10 @@ _BLE_WIFI_CMDS = frozenset({"status", "station"})
 _WIFI_JOIN_TIMEOUT_SEC = 45.0  # a scan, the handshake, and DHCP, with room for a slow router
 _WIFI_POLL_SEC = 1.0
 _TABLE_FULL_HINT = "factory-reset the strip (hold the button 10 s) to clear the keys, or pass --key"
-_LAN_ERROR_HINTS = {
-    lan_client.WINDOW_CLOSED: "hold the button until the LED breathes, then retry",
-    lan_client.TABLE_FULL: _TABLE_FULL_HINT,
-    lan_client.BAD_SIGNATURE: "the strip refused the key — `enroll` (with -H for the LAN) or pass --key",
+_WIFI_ERROR_HINTS = {
+    wifi_client.WINDOW_CLOSED: "hold the button until the LED breathes, then retry",
+    wifi_client.TABLE_FULL: _TABLE_FULL_HINT,
+    wifi_client.BAD_SIGNATURE: "the strip refused the key — `enroll` (with -H for the LAN) or pass --key",
 }
 
 # The system policy is what an INHERIT port resolves to, so it can't itself be INHERIT.
@@ -133,7 +133,7 @@ def render_wifi_link(link: proto.WifiLink) -> str:
     return line
 
 
-def render_wifi(st: lan_client.WifiStatus) -> str:
+def render_wifi(st: wifi_client.WifiStatus) -> str:
     line = f"{st.mode}: {st.state}"
     if st.ssid:
         line += f" {'to' if st.state == 'connected' else '·'} {st.ssid}"
@@ -152,8 +152,8 @@ def render_wifi(st: lan_client.WifiStatus) -> str:
     return line
 
 
-def render_scan(found: list[ble_client.Found], lan: list[lan_client.LanFound]) -> str:
-    if not found and not lan:
+def render_scan(found: list[ble_client.Found], wifi_found: list[wifi_client.WifiFound]) -> str:
+    if not found and not wifi_found:
         return "no art-ac-strip devices found"
     # One entry per strip, a line per way to reach it: the advertised name and the LAN id are the same id.
     links: dict[str, list[str]] = {}
@@ -167,7 +167,7 @@ def render_scan(found: list[ble_client.Found], lan: list[lan_client.LanFound]) -
         window = "   window open" if f.window_open else ""
         wifi = ", has wifi" if f.wifi else ""
         links.setdefault(f.name, []).append(f"ble   @{f.address}   {f.security}{wifi}, {badge}{window}")
-    for f in lan:
+    for f in wifi_found:
         detail = ", ".join(x for x in (f"{f.ports} ports" if f.ports else None, f.security, f.firmware) if x)
         names[f.id] = f.name
         links.setdefault(f.id, []).append(f"wifi  http://{f.host}   {detail}")
@@ -186,8 +186,8 @@ def _parse_mask(text: str) -> int:
 async def _dispatch(args: argparse.Namespace) -> int:
     cmd = args.cmd or "status"
     if cmd == "scan":
-        found, lan = await asyncio.gather(ble_client.scan(args.scan_timeout), _discover_lan(args.scan_timeout))
-        print(render_scan(found, lan))
+        found, wifi_found = await asyncio.gather(ble_client.scan(args.scan_timeout), _discover_wifi(args.scan_timeout))
+        print(render_scan(found, wifi_found))
         return 0
     if cmd == "wifi":
         return await _wifi(args)
@@ -195,7 +195,7 @@ async def _dispatch(args: argparse.Namespace) -> int:
         print(f"error: no such file: {args.file}", file=sys.stderr)
         return 1
     if args.host:
-        return await _lan(cmd, args)
+        return await _over_wifi(cmd, args)
 
     address = args.address or await _pick_address(args.scan_timeout)
     if address is None:
@@ -410,23 +410,23 @@ async def _pick_address(scan_timeout: float) -> str | None:
         return None
 
 
-async def _discover_lan(timeout: float) -> list[lan_client.LanFound]:
+async def _discover_wifi(timeout: float) -> list[wifi_client.WifiFound]:
     try:
-        return await lan_client.discover(timeout)
+        return await wifi_client.discover(timeout)
     except OSError as e:  # no usable network interface: BLE results still stand
         print(f"warning: LAN discovery failed: {describe_error(e)}", file=sys.stderr)
         return []
 
 
-async def _lan(cmd: str, args: argparse.Namespace) -> int:
+async def _over_wifi(cmd: str, args: argparse.Namespace) -> int:
     if cmd in _BLE_ONLY:
         print(f"error: {cmd} works over BLE only — drop --host", file=sys.stderr)
         return 2
     try:
-        async with lan_client.connect(args.host) as strip:
+        async with wifi_client.connect(args.host) as strip:
             if cmd == "enroll":
-                return await _lan_enroll(strip, args)
-            if strip.info.security == lan_client.SECURITY_HMAC:
+                return await _wifi_enroll(strip, args)
+            if strip.info.security == wifi_client.SECURITY_HMAC:
                 strip.use_secret(_resolve_secret(args, strip.info.id))
             if cmd == "version":
                 print(strip.info.firmware)
@@ -437,15 +437,15 @@ async def _lan(cmd: str, args: argparse.Namespace) -> int:
             elif _reads_name(cmd, args):
                 await _print_name(strip)
             elif cmd == "logs":
-                await _lan_logs(strip)
+                await _wifi_logs(strip)
             elif cmd == "ui":
                 await strip.ensure_controllable()
                 await tui.run(strip)
             else:
                 await _apply(cmd, args, strip)
                 await _show_status(strip)
-    except lan_client.LanError as e:
-        print(_describe_lan_error(e), file=sys.stderr)
+    except wifi_client.WifiError as e:
+        print(_describe_wifi_error(e), file=sys.stderr)
         return 1
     except (aiohttp.ClientError, TimeoutError, ValueError) as e:
         print(f"error: {describe_error(e)}", file=sys.stderr)
@@ -453,41 +453,41 @@ async def _lan(cmd: str, args: argparse.Namespace) -> int:
     return 0
 
 
-async def _lan_logs(strip: lan_client.LanStrip) -> None:
+async def _wifi_logs(strip: wifi_client.WifiStrip) -> None:
     print(f"streaming logs from {strip.info.id} — Ctrl-C to stop", file=sys.stderr)
     await strip.subscribe_logs(lambda line: print(line, end="", flush=True))
     await strip.disconnected.wait()
     print(f"stream closed: {strip.link_error}" if strip.link_error else "stream closed", file=sys.stderr)
 
 
-def _describe_lan_error(e: lan_client.LanError) -> str:
-    hint = _LAN_ERROR_HINTS.get(e.code)
+def _describe_wifi_error(e: wifi_client.WifiError) -> str:
+    hint = _WIFI_ERROR_HINTS.get(e.code)
     return f"error: {describe_error(e)}" + (f" — {hint}" if hint else "")
 
 
-async def _lan_enroll(strip: lan_client.LanStrip, args: argparse.Namespace) -> int:
-    if strip.info.security != lan_client.SECURITY_HMAC:
+async def _wifi_enroll(strip: wifi_client.WifiStrip, args: argparse.Namespace) -> int:
+    if strip.info.security != wifi_client.SECURITY_HMAC:
         print(f"error: the strip isn't in hmac mode (LAN security: {strip.info.security})", file=sys.stderr)
         return 1
     secret = _key_bytes(args.key) if args.key else keystore.generate()
     try:
         await strip.enroll(secret)
-    except lan_client.LanError as e:
-        print(_describe_lan_error(e), file=sys.stderr)
+    except wifi_client.WifiError as e:
+        print(_describe_wifi_error(e), file=sys.stderr)
         return 1
     keystore.save(strip.info.id, secret)
     print(f"enrolled — secret saved for {strip.info.id}", file=sys.stderr)
     return 0
 
 
-async def _wifi_credentials(host: str, args: argparse.Namespace) -> tuple[str, lan_client.Signer | None, bytes | None]:
+async def _wifi_credentials(host: str, args: argparse.Namespace) -> tuple[str, wifi_client.Signer | None, bytes | None]:
     """Id, signer, and a secret to enroll alongside (window only; saved before sending)."""
-    info = await lan_client.get_info(host)
-    if info.security != lan_client.SECURITY_HMAC:
+    info = await wifi_client.get_info(host)
+    if info.security != wifi_client.SECURITY_HMAC:
         return info.id, None, None
     secret = _resolve_secret(args, info.id)
-    if not (await lan_client.wifi_status(host)).window:
-        return info.id, None if secret is None else lan_client.Signer(secret), None
+    if not (await wifi_client.wifi_status(host)).window:
+        return info.id, None if secret is None else wifi_client.Signer(secret), None
     if args.wifi_cmd == _WIFI_FORGET:
         return info.id, None, None
     secret = secret or keystore.generate()
@@ -537,26 +537,26 @@ async def _ble_wifi(address: str, args: argparse.Namespace) -> int:
 async def _wifi(args: argparse.Namespace) -> int:
     if args.address and not args.host:
         return await _ble_wifi(args.address, args)
-    host: str = args.host or lan_client.AP_HOST
+    host: str = args.host or wifi_client.AP_HOST
     try:
         if args.wifi_cmd == "status":
-            print(render_wifi(await lan_client.wifi_status(host)))
+            print(render_wifi(await wifi_client.wifi_status(host)))
             return 0
         device_id, signer, enroll = await _wifi_credentials(host, args)
         if args.wifi_cmd == "station":
             psk = "" if args.open else getpass.getpass(f"password for {args.ssid}: ")
-            print(render_wifi(await lan_client.wifi_station(host, args.ssid, psk, signer=signer, enroll=enroll)))
+            print(render_wifi(await wifi_client.wifi_station(host, args.ssid, psk, signer=signer, enroll=enroll)))
             print("joining; `wifi status` shows when it has a lease", file=sys.stderr)
         elif args.wifi_cmd == "ap":
             psk = getpass.getpass("AP password (8-63 chars): ") if args.password else ""
-            print(render_wifi(await lan_client.wifi_ap(host, args.ssid, psk, signer=signer, enroll=enroll)))
+            print(render_wifi(await wifi_client.wifi_ap(host, args.ssid, psk, signer=signer, enroll=enroll)))
         else:
-            print(render_wifi(await lan_client.wifi_forget(host, signer=signer)))
+            print(render_wifi(await wifi_client.wifi_forget(host, signer=signer)))
             return 0
         if enroll is not None:
             print(f"enrolled — secret saved for {device_id}", file=sys.stderr)
-    except lan_client.LanError as e:
-        print(_describe_lan_error(e), file=sys.stderr)
+    except wifi_client.WifiError as e:
+        print(_describe_wifi_error(e), file=sys.stderr)
         return 1
     except (aiohttp.ClientError, TimeoutError, ValueError) as e:
         print(f"error: {describe_error(e)}", file=sys.stderr)

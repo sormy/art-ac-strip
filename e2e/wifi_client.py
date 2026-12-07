@@ -38,7 +38,7 @@ class Reply:
             return None
 
 
-def lan_key(secret: bytes) -> bytes:
+def wifi_key(secret: bytes) -> bytes:
     return hmac.new(secret, KEY_LABEL, hashlib.sha256).digest()
 
 
@@ -50,7 +50,7 @@ def signature(key: bytes, method: str, path: str, counter: int, payload: bytes) 
 STALE_COUNTER = "stale_counter"
 
 
-class Lan:
+class WifiClient:
     """One strip over HTTP. With a secret, writes are signed and the counter advances per write."""
 
     def __init__(self, host: str, secret: bytes | None = None) -> None:
@@ -77,7 +77,7 @@ class Lan:
         c = self.counter if counter is None else counter
         if counter is None:
             self.counter += 1
-        return {COUNTER_HEADER: str(c), SIGNATURE_HEADER: signature(lan_key(self.secret), method, path, c, payload)}
+        return {COUNTER_HEADER: str(c), SIGNATURE_HEADER: signature(wifi_key(self.secret), method, path, c, payload)}
 
     def write(self, method: str, path: str, doc: object | None = None) -> Reply:
         """A write, signed when there's a secret. `stale_counter` means another client (BLE, the CLI) spent

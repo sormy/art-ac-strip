@@ -14,9 +14,9 @@
 #define WIFI_HTTP_PORT    80
 #define WIFI_API_VERSION  1        // /v1 and mDNS TXT "v"
 #if CONFIG_APP_WIFI_AUTH_HMAC
-#define WIFI_LAN_SECURITY "hmac"   // /v1/info and mDNS TXT "sec"
+#define WIFI_SECURITY "hmac"   // /v1/info and mDNS TXT "sec"
 #else
-#define WIFI_LAN_SECURITY "open"
+#define WIFI_SECURITY "open"
 #endif
 #define WIFI_AP_IP        "192.168.4.1"   // the strip's address on its own network (setup or AP mode)
 #define WIFI_ADDR_UNKNOWN 0u
