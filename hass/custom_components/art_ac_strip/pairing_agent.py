@@ -122,7 +122,7 @@ async def is_bonded(address: str) -> bool:
             return bool(bonded and bonded.value)
         return False
     except Exception as e:  # noqa: BLE001 — unknown ⇒ not bonded (show the pairing step)
-        _LOGGER.debug("is_bonded(%s) failed: %r", target, e)
+        _LOGGER.warning("%s: bond state unreadable, assuming unbonded: %r", target, e)
         return False
     finally:
         bus.disconnect()

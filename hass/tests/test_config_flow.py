@@ -257,6 +257,32 @@ async def test_user_flow_pick_open_adds(hass: HomeAssistant, enable_bluetooth) -
     assert result["data"][CONF_KEY] == ""
 
 
+async def test_discovery_stale_host_bond_pairs_afresh(hass: HomeAssistant, enable_bluetooth) -> None:
+    # The strip was reset since the host bonded: the bond opens nothing → drop it, show the bond dialog.
+    with (
+        patch.object(config_flow.StripDevice, "async_read_info", AsyncMock(side_effect=TimeoutError)),
+        patch("custom_components.art_ac_strip.config_flow.remove_bond", AsyncMock()) as rm,
+    ):
+        result = await _discover(hass, mode="bonding", bonded=True)
+    rm.assert_awaited_once_with(ADDRESS)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "confirm"
+
+
+async def test_unbonded_build_clears_a_stale_host_bond(hass: HomeAssistant, enable_bluetooth) -> None:
+    with (
+        _ble(),
+        _mode("open"),
+        patch("custom_components.art_ac_strip.config_flow.is_bonded", AsyncMock(return_value=True)),
+        patch("custom_components.art_ac_strip.config_flow.remove_bond", AsyncMock()) as rm,
+    ):
+        init = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info()
+        )
+        result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
+    rm.assert_awaited_once_with(ADDRESS)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+
+
 # ---- reauth -----------------------------------------------------------------
 
 

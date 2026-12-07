@@ -18,7 +18,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
 from bleak.backends.device import BLEDevice
-from bleak.exc import BleakError
+from bleak.exc import BleakCharacteristicNotFoundError, BleakError
 from bleak_retry_connector import BleakClientWithServiceCache, establish_connection
 
 from homeassistant.exceptions import ConfigEntryAuthFailed
@@ -46,7 +46,7 @@ from .const import (
     OP_TIMEOUT,
     READ_TIMEOUT,
 )
-from .pairing_agent import just_works_agent
+from .pairing_agent import is_bonded, just_works_agent, remove_bond
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -284,6 +284,11 @@ class StripDevice:
                     last = BleakError("timed out")
                     _LOGGER.debug("%s: op timed out (%d/%d)", self.address, attempt + 1, MAX_ATTEMPTS)
                     await self._async_disconnect()  # clear BlueZ's pending read; next attempt reconnects
+                except BleakCharacteristicNotFoundError as e:
+                    last = e
+                    _LOGGER.info("%s: %s — the strip was reflashed? rediscovering", self.address, e)
+                    await self._async_disconnect()
+                    await self._forget_stale_table()
                 except BleakError as e:
                     last = e
                     _LOGGER.debug("%s: op failed (%d/%d): %r", self.address, attempt + 1, MAX_ATTEMPTS, e)
@@ -291,6 +296,12 @@ class StripDevice:
             assert last is not None
             _LOGGER.warning("%s: operation failed after %d attempts: %r", self.address, MAX_ATTEMPTS, last)
             raise last
+
+    async def _forget_stale_table(self) -> None:
+        """BlueZ serves an unbonded peer the GATT table it cached before a reflash: forget its record, so
+        the next connect discovers afresh. A bonded peer keeps its record — it holds the bond."""
+        if not await is_bonded(self.address):
+            await remove_bond(self.address)
 
     def _signed(self, command: bytes) -> bytes:
         """Wrap a control command for open+hmac-cmd, or pass it through. Raises if a key is needed."""
@@ -317,30 +328,38 @@ class StripDevice:
             try:
                 async with asyncio.timeout(CONNECT_TIMEOUT):  # never hang the config flow on connect
                     client = await self._ensure_connected()
-                return "hmac" if client.services.get_characteristic(CHR_COUNTER) is not None else "open"
-            finally:
-                await self._async_disconnect()  # probe only — never hold the link into runtime
+                has_counter = client.services.get_characteristic(CHR_COUNTER) is not None
+            except BaseException:
+                await self._async_disconnect()
+                raise
+            _LOGGER.debug("%s: counter characteristic %s", self.address, "present" if has_counter else "absent")
+            self._reset_disconnect_timer()  # the next setup step reuses the link: a fresh connect can stall
+            return "hmac" if has_counter else "open"
 
     async def async_read_info(self) -> StripInfo:
         """Read the outlet count (`info`) and the strip's name (one-shot: connect, read, disconnect).
 
         Called once during the config flow so entities and wire codecs size to the actual strip,
-        1..255. Bonded strips gate the read, so this runs after the bond (or when already bonded).
+        1..255. Bonded strips gate the read, so this runs after the bond (or when already bonded). The
+        flow's last step: it reuses the link earlier steps held, and drops it before runtime takes over.
         """
         _LOGGER.debug("%s: reading info", self.address)
-        async with self._operation_lock:
-            try:
-                async with asyncio.timeout(CONNECT_TIMEOUT):
-                    client = await self._ensure_connected()
-                    raw = bytes(await client.read_gatt_char(CHR_INFO))
-                    if len(raw) < 2:
-                        raise BleakError(f"info char returned {len(raw)} bytes")  # no count to trust
-                    info = StripInfo(port_count=raw[1], name=await self._read_name(client))
-                self.port_count = info.port_count
-                _LOGGER.info("%s: %d outlets, name %r", self.address, info.port_count, info.name)
-                return info
-            finally:
-                await self._async_disconnect()  # probe only — never hold the link into runtime
+        read: list[StripInfo] = []
+
+        async def read_info(client: BleakClientWithServiceCache) -> None:
+            raw = bytes(await client.read_gatt_char(CHR_INFO))
+            if len(raw) < 2:
+                raise BleakError(f"info char returned {len(raw)} bytes")  # no count to trust
+            read.append(StripInfo(port_count=raw[1], name=await self._read_name(client)))
+
+        try:
+            await self._execute(read_info, op_timeout=READ_TIMEOUT)
+        finally:
+            await self._async_disconnect()  # never hold the link into runtime
+        info = read[-1]
+        self.port_count = info.port_count
+        _LOGGER.info("%s: %d outlets, name %r", self.address, info.port_count, info.name)
+        return info
 
     @staticmethod
     async def _read_name(client: BleakClientWithServiceCache) -> str | None:
@@ -365,8 +384,10 @@ class StripDevice:
                             await client.pair()
                     else:
                         await client.pair()  # CoreBluetooth/WinRT pair natively, no agent
-            finally:
+            except BaseException:
                 await self._async_disconnect()
+                raise
+            self._reset_disconnect_timer()  # the info read follows on this link
 
     async def async_enroll(self, secret: bytes) -> None:
         """Hand the strip a secret to remember — only sticks while its button window is open.
@@ -398,7 +419,7 @@ class StripDevice:
         await self._execute(self._read_and_subscribe_policy, op_timeout=READ_TIMEOUT)
 
     def _on_status_notify(self, _sender: object, data: bytearray) -> None:
-        """CHR_PORTS change notify (the advert-off fallback, while the connection is held)."""
+        """CHR_PORTS change notify while the connection is held — BlueZ drops a connected peer's adverts."""
         self._set_mask(int.from_bytes(bytes(data), "little") & self._mask_all)
 
     async def _read_and_subscribe_status(self, client: BleakClientWithServiceCache) -> None:
@@ -417,16 +438,19 @@ class StripDevice:
         await self._execute(self._read_and_subscribe_status, op_timeout=READ_TIMEOUT)
 
     async def _refresh_polled_state(self, client: BleakClientWithServiceCache) -> None:
-        """Free train: on a link we already have open (a command, or a poll), pull + subscribe the state
-        that's otherwise on a poll clock — power-on policy always, port status for advert-less builds — so
-        an external change lands now instead of at the next tick. Best-effort and only on a fresh link
-        (subscriptions persist while it's held), so a reused link does no extra I/O.
+        """Free train: on a link we already have open (a command, or a poll), pull + subscribe policy and
+        port status, so an external change lands now instead of at the next tick. Status too on builds that
+        advertise it: BlueZ stops reporting a peer's adverts while connected to it. Best-effort and only on
+        a fresh link (subscriptions persist while it's held), so a reused link does no extra I/O. Not during
+        setup: the outlet count isn't known yet, so a mask would be truncated to nothing.
         """
+        if self.port_count is None:
+            return
         try:
             if not self._policy_subscribed:
                 async with asyncio.timeout(READ_TIMEOUT):
                     await self._read_and_subscribe_policy(client)
-            if self.advert_has_status is False and not self._status_subscribed:
+            if not self._status_subscribed:
                 async with asyncio.timeout(READ_TIMEOUT):
                     await self._read_and_subscribe_status(client)
         except Exception as e:  # noqa: BLE001 — opportunistic; the poll loops still bridge any gap

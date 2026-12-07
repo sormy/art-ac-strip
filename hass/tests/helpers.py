@@ -114,6 +114,7 @@ async def setup_integration(
     """Set up the integration against the `mock_ble` fixture's connection."""
     mock_ble._policy = bytes(policy)
     mock_ble.advert_mask = mask
+    mock_ble.status_mask = mask or 0  # one strip, one state: what a held link reads matches the advert
     entry = MockConfigEntry(
         domain=const.DOMAIN,
         unique_id=ADDRESS,

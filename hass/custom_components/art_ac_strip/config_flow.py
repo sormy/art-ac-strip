@@ -135,10 +135,16 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         if advert_requires_bonding(self._info.manufacturer_data):
             _LOGGER.debug("%s: advert says bonded", address)
             if await is_bonded(address):
-                _LOGGER.info("%s: already bonded, skipping pairing", address)
-                return await self._create_entry("")  # host already holds the bond → no pairing
+                if (info := await self._read_info()) is not None:
+                    _LOGGER.info("%s: already bonded, skipping pairing", address)
+                    return self._entry(info, "")
+                _LOGGER.info("%s: the host's bond doesn't open the strip (reset since?) — pairing afresh", address)
+                await remove_bond(address)
             return await self.async_step_confirm()  # bond now (HA registers a JW agent)
 
+        if await is_bonded(address):  # a bond from a bonded build since reflashed: BlueZ can't connect over it
+            _LOGGER.info("%s: advert says unbonded build — clearing the stale host bond", address)
+            await remove_bond(address)
         device = self._device()
         if device is None:
             errors["base"] = "cannot_connect"
@@ -305,6 +311,10 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         info = await self._read_info()  # any bonding is done by now, so the info read is authorised
         if info is None:
             return self.async_abort(reason="cannot_read_info")  # never guess the outlet count
+        return self._entry(info, key)
+
+    def _entry(self, info: StripInfo, key: str) -> ConfigFlowResult:
+        assert self._info is not None
         return self.async_create_entry(
             title=info.name or self._info.name,
             data={
