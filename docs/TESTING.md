@@ -13,7 +13,7 @@ before a release is in [E2E.md](E2E.md).
 
 ```sh
 (cd firmware && make test coverage) && (cd cli && make) && (cd hass && make)   # unit, ~1 min
-cd e2e && make integ-quick   # every variant: build, flash, smoke + LAN + CLI + HA   (~1 h)
+cd e2e && make integ-quick   # every variant: build, flash, smoke + Wi-Fi + CLI + HA (~1 h)
 cd e2e && make integ         # every variant, the full suite                         (~3 h)
 ```
 
@@ -67,7 +67,7 @@ Debug profile, the firmware's [build settings](../firmware/README.md#build-varia
 
 Per variant the runner builds it (the Makefile picks the build dir), flashes it — over USB when a port is
 attached (`/dev/cu.usbmodem*`, `/dev/ttyACM*`), else over BLE OTA from the running image — and runs
-the suite. Each test skips what the build lacks: mode-tagged tests skip on other modes, LAN tests on
+the suite. Each test skips what the build lacks: mode-tagged tests skip on other modes, Wi-Fi tests on
 BLE-only builds, HA tests without a token.
 
 | Marker                   | What                                                                                                                                          |

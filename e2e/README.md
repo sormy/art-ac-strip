@@ -22,7 +22,7 @@ The whole procedure — bench setup, every firmware variant, the CLI and Home As
   `CONFIG_APP_BTN_INTERNAL_PULL=y`, or the floating pin reads as a held button and arms a factory
   reset.
 
-## LAN tests (Wi-Fi builds)
+## Wi-Fi tests (Wi-Fi builds)
 
 `make wifi` runs the REST API against the strip over HTTP — control, policy, events, the error
 contract, Wi-Fi status, OTA refusals, `hmac` signing — cross-checked against BLE where both radios
@@ -34,7 +34,7 @@ export E2E_WIFI_SSID='My Network' E2E_WIFI_PSK='…'
 make wifi                  # the strip is reached at <its BLE name>.local; STRIP_HOST overrides
 ```
 
-Unset, or on a BLE-only build, the LAN tests skip.
+Unset, or on a BLE-only build, the Wi-Fi tests skip.
 
 ## Unattended pairing & unpairing
 

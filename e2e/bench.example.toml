@@ -5,7 +5,7 @@ strip = "AA:BB:CC:DD:EE:FF"        # BLE address; on macOS the CoreBluetooth UUI
 board = "bare"                      # strip | bare: a dev board with no strip around it
 flash = "auto"                      # auto: USB when a port is attached, else BLE OTA · usb · ble
 
-[wifi]                              # Wi-Fi builds join it over BLE; unset → the LAN tests skip
+[wifi]                              # Wi-Fi builds join it over BLE; unset → the Wi-Fi tests skip
 ssid = "My Network"
 psk = "hunter22"
 

@@ -54,7 +54,7 @@ all: ## alias for `test` — every applicable test
 integ: ## the whole matrix: build, flash, and test every firmware variant (bench.toml)
 	uv run python matrix.py $(VARIANTS)
 
-integ-quick: ## the matrix, smoke + LAN + CLI + Home Assistant only
+integ-quick: ## the matrix, smoke + Wi-Fi + CLI + Home Assistant only
 	uv run python matrix.py --quick $(VARIANTS)
 
 clean: ## drop the venv and caches (keeps uv.lock)

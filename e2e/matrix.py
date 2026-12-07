@@ -1,7 +1,7 @@
 """The integration matrix: build each firmware variant, flash it, run the hardware suite against it.
 
     uv run python matrix.py                    # every variant, the full suite
-    uv run python matrix.py --quick            # smoke + LAN + CLI + Home Assistant per variant
+    uv run python matrix.py --quick            # smoke + Wi-Fi + CLI + Home Assistant per variant
     uv run python matrix.py ble-wifi.ble-auth-open.wifi-auth-hmac   # just these variants
 
 The bench comes from bench.toml (copy bench.example.toml). Logs land in .matrix/<variant>.log.

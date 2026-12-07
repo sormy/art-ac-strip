@@ -266,7 +266,7 @@ def wifi_host(request: pytest.FixtureRequest, strip_addr: str) -> str:
     """Joins the session's clean-slated strip to the bench Wi-Fi once; its IP."""
     ssid, psk = os.environ.get(WIFI_SSID_ENV), os.environ.get(WIFI_PSK_ENV)
     if not ssid or psk is None:
-        pytest.skip(f"set {WIFI_SSID_ENV} and {WIFI_PSK_ENV} to run the LAN tests")
+        pytest.skip(f"set {WIFI_SSID_ENV} and {WIFI_PSK_ENV} to run the Wi-Fi tests")
     name = asyncio.run(_join(request.config, strip_addr, ssid, psk))
     host = os.environ.get(STRIP_HOST_ENV) or f"{name}.local"
     return asyncio.run(eventually(lambda: _connected_ip(host), f"{host} on the LAN", JOIN_TIMEOUT_S, JOIN_POLL_S))

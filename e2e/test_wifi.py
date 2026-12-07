@@ -189,7 +189,7 @@ def test_ota_refuses_junk_and_runs_on(wifi: WifiClient):
 
 def test_hmac_unsigned_and_replayed_writes_refused(wifi: WifiClient):
     if wifi.secret is None:
-        pytest.skip("LAN security is open")
+        pytest.skip("Wi-Fi auth is open")
     stranger = WifiClient(wifi.host)
     r = stranger.write("PUT", "/v1/ports", {"on": ALL_OFF})
     assert (r.status, r.error) == (401, "bad_signature")
@@ -204,7 +204,7 @@ def test_hmac_unsigned_and_replayed_writes_refused(wifi: WifiClient):
 
 def test_open_build_has_no_auth_routes(wifi: WifiClient):
     if wifi.secret is not None:
-        pytest.skip("LAN security is hmac")
+        pytest.skip("Wi-Fi auth is hmac")
     assert wifi.get("/v1/auth/counter").status == 404
 
 
