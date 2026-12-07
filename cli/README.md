@@ -20,6 +20,7 @@ make sync                               # uv sync --all-groups → .venv
 make scan                               # list strips + advertised status, no connection needed
 make status                             # connect to the (single) strip and show status
 make ui                                 # interactive arrow-key control (live)
+make logs HOST=art-ac-strip-a1b2c3.local  # any of these over Wi-Fi; ADDRESS=<address> for a fixed BLE one
 
 uv run art-ac-strip status              # outlet states + defaults table
 uv run art-ac-strip ui                  # interactive mode (see below)
@@ -35,12 +36,45 @@ uv run art-ac-strip name "Grow lights"  # name it: 1–32 bytes of UTF-8, no con
 uv run art-ac-strip name --clear        # back to just the id
 
 uv run art-ac-strip version             # print the running firmware version
-uv run art-ac-strip ota fw.bin          # push a firmware image over BLE, then reboot
+uv run art-ac-strip ota fw.bin          # push a firmware image, then reboot
+uv run art-ac-strip logs                # stream the firmware log (debug builds; Ctrl-C to stop)
 uv run art-ac-strip hold                # connect and hold the link open (Ctrl-C to release)
 
 uv run art-ac-strip -a AA:BB:CC:DD:EE:FF status   # target a fixed address (skip scan)
 uv run art-ac-strip -t 10 status                  # longer scan window
 ```
+
+Every command (except `scan`) ends by printing the current state:
+
+```
+art-ac-strip-f4dc42   2/6 outlets on
+port  state  policy
+----  -----  ------
+  0   ON     LAST
+  1   off    OFF
+  2   ON     ON
+  3   off    INHERIT
+  4   off    OFF
+  5   off    OFF
+system policy: OFF
+```
+
+A named strip heads it with `Grow lights (art-ac-strip-f4dc42)`; the id never changes, and `scan`
+shows a LAN strip's name too.
+
+An `INHERIT` outlet follows the system policy on power-up; set one with `port-policy <port> inherit`,
+and the system policy with `system-policy <off|on|last>`.
+
+`scan` reads the security mode and outlet bitmask straight from the advertisement, so it works
+without pairing, and lists Wi-Fi strips it finds over mDNS:
+
+```
+art-ac-strip-f4dc42  ble   @F4:DC:42:11:22:33   bonded, 2 on (0x05)
+Grow lights (art-ac-strip-a1b2c3)  ble   @A1:B2:C3:44:55:66   hmac, has wifi, 1 on (0x01)
+                                   wifi  http://192.168.1.40:80   6 ports, hmac, 1.0.0
+```
+
+If multiple strips advertise you'll get an indexed prompt to pick one.
 
 `hold` keeps the link alive with a periodic **DIS firmware-revision read** — a standard characteristic,
 not the custom protocol — so it works even when `status`/`ui` can't (e.g. a `defaults` protocol-version
@@ -81,42 +115,12 @@ Setup and the modes: [`WIFI.md`](../docs/WIFI.md#setting-it-up).
 ## Firmware update
 
 `ota` streams a firmware `.bin` into the strip's inactive OTA slot and reboots into it — no USB
-needed. It retries the whole push if the link drops, and a partial transfer never boots (the device
-validates the full image before switching to it). From `../firmware`, `make ota` builds + pushes in
-one step; here, `make ota FW=../firmware/.build/release/art-ac-strip.bin` does the push. Bond first
-(see Pairing).
+needed — over BLE, or over Wi-Fi with `-H`. A partial transfer never boots (the device validates the
+full image before switching to it), and over BLE it retries the whole push if the link drops. A
+`bonded` strip needs the bond first (see Pairing); an `hmac` one signs with the saved secret on
+either radio. From `../firmware`, `make ota` builds + pushes in one step (`HOST=` for Wi-Fi); here,
+`make ota FW=../firmware/.build/release/art-ac-strip.bin` does the push (`ADDRESS=` or `HOST=`).
 
-Every command (except `scan`) ends by printing the current state:
-
-```
-art-ac-strip-f4dc42   2/6 outlets on
-port  state  policy
-----  -----  ------
-  0   ON     LAST
-  1   off    OFF
-  2   ON     ON
-  3   off    INHERIT
-  4   off    OFF
-  5   off    OFF
-system policy: OFF
-```
-
-A named strip heads it with `Grow lights (art-ac-strip-f4dc42)`; the id never changes, and `scan`
-shows a LAN strip's name too.
-
-An `INHERIT` outlet follows the system policy on power-up; set one with `port-policy <port> inherit`,
-and the system policy with `system-policy <off|on|last>`.
-
-`scan` reads the security mode and outlet bitmask straight from the advertisement, so it works
-without pairing, and lists Wi-Fi strips it finds over mDNS:
-
-```
-art-ac-strip-f4dc42  ble   @F4:DC:42:11:22:33   bonded, 2 on (0x05)
-Grow lights (art-ac-strip-a1b2c3)  ble   @A1:B2:C3:44:55:66   hmac, has wifi, 1 on (0x01)
-                                   wifi  http://192.168.1.40:80   6 ports, hmac, 1.0.0
-```
-
-If multiple strips advertise you'll get an indexed prompt to pick one.
 
 ## Interactive mode
 

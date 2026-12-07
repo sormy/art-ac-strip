@@ -142,7 +142,8 @@ Boxed strip → couch-controlled outlets, five steps:
 - **Three security modes** — `bonded` (the default: encrypted link, strongest), `open+hmac-cmd`
   (signed, replay-protected commands over a no-bond link that roams), or wide-`open` for the bench.
   Details and the threat model in [`docs/SECURITY.md`](docs/SECURITY.md).
-- **Python CLI** — reference client: scan, switch, set defaults, push OTA updates.
+- **Python CLI** — reference client over BLE or Wi-Fi: scan, switch, set defaults, stream logs, push
+  OTA updates.
 - **Home Assistant** — HACS custom component with BLE auto-discovery and live push; bonds natively
   and drives bonded strips fine.
 

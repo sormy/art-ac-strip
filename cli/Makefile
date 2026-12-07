@@ -3,6 +3,8 @@ UV ?= uv
 
 # Firmware image pushed by `make ota`; override with `make ota FW=/path/to.bin`.
 FW ?= ../firmware/.build/release/art-ac-strip.bin
+# Which strip, and over which link: ADDRESS=<BLE address>, or HOST=<host> for Wi-Fi; neither scans BLE.
+STRIP := $(if $(ADDRESS),-a $(ADDRESS)) $(if $(HOST),-H $(HOST))
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "} {printf "  %-12s %s\n", $$1, $$2}'
@@ -22,19 +24,22 @@ format: ## Auto-format and auto-fix (ruff)
 	$(UV) run ruff check --fix
 
 status: ## Show strip status (scan + connect)
-	$(UV) run art-ac-strip status
+	$(UV) run art-ac-strip $(STRIP) status
 
 ui: ## Interactive arrow-key control (live)
-	$(UV) run art-ac-strip ui
+	$(UV) run art-ac-strip $(STRIP) ui
 
 scan: ## List strips + advertised status (no connect)
 	$(UV) run art-ac-strip scan
 
 version: ## Print the running firmware version
-	$(UV) run art-ac-strip version
+	$(UV) run art-ac-strip $(STRIP) version
 
-ota: ## Push firmware over BLE (FW=path, default firmware release build)
-	$(UV) run art-ac-strip ota $(FW)
+logs: ## Stream the firmware log (debug builds; Ctrl-C to stop)
+	$(UV) run art-ac-strip $(STRIP) logs
+
+ota: ## Push firmware over BLE or Wi-Fi (FW=path, default firmware release build)
+	$(UV) run art-ac-strip $(STRIP) ota $(FW)
 
 test: ## Run unit tests
 	$(UV) run pytest -q

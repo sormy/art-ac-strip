@@ -9,8 +9,8 @@ Hardware/rework: [`HARDWARE.md`](../docs/HARDWARE.md).
 
 - Switches **6 AC outlets** via relays (the 2 non-smart outlets + 4 USB ports are always-on, out of
   scope).
-- **BLE GATT** control: read status, switch per-port / mask / all, subscribe to changes. Validated,
-  never clamped.
+- **Control** over BLE GATT, and over the REST API on Wi-Fi builds: read status, switch per-port /
+  mask / all, subscribe to changes. Validated, never clamped.
 - **Per-port power-on policy** — OFF / ON / LAST-STATE / DEFAULT. Relays boot OFF, then apply the
   resolved state; LAST-STATE restores from NVS (debounced). DEFAULT inherits a runtime system
   policy.
@@ -20,8 +20,8 @@ Hardware/rework: [`HARDWARE.md`](../docs/HARDWARE.md).
   (plaintext but control writes signed with HMAC + a replay counter, no bond — roams freely), or
   `open`. Secrets/bonds are admitted only in a button-opened enrollment window. Up to
   `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` clients (default 5).
-- **BLE OTA** — dual app-slot, pushed from the CLI over Bluetooth; auto-rollback on a bad image.
-  Unsigned (single-user).
+- **OTA** over BLE or Wi-Fi — dual app-slot; auto-rollback on a bad image. Unsigned images (single-user);
+  an `hmac` strip takes only signed uploads.
 
 ## Controls and indicators
 
@@ -62,13 +62,21 @@ make flash              # flash, builds if stale  (make flash monitor = + serial
 make openocd            # OpenOCD for JTAG (or use the .vscode debug config)
 make test               # host unit tests
 make coverage           # tests + ≥95% line / 85% branch + HTML report
-make ota                # build + push over BLE, same profile rules as flash (ADDRESS=, KEY= optional)
+make ota                # build + push over the air, same profile rules as flash (ADDRESS= or HOST=, KEY=)
 make help               # all targets
 ```
 
-First flash must be wired (USB/JTAG); after that `make ota` updates over BLE with the case closed.
-If a release build won't flash (light sleep confuses esptool sync), hold **BOOT** + tap **RESET**,
-then `make release flash`.
+First flash must be wired (USB/JTAG); after that `make ota` updates over the air with the case
+closed. If a release build won't flash (light sleep confuses esptool sync), hold **BOOT** + tap
+**RESET**, then `make release flash`.
+
+Which link does what (Wi-Fi rows need a Wi-Fi build; `logs` a debug build):
+
+| Operation         | USB            | BLE                         | Wi-Fi                                |
+| ----------------- | -------------- | --------------------------- | ------------------------------------ |
+| flash             | `make flash`   | `make ota [ADDRESS=…]`      | `make ota HOST=<host>`               |
+| logs              | `make monitor` | `art-ac-strip logs`         | `art-ac-strip -H <host> logs`        |
+| control, settings | —              | `art-ac-strip …`            | `art-ac-strip -H <host> …`           |
 
 ## Build variants
 
@@ -94,19 +102,21 @@ An auth setting for a radio the build lacks is an error, not a no-op. One enroll
 both radios: `hmac` on BLE and on Wi-Fi share the key table and the replay counter. `make menuconfig`
 is the interactive alternative (it edits the build dir's `sdkconfig`, not the defaults).
 
-To push a variant over BLE, give `ota` the same settings. `bonded` pushes over the already-bonded
-link (pair once first); `hmac` signs each write with the enrolled key, taken from `KEY=<64 hex>` or
-a gitignored `.ota-key` file (`echo <hex> > firmware/.ota-key` once, then plain `make ota`). Hold the
-button while it pushes and the key is enrolled first, so a fresh or factory-reset strip comes up over
-the air:
+To push a variant over the air, give `ota` the same settings, plus `HOST=` for Wi-Fi. Over BLE,
+`bonded` pushes over the already-bonded link (pair once first). On an `hmac` radio the push is signed
+with the enrolled key, taken from `KEY=<64 hex>` or a gitignored `.ota-key` file (`echo <hex> >
+firmware/.ota-key` once, then plain `make ota`). Hold the button while it pushes and the key is
+enrolled first, so a fresh or factory-reset strip comes up over the air:
 
 ```sh
-make ota                            # bonded image (or hmac via firmware/.ota-key)
-make ota BLE_AUTH=hmac KEY=<hex>    # hmac, key inline instead of the file
+make ota                                              # BLE, bonded (or hmac via firmware/.ota-key)
+make ota BLE_AUTH=hmac KEY=<hex>                      # BLE, hmac, key inline instead of the file
+make ota TRANSPORT=ble-wifi HOST=art-ac-strip-a1b2c3.local   # Wi-Fi
 ```
 
-The pusher is `tools/ota.py` — a self-contained `uv run --script` (its own `bleak`, no CLI, no
-`pip install`); run it directly for a bench push: `uv run --script tools/ota.py <image.bin>`.
+The pusher is `tools/ota.py` — a self-contained `uv run --script` (its own `bleak` for BLE, the
+standard library for Wi-Fi; no CLI, no `pip install`); run it directly for a bench push:
+`uv run --script tools/ota.py <image.bin> [-a <address> | -H <host>]`.
 
 Debug builds of a Wi-Fi strip with nothing saved raise the setup network at boot with no button press
 (`CONFIG_APP_WIFI_AUTO_SETUP`, for e2e) — never ship one. `ble-wifi` builds also take Wi-Fi over BLE
