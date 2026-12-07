@@ -15,7 +15,7 @@ from wire import AUTH_TAG_LEN
 COUNTER_HEADER = "X-Strip-Counter"
 SIGNATURE_HEADER = "X-Strip-Signature"
 DIGEST_HEADER = "X-Strip-Image-Digest"
-KEY_LABEL = b"art-ac-strip lan"
+KEY_LABEL = b"art-ac-strip wifi"
 TIMEOUT_S = 10.0
 OTA_TIMEOUT_S = 120.0
 SIGNED_METHODS = ("PUT", "POST", "DELETE")

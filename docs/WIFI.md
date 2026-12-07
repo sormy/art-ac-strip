@@ -111,7 +111,7 @@ X-Strip-Counter:   124
 X-Strip-Signature: hex(HMAC-SHA256(wifi_key, METHOD \n path \n counter \n payload)[:16])
 ```
 
-- `wifi_key` is `HMAC-SHA256(secret, "art-ac-strip lan")`. BLE signs with the secret itself, so a
+- `wifi_key` is `HMAC-SHA256(secret, "art-ac-strip wifi")`. BLE signs with the secret itself, so a
   message signed for one radio never verifies on the other.
 - `path` is the request path as sent (`/v1/ports/2/toggle`); `counter` is its canonical decimal text
   (no leading zeros, at most `2^64 − 1`). The signature is exactly 32 hex digits, either case.

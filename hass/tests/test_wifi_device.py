@@ -47,7 +47,7 @@ class FakeStrip:
         body = await request.read()
         counter = request.headers.get("X-Strip-Counter", "0")
         message = f"{request.method}\n{request.path}\n{counter}\n".encode() + body
-        key = hmac.new(self.secret, b"art-ac-strip lan", hashlib.sha256).digest()
+        key = hmac.new(self.secret, b"art-ac-strip wifi", hashlib.sha256).digest()
         expected = hmac.new(key, message, hashlib.sha256).digest()[:16].hex()
         if request.headers.get("X-Strip-Signature") != expected:
             return web.json_response({"error": "bad_signature", "detail": None}, status=401)
@@ -263,7 +263,7 @@ def test_device_id_for_address(address, device_id) -> None:
 
 
 SECRET = b"\x42" * 32
-WIFI_KEY_HEX = "b1405606dfce302eca975c879f07dbae3c41401bd79b59e284f3280ca653eea5"  # HMAC-SHA256(SECRET, label)
+WIFI_KEY_HEX = "a2989d994b8e22ab29b2e73c2a963640011c540284e0592732531b4115b7d9d2"  # HMAC-SHA256(SECRET, label)
 
 
 def test_wifi_key_is_derived_from_the_secret() -> None:

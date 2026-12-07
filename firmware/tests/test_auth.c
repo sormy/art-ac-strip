@@ -212,7 +212,7 @@ static void test_failed_enroll_leaves_table_as_it_was(void) {
     TT_ASSERT_EQ(check(CMD, sizeof CMD, 1, tag), AUTH_BAD_SIG);   // not enrolled in RAM either
 }
 
-#define LABEL "lan"
+#define LABEL "wifi"
 static const uint8_t WIFI_MSG[] = "PUT\n/v1/ports/0\n5\n{\"on\":true}";
 
 static void sign_labelled(const uint8_t secret[AUTH_SECRET_LEN], uint8_t full[32]) {

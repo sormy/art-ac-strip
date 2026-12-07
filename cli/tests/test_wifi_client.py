@@ -495,7 +495,7 @@ async def test_wifi_strip_update_firmware_refused_does_not_reboot(strip, tmp_pat
 
 
 SECRET = b"\x42" * 32
-WIFI_KEY_HEX = "b1405606dfce302eca975c879f07dbae3c41401bd79b59e284f3280ca653eea5"  # HMAC-SHA256(SECRET, label)
+WIFI_KEY_HEX = "a2989d994b8e22ab29b2e73c2a963640011c540284e0592732531b4115b7d9d2"  # HMAC-SHA256(SECRET, label)
 
 
 def test_wifi_key_is_derived_from_the_secret() -> None:

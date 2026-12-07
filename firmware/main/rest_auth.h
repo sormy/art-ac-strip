@@ -14,7 +14,7 @@
 // HMAC-SHA256(secret, REST_AUTH_KEY_LABEL) and the payload is the body, or for an OTA upload the image's
 // SHA-256, declared up front in a third header.
 
-#define REST_AUTH_KEY_LABEL        "art-ac-strip lan"
+#define REST_AUTH_KEY_LABEL        "art-ac-strip wifi"
 #define REST_AUTH_COUNTER_HEADER   "X-Strip-Counter"
 #define REST_AUTH_SIGNATURE_HEADER "X-Strip-Signature"
 #define REST_AUTH_DIGEST_HEADER    "X-Strip-Image-Digest"
