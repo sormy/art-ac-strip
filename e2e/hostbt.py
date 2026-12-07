@@ -18,6 +18,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+from bleak import BleakScanner
+
+import wire as proto
+
 PAIR_TIMEOUT_S = 30.0     # auto-accept bonds in ~5s; 30 covers a slow dialog/handshake, then fails fast
 PAIR_IN_WINDOW_ATTEMPTS = 2   # a REPEAT_PAIRING / marginal-link pair drops now and then — re-open + retry
 PAIR_REOPEN_S = 2.0       # settle between attempts so macOS shows a fresh dialog
@@ -31,6 +35,8 @@ SETTINGS_ATTEMPTS = 4       # System Settings' SwiftUI tree races us mid-navigat
 FORGET_RETRY_S = 1.5      # let System Settings settle before re-driving it
 CAN_UNPAIR = sys.platform.startswith("linux") or sys.platform == "darwin"
 _FORGET_SCRIPT = Path(__file__).with_name("forget-strip.applescript")
+NAME_LOOKUP_TIMEOUT_S = 10.0   # one advert from a strip in range
+_names: dict[str, str] = {}   # address → advertised name, looked up once per run
 
 
 class HostBtError(RuntimeError):
@@ -128,18 +134,28 @@ def _require(tool: str) -> str:
 async def forget(address: str) -> None:
     """Drop the host's bond so the next pair is fresh.
 
-    Linux: bluetoothctl remove. macOS: drive System Settings > Bluetooth to forget every
-    art-ac-strip-* device — the CoreBluetooth UUID never appears in that UI, so we match
-    by advertised name (address is unused). macOS needs the running terminal's
-    Accessibility + Automation grants (e2e/README.md).
+    Linux: bluetoothctl remove. macOS: drive System Settings > Bluetooth to forget this strip
+    only — the CoreBluetooth UUID never appears in that UI, so it's matched by its advertised
+    name. macOS needs the running terminal's Accessibility + Automation grants (e2e/README.md).
     """
     if sys.platform.startswith("linux"):
         await _run(_require("bluetoothctl"), "remove", address.upper())
         return
     if sys.platform == "darwin":
-        await _settings_script("forget")
+        await _settings_script("forget", "forget", await _strip_name(address))
         return
     raise HostBtError(f"no scriptable BLE unpair on {sys.platform}")
+
+
+async def _strip_name(address: str) -> str:
+    """The strip's advertised name, art-ac-strip-<id>: System Settings lists devices by name only."""
+    if address not in _names:
+        device = await BleakScanner.find_device_by_address(address, timeout=NAME_LOOKUP_TIMEOUT_S)
+        name = (device.name or "") if device else ""
+        if not name.startswith(f"{proto.NAME_PREFIX}-"):
+            raise HostBtError(f"{address}: no strip advertising there, so no name to match in System Settings")
+        _names[address] = name
+    return _names[address]
 
 
 async def _settings_script(what: str, *args: str) -> str:
@@ -158,7 +174,7 @@ async def _settings_script(what: str, *args: str) -> str:
 
 async def has_bond(address: str) -> bool:
     """Is there a host↔strip bond, checked WITHOUT touching BLE (a bond-gated read would raise the pair
-    dialog). Linux: `bluetoothctl info`. macOS: whether an art-ac-strip-* device is listed in System
+    dialog). Linux: `bluetoothctl info`. macOS: whether this strip's name is listed in System
     Settings > Bluetooth — CoreBluetooth exposes no bond-state query, so the device list is the only
     dialog-free signal (see e2e/README.md)."""
     if sys.platform.startswith("linux"):
@@ -166,7 +182,7 @@ async def has_bond(address: str) -> bool:
         low = out.lower()
         return "bonded: yes" in low or "paired: yes" in low
     if sys.platform == "darwin":
-        return await _settings_script("bond check", "check") == "bonded"
+        return await _settings_script("bond check", "check", await _strip_name(address)) == "bonded"
     raise HostBtError(f"no bond check on {sys.platform}")
 
 

@@ -1,15 +1,15 @@
--- Forget an art-ac-strip-* device via System Settings > Bluetooth. macOS has no scriptable
--- per-device BLE unpair and the SwiftUI sheet buttons carry no labels, so this navigates by
--- name (the row and both confirmation sheets must name an art-ac-strip device, else it refuses
--- to click — no other device is ever touched) and by structure (the ⓘ button is the one after
+-- Forget one strip, by its art-ac-strip-<id> name, via System Settings > Bluetooth. macOS has no
+-- scriptable per-device BLE unpair and the SwiftUI sheet buttons carry no labels, so this navigates by
+-- name (the row and both confirmation sheets must name that strip, else it refuses to click — no other
+-- device, strip or not, is ever touched) and by structure (the ⓘ button is the one after
 -- the name in the row; Forget is the first button in each sheet). The click triggers an async
 -- unpair; it doesn't block on the row vanishing. Needs the running terminal's Accessibility +
 -- Automation grants (see e2e/README.md). Reads the same list to answer bonded/unbonded (no BLE, no
 -- dialog — CoreBluetooth exposes no bond-state query).
---   osascript forget-strip.applescript [name-prefix]   (default: art-ac-strip) — forget
---   osascript forget-strip.applescript check           — print "bonded"/"unbonded", forget nothing
+--   osascript forget-strip.applescript forget art-ac-strip-<id>
+--   osascript forget-strip.applescript check art-ac-strip-<id>   — print "bonded"/"unbonded", forget nothing
 
-property GUARD : "art-ac-strip"
+property GUARD : "art-ac-strip-"
 property PANE_ID : "com.apple.BluetoothSettings"
 property PANE_TITLE : "Bluetooth"      -- the window title once the Bluetooth pane is actually showing
 property MAX_DEPTH : 16                 -- AX-tree recursion cap
@@ -21,15 +21,12 @@ property SETTLE_DELAY : 0.6             -- let the async unpair start before ret
 property ESC_KEY : 53
 
 on run argv
-	set prefix to GUARD
-	set checkOnly to false
-	if (count of argv) > 0 then
-		if (item 1 of argv) is "check" then
-			set checkOnly to true
-		else
-			set prefix to item 1 of argv
-		end if
-	end if
+	if (count of argv) is not 2 or (item 1 of argv) is not in {"forget", "check"} then ¬
+		error "usage: forget-strip.applescript forget|check " & GUARD & "<id>"
+	set checkOnly to (item 1 of argv) is "check"
+	set stripName to item 2 of argv
+	if stripName does not start with GUARD or (length of stripName) ≤ (length of GUARD) then ¬
+		error "refusing: '" & stripName & "' names no single strip"
 	if not my openBluetooth() then error "could not open System Settings > Bluetooth"
 	set forgotten to 0
 	set grp to missing value
@@ -37,9 +34,9 @@ on run argv
 	-- open blocks the next connect with a stray pair dialog.
 	try
 		tell application "System Events" to tell application process "System Settings"
-			set grp to my findRow(window 1, prefix)
+			set grp to my findRow(window 1, stripName)
 			if grp is not missing value and not checkOnly then
-				my forgetOne(grp, prefix)
+				my forgetOne(grp, stripName)
 				set forgotten to 1
 			end if
 		end tell
@@ -52,7 +49,7 @@ on run argv
 		if grp is not missing value then return "bonded"
 		return "unbonded"
 	end if
-	return "forgot " & forgotten & " " & prefix & " device(s)"
+	return "forgot " & forgotten & " " & stripName & " device(s)"
 end run
 
 -- Open the Bluetooth pane and confirm it actually showed (the window title becomes "Bluetooth"). A
@@ -81,24 +78,24 @@ on openBluetooth()
 	return false
 end openBluetooth
 
-on forgetOne(grp, prefix)
+on forgetOne(grp, stripName)
 	tell application "System Events" to tell application process "System Settings"
-		my clickInfoButtonIn(grp, prefix)
+		my clickInfoButtonIn(grp, stripName)
 
 		set info to my waitSheet(window 1, "info sheet")
-		if not my namesStrip(info, prefix, 0) then
+		if not my namesStrip(info, stripName, 0) then
 			key code ESC_KEY
-			error "info sheet is not a " & prefix & " device — refusing"
+			error "info sheet is not a " & stripName & " device — refusing"
 		end if
 		set fgtBtn to my firstButton(info, 0) -- Forget is first in document order (left of Done)
 		if fgtBtn is missing value then error "no Forget button in info sheet"
 		click fgtBtn
 
 		set alert to my waitSheet(info, "forget-confirm alert")
-		if not my namesStrip(alert, prefix, 0) then
+		if not my namesStrip(alert, stripName, 0) then
 			key code ESC_KEY
 			key code ESC_KEY
-			error "confirm alert not about a " & prefix & " device — refusing"
+			error "confirm alert not about a " & stripName & " device — refusing"
 		end if
 		set topBtn to my firstButton(alert, 0) -- Forget is first in document order (above Cancel)
 		if topBtn is missing value then error "no button in confirm alert"
@@ -126,11 +123,11 @@ end waitSheet
 -- pane to finish rendering — signalled by the Nearby-Devices scanning spinner, which sits below the
 -- list and appears even with nothing paired — then return missing: strip absent, nothing to forget. No
 -- header text, no settle, no full-timeout wait, and it works with zero paired devices.
-on findRow(win, prefix)
+on findRow(win, stripName)
 	tell application "System Events"
 		repeat FIND_TRIES times
 			set dg to my deviceGroup(win, 0)
-			if (dg is not missing value) and (my groupHasStrip(dg, prefix)) then return dg
+			if (dg is not missing value) and (my groupHasStrip(dg, stripName)) then return dg
 			if my contentReady(win, 0) then return missing value
 			delay POLL_DELAY
 		end repeat
@@ -187,11 +184,11 @@ on deviceGroup(el, depth)
 	return missing value
 end deviceGroup
 
-on groupHasStrip(grp, prefix)
+on groupHasStrip(grp, stripName)
 	tell application "System Events"
 		repeat with kid in (UI elements of grp)
 			try
-				if (class of kid is static text) and ((value of kid as text) contains prefix) then return true
+				if (class of kid is static text) and ((value of kid as text) contains stripName) then return true
 			end try
 		end repeat
 	end tell
@@ -202,7 +199,7 @@ end groupHasStrip
 -- missing positions in the content pane): among the row's children in document order,
 -- it's the first button AFTER the matching name. `button N of grp` is a clean typed
 -- ref (clicking a snapshot-list item mis-resolves).
-on clickInfoButtonIn(grp, prefix)
+on clickInfoButtonIn(grp, stripName)
 	tell application "System Events"
 		set btnOrdinal to 0
 		set seenName to false
@@ -217,28 +214,28 @@ on clickInfoButtonIn(grp, prefix)
 				end if
 			else if kc is static text then
 				try
-					if ((value of kid) as text) contains prefix then set seenName to true
+					if ((value of kid) as text) contains stripName then set seenName to true
 				end try
 			end if
 		end repeat
-		if target is 0 then error "no ⓘ button after " & prefix & " name in row"
+		if target is 0 then error "no ⓘ button after " & stripName & " name in row"
 		click (button target of grp)
 	end tell
 end clickInfoButtonIn
 
--- True iff any static text under the sheet contains the prefix — the backfire guard.
+-- True iff any static text under the sheet contains the stripName — the backfire guard.
 -- Short-circuits on the first match.
-on namesStrip(el, prefix, depth)
+on namesStrip(el, stripName, depth)
 	if depth > MAX_DEPTH then return false
 	tell application "System Events"
 		try
 			if (class of el) is static text then
-				if ((value of el) as text) contains prefix then return true
+				if ((value of el) as text) contains stripName then return true
 			end if
 		end try
 		try
 			repeat with k in (UI elements of el)
-				if my namesStrip(k, prefix, depth + 1) then return true
+				if my namesStrip(k, stripName, depth + 1) then return true
 			end repeat
 		end try
 	end tell
