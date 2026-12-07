@@ -6,7 +6,8 @@ firmware variant — no finger on the button: debug builds expose test hooks tha
 reboots, and factory resets.
 
 The scope is software integration — firmware, CLI, HA, and the wire between them — on a bare dev
-board. Relays, power, and RF in an enclosure are dumb hardware, out of scope.
+board. Relays, power, and RF in an enclosure are dumb hardware, out of scope; what still needs a person
+before a release is in [E2E.md](E2E.md).
 
 ## TL;DR
 
