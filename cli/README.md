@@ -3,7 +3,7 @@
 A small command-line tool for the [art-ac-strip](../firmware) BLE smart power strip. Scans for the
 strip, shows its 6 outlets and their state + power-on defaults, and lets you switch outlets or change
 the per-outlet startup policy (and the system policy that `inherit` outlets follow). Talks BLE by
-default, or the LAN API on a Wi-Fi build ([`LAN.md`](../docs/LAN.md)).
+default, or the LAN API on a Wi-Fi build ([`WIFI.md`](../docs/WIFI.md)).
 
 ## Install
 
@@ -76,7 +76,7 @@ uv run art-ac-strip wifi ap --ssid barn --password  # run its own network instea
 uv run art-ac-strip -H 192.168.1.10 wifi forget     # Wi-Fi off
 ```
 
-Setup and the modes: [`LAN.md`](../docs/LAN.md#setting-it-up).
+Setup and the modes: [`WIFI.md`](../docs/WIFI.md#setting-it-up).
 
 ## Firmware update
 

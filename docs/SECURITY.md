@@ -8,7 +8,7 @@ _who may look_. The `open` modes leave reads (device info, status, notifications
 range; `bonded` encrypts the link and hides them all — a passive scanner sees only the advertisement
 (name plus an optional status byte you can disable).
 
-`bonded` is the **default** (build flag `APP_BLE_SECURITY`); `open` and `open+hmac-cmd` are
+`bonded` is the **default** (build setting `BLE_AUTH`, Kconfig `APP_BLE_AUTH`); `open` and `open+hmac-cmd` are
 opt-in. The trade in one table:
 
 | Mode               | Link      | Control gated by               | Roams? | Confidential? | Reach for it when                      |
@@ -106,7 +106,7 @@ signs every command and roams freely; `open` trusts the whole room. Pick your tr
 
 > Not yet verified on hardware ([plan](WIFI_PLAN.md)).
 
-The LAN API ([LAN.md](LAN.md)) is plain HTTP, built in one of two modes (`CONFIG_APP_LAN_SECURITY`):
+The LAN API ([WIFI.md](WIFI.md)) is plain HTTP, built in one of two modes (`WIFI_AUTH`, Kconfig `APP_WIFI_AUTH`):
 
 - **`open`** (default) — no authentication: **whoever can reach the strip can switch outlets, change
   policy, and repoint or switch off its Wi-Fi.** On your home network that's every device on it, a

@@ -2,7 +2,7 @@
 
 > Everything the strip does, it does over one small Bluetooth service. No cloud, no app — just a
 > handful of characteristics and the two bytes that flip a relay. Wi-Fi builds expose the same model
-> over a local REST API ([LAN.md](LAN.md)); this doc is the Bluetooth side.
+> over a local REST API ([WIFI.md](WIFI.md)); this doc is the Bluetooth side.
 
 The outlet count **N** is set at build time (`CONFIG_APP_PORTS_COUNT`, default 6) and reported on the
 wire by [`info`](#info); clients read it at connect and size fields off it, so one CLI/integration
@@ -101,13 +101,13 @@ GAP device name stay the id, so discovery never depends on it. A read returns th
 while unset); a write of 1–32 bytes sets it, an empty write clears it. Control or format (Unicode Cf) characters or
 invalid UTF-8 → `WRITE_REQ_REJECTED`; over 32 bytes → `INVALID_ATTR_VALUE_LEN`; a name that can't be saved
 → `UNLIKELY_ERROR`. Signed like a control write in `open+hmac-cmd`.
-Wi-Fi builds share it with the LAN ([`PUT /v1/name`](LAN.md#put-v1name)).
+Wi-Fi builds share it with the LAN ([`PUT /v1/name`](WIFI.md#put-v1name)).
 
 ## `wifi`
 
 Sets up Wi-Fi without leaving your own network: a client that may already control the strip hands it
 a network to join, then reads how the join went — the BLE side of
-[`PUT /v1/wifi`](LAN.md#put-v1wifi), station mode only. Gated like `name`; no pairing window needed.
+[`PUT /v1/wifi`](WIFI.md#put-v1wifi), station mode only. Gated like `name`; no pairing window needed.
 
 **Write** `ssid_len | ssid | psk` — `ssid_len` 1–32, then the SSID bytes, then the password (8–63
 bytes; none for an open network). The strip starts the join and answers at once; nothing is saved
@@ -272,7 +272,7 @@ persist in NVS, so a paired client comes home without knocking twice.
   of anyone.
 
 `open` drops encryption entirely (anyone in range can switch outlets) — bench-only. Add
-`CONFIG_APP_BLE_HMAC_AUTH=y` for `open+hmac-cmd`.
+`CONFIG_APP_BLE_AUTH_HMAC=y` for `open+hmac-cmd`.
 
 ### open+hmac-cmd signed writes
 
@@ -297,7 +297,7 @@ command ‖ counter (8 B LE) ‖ HMAC-SHA256(secret, command ‖ counter)[:16]
   reserve-ahead so not every write hits flash. Replay/stale → `WRITE_REQ_REJECTED`; a reserve that
   can't be saved → `UNLIKELY_ERROR` (0x0E), nothing applied. Lost track? Read `counter`, resume at
   `+1`. A Wi-Fi build with LAN `hmac` shares the counter and the secret table, so LAN writes advance
-  it too ([LAN.md](LAN.md#signed-requests-hmac)); the LAN signs with a key derived from the secret,
+  it too ([WIFI.md](WIFI.md#signed-requests-hmac)); the LAN signs with a key derived from the secret,
   so a LAN message never passes for a BLE one.
 
 **Enrollment** reuses the button window: a 32-byte write to `enroll` stores a secret (re-enrolling
@@ -315,7 +315,7 @@ default); when **full**:
 Two app slots (`ota_0`/`ota_1`): the image streams into the one you're _not_ running, then the strip
 reboots into it — a botched flash can't brick the firmware under your feet. Here a connected
 central is the image source; Wi-Fi builds also take one over HTTP
-([LAN.md](LAN.md#post-v1ota--post-v1reboot)). No signing (single-user), but
+([WIFI.md](WIFI.md#post-v1ota--post-v1reboot)). No signing (single-user), but
 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` reverts an image that can't boot far enough to vouch for itself.
 
 `ota_ctrl` write (1–5 bytes), `op [+ args]`:

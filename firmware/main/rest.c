@@ -26,7 +26,7 @@
 #include "timer_util.h"
 #include "wifi.h"
 
-#if CONFIG_APP_LAN_SECURITY_HMAC
+#if CONFIG_APP_WIFI_AUTH_HMAC
 #define LAN_SIGNED true
 #else
 #define LAN_SIGNED false

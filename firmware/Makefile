@@ -26,10 +26,31 @@ ifneq (,$(filter release,$(MAKECMDGOALS)))
 PROFILE := release
 endif
 
-BUILD_DIR := .build/$(PROFILE)
-# Append EXTRA_SDKCFG=<file> to override config (e.g. a security mode) without touching the
-# committed defaults. Use a distinct BUILD_DIR per override — idf caches sdkconfig per build dir.
-SDKCFG := sdkconfig.defaults;sdkconfig.defaults.$(PROFILE)$(if $(EXTRA_SDKCFG),;$(EXTRA_SDKCFG))
+# The build variant, one setting per axis; each non-default value layers its sdkconfig.<axis>-<value>.
+TRANSPORT ?= ble
+BLE_AUTH  ?= bonded
+WIFI_AUTH ?= open
+BOARD     ?= strip
+
+check = $(if $(filter-out 1,$(words $(2)))$(filter-out $(3),$(2)),$(error $(1)=$(2): expected one of $(3)))
+$(call check,TRANSPORT,$(TRANSPORT),ble wifi ble-wifi)
+$(call check,BLE_AUTH,$(BLE_AUTH),bonded open hmac)
+$(call check,WIFI_AUTH,$(WIFI_AUTH),open hmac)
+$(call check,BOARD,$(BOARD),strip bare)
+ifeq ($(TRANSPORT)-$(BLE_AUTH),$(filter-out wifi-bonded,wifi-$(BLE_AUTH)))
+$(error BLE_AUTH=$(BLE_AUTH) needs BLE: TRANSPORT=ble or ble-wifi)
+endif
+ifeq ($(TRANSPORT)-$(WIFI_AUTH),$(filter-out ble-open,ble-$(WIFI_AUTH)))
+$(error WIFI_AUTH=$(WIFI_AUTH) needs Wi-Fi: TRANSPORT=wifi or ble-wifi)
+endif
+
+VARIANT := $(strip $(filter-out transport-ble,transport-$(TRANSPORT)) \
+  $(filter-out ble-auth-bonded,ble-auth-$(BLE_AUTH)) \
+  $(filter-out wifi-auth-open,wifi-auth-$(WIFI_AUTH)) \
+  $(filter-out board-strip,board-$(BOARD)))
+# The default variant builds in .build/<profile>; any other gets its own dir — idf caches sdkconfig per dir.
+BUILD_DIR := .build/$(PROFILE)$(if $(VARIANT),-$(subst $(eval) ,-,$(VARIANT)))
+SDKCFG := $(subst $(eval) ,;,$(strip sdkconfig.defaults sdkconfig.defaults.$(PROFILE) $(addprefix sdkconfig.,$(VARIANT))))
 
 GCOVR := $(ROOT)/.toolchain/venv/bin/gcovr
 # Apple Clang's coverage data needs `llvm-cov gcov`; on Linux, gcc's `gcov` works.

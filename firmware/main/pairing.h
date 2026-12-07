@@ -7,7 +7,7 @@
 
 // The button-gated window in which a transport admits one new credential (a bond, a secret, a Wi-Fi
 // network). Pure-open BLE has nothing to admit, so the window exists only when some transport enrolls.
-#if CONFIG_APP_BLE_SECURITY_BONDED || CONFIG_APP_BLE_HMAC_AUTH || CONFIG_APP_HAS_WIFI
+#if CONFIG_APP_BLE_AUTH_BONDED || CONFIG_APP_BLE_AUTH_HMAC || CONFIG_APP_HAS_WIFI
 #define PAIRING_ENABLED 1
 #endif
 

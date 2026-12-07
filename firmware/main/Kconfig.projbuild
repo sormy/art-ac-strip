@@ -5,7 +5,7 @@ choice APP_TRANSPORT
     default APP_TRANSPORT_BLE
     help
         Which radios carry the control API. Both share one internal API, pairing window, and
-        outlet state; see docs/LAN.md.
+        outlet state; see docs/WIFI.md.
 
     config APP_TRANSPORT_BLE
         bool "BLE only"
@@ -93,44 +93,37 @@ config APP_ADV_STATUS_BYTE
         16 outlets (no budget) — state is read over the connection instead. Refreshed on every
         state change. Turn off for less RF chatter / privacy.
 
-choice APP_BLE_SECURITY
-    prompt "BLE access control"
+choice APP_BLE_AUTH
+    prompt "BLE auth"
     depends on APP_HAS_BLE
-    default APP_BLE_SECURITY_BONDED
+    default APP_BLE_AUTH_BONDED
     help
-        How strict link security is. The device has no display/keypad, so pairing
-        is always Just Works (no passkey). Bonding is the default — opt into the
-        open modes only when you specifically want them.
+        Who may control the strip over BLE (BLE_AUTH in the Makefile). The device has no display or
+        keypad, so pairing is always Just Works. Bonded is the default; see docs/SECURITY.md.
 
-    config APP_BLE_SECURITY_BONDED
-        bool "Bonding required for control (default)"
+    config APP_BLE_AUTH_BONDED
+        bool "Bonded (default)"
         help
-            Reading/controlling outlets needs an encrypted (bonded) link. New bonds
-            are only accepted while the pairing window is open (button gesture).
-            The strongest mode and the only one with confidentiality.
+            Reading/controlling outlets needs an encrypted (bonded) link. New bonds are only accepted
+            while the pairing window is open (button gesture). The strongest mode and the only one
+            with confidentiality.
 
-    config APP_BLE_SECURITY_OPEN
-        bool "Open (no encryption)"
+    config APP_BLE_AUTH_OPEN
+        bool "Open (no auth)"
         help
-            Plaintext link, fully open by default — anyone in range can switch your
-            outlets (bench/trusted only). Add APP_BLE_HMAC_AUTH to get open+hmac-cmd:
-            still unencrypted, but every control write is signed — the host-friendly
-            middle ground that roams freely.
+            Plaintext link, fully open — anyone in range can switch your outlets (bench/trusted only).
+
+    config APP_BLE_AUTH_HMAC
+        bool "HMAC-signed control (open+hmac-cmd)"
+        help
+            Plaintext link, but control writes carry a per-message HMAC signature against a secret
+            enrolled during the pairing window: a no-bond link that roams freely yet still
+            authenticates who may switch.
 endchoice
-
-config APP_BLE_HMAC_AUTH
-    bool "Require HMAC auth on the open link"
-    depends on APP_BLE_SECURITY_OPEN
-    default n
-    help
-        Off by default — opt in. Keeps the plaintext (host-friendly) link, but gates
-        control writes behind a per-message HMAC signature against a secret enrolled
-        during the pairing window. The "open+hmac-cmd" mode: a no-bond link that roams
-        freely yet still authenticates who may switch. See docs/SECURITY.md.
 
 config APP_AUTH
     bool
-    default y if APP_BLE_HMAC_AUTH || APP_LAN_SECURITY_HMAC
+    default y if APP_BLE_AUTH_HMAC || APP_WIFI_AUTH_HMAC
 
 config APP_AUTH_EVICT_OLDEST
     bool "Overwrite the oldest secret when the table is full"
@@ -207,7 +200,7 @@ config APP_DEBUG_HOOKS
     default n
     help
         Deliberate test backdoor — the BLE `debug` characteristic (slot d05e000a, see BLE.md) and
-        LAN `/v1/debug` (LAN.md): watch the strip's observable state (led/window, plus bonds/conns
+        LAN `/v1/debug` (WIFI.md): watch the strip's observable state (led/window, plus bonds/conns
         on BLE); inject a button hold, a reboot, or a factory reset through the real code paths.
         Open and unsigned in every mode so integration tests can drive a strip through pairing.
         On in the debug profile; NEVER enable in release.
@@ -242,22 +235,23 @@ config APP_DEBUG_LOGS_BUFFER_BYTES
         XIAO C3 has no PSRAM and shares ~320 KB DRAM with the BT stack/heap, so keep this ≤64 KB.
         DEBUG-level chatter fills it fast; the conservative default log level keeps it useful.
 
-choice APP_LAN_SECURITY
-    prompt "LAN access control"
+choice APP_WIFI_AUTH
+    prompt "Wi-Fi auth"
     depends on APP_HAS_WIFI
-    default APP_LAN_SECURITY_OPEN
+    default APP_WIFI_AUTH_OPEN
     help
-        Who may write over the REST API; reads stay open to the whole LAN. See docs/SECURITY.md.
+        Who may write over the REST API (WIFI_AUTH in the Makefile); reads stay open to the whole
+        LAN. See docs/SECURITY.md.
 
-    config APP_LAN_SECURITY_OPEN
+    config APP_WIFI_AUTH_OPEN
         bool "Open (no auth)"
 
-    config APP_LAN_SECURITY_HMAC
+    config APP_WIFI_AUTH_HMAC
         bool "HMAC-signed writes"
         help
             Every write carries a signature against a secret enrolled during the button window,
             and a counter shared with BLE, so no request replays on either transport. Reads stay
-            open. See docs/LAN.md.
+            open. See docs/WIFI.md.
 endchoice
 
 config APP_SETUP_WINDOW_SEC

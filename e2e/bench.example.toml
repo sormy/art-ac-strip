@@ -2,7 +2,7 @@
 # fill in. E2E_* environment variables override any value here.
 
 strip = "AA:BB:CC:DD:EE:FF"        # BLE address; on macOS the CoreBluetooth UUID (`make list`)
-extra_sdkconfig = ["sdkconfig.bare-board"]   # firmware/ fragments on every variant; drop on a real strip
+board = "bare"                      # strip | bare: a dev board with no strip around it
 flash = "auto"                      # auto: USB when a port is attached, else BLE OTA · usb · ble
 
 [wifi]                              # Wi-Fi builds join it over BLE; unset → the LAN tests skip

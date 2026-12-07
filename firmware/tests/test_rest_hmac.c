@@ -1,4 +1,4 @@
-// rest.c with CONFIG_APP_LAN_SECURITY_HMAC=1 (see CMakeLists), over the real auth and pairing modules.
+// rest.c with CONFIG_APP_WIFI_AUTH_HMAC=1 (see CMakeLists), over the real auth and pairing modules.
 #include <inttypes.h>
 #include <stdio.h>
 #include <string.h>

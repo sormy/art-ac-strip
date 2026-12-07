@@ -1,0 +1,2 @@
+# BLE_AUTH=open: plaintext link, no auth — anyone in range can switch the outlets.
+CONFIG_APP_BLE_AUTH_OPEN=y

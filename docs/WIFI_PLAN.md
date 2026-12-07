@@ -173,7 +173,7 @@ psk  = "…"
 
 ## Docs to update
 
-- `LAN.md`: the REST spec — done.
+- `WIFI.md`: the REST spec — done.
 - Done: `BLE.md`, README, and firmware README drop "no Wi-Fi"; README LED meaning and build options.
 
 ## Open questions
@@ -221,11 +221,11 @@ and `e2e.toml` to group 7. `ble_proto` keeps its ATT constants — `ble.c` alrea
 **2. Builds**
 
 - [x] Kconfig: `APP_TRANSPORT` (`BLE` / `WIFI` / `BLE_WIFI`) with derived `APP_HAS_BLE` /
-      `APP_HAS_WIFI`; `APP_LAN_SECURITY` (`open` only for now), `APP_SETUP_WINDOW_SEC`,
+      `APP_HAS_WIFI`; `APP_WIFI_AUTH` (`open` only for now), `APP_SETUP_WINDOW_SEC`,
       `APP_REST_MAX_STREAMS`. BLE options depend on `APP_HAS_BLE`.
 - [x] CMake compiles only the selected transport's sources. Requirements stay unconditional — IDF
       resolves them before sdkconfig loads.
-- [x] `sdkconfig.wifi` and `sdkconfig.ble_wifi` fragments.
+- [x] `sdkconfig.transport-wifi` and `sdkconfig.transport-ble-wifi` fragments.
 - [x] `main/idf_component.yml` with `espressif/mdns` + `espressif/cjson`; `dependencies.lock`
       committed, `managed_components/` ignored.
 - [x] All five builds compile (BLE `bonded`, `open`, `open+hmac-cmd`, plus `wifi`, `ble_wifi`).
@@ -249,7 +249,7 @@ hardening).
 - [x] CLI: `wifi status | forget [--host]`, mDNS in `scan` (`lan_client.py`: `aiohttp` +
       `zeroconf`).
 - [x] Docs framing: README, `BLE.md`, and the firmware README stop calling Wi-Fi a non-goal.
-- [x] Docs: `LAN.md` (modes, setup, discovery, `info` / `wifi`), README and firmware README build
+- [x] Docs: `WIFI.md` (modes, setup, discovery, `info` / `wifi`), README and firmware README build
       options.
 
 **3b. Wi-Fi modes**
@@ -274,7 +274,7 @@ hardening).
 - [x] CLI: `Strip` protocol (`strip.py`), met by today's `StripClient` as is and by `LanStrip`
       (`aiohttp` + event stream); global `--host`; tests against a local test server.
 - [x] The same `Strip` split in hass (group 6).
-- [x] Docs: `LAN.md` covers info, wifi, ports, policy, events; `SECURITY.md` LAN section;
+- [x] Docs: `WIFI.md` covers info, wifi, ports, policy, events; `SECURITY.md` LAN section;
       `CLAUDE.md` names both specs.
 
 **5. LAN OTA**
@@ -308,6 +308,6 @@ hardening).
 - [x] Request headers, `auth/counter`, `auth/secrets`, `secret` in `PUT /v1/wifi`.
 - [x] Signed OTA, checked before the new image is activated.
 - [x] CLI and hass sign requests; tests including cross-transport replay.
-- [x] `SECURITY.md` and `LAN.md` updated.
+- [x] `SECURITY.md` and `WIFI.md` updated.
 - [ ] Hardware tests (with group 7).
 - [x] Settle open questions 3 and 5.

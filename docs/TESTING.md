@@ -17,7 +17,7 @@ cd e2e && make integ         # every variant, the full suite                    
 ```
 
 "Run integ tests" means `make integ-quick` after a change, `make integ` before a release. One
-variant: `make integ-quick VARIANTS=bw-open-lan-hmac`. What's flashed now, no rebuild: `make test`.
+variant: `make integ-quick VARIANTS=ble-wifi.ble-auth-open.wifi-auth-hmac`. What's flashed now, no rebuild: `make test`.
 
 ## Unit tests
 
@@ -30,7 +30,7 @@ variant: `make integ-quick VARIANTS=bw-open-lan-hmac`. What's flashed now, no re
 ## Integration: the bench, once
 
 1. **A board you can wipe.** A bare XIAO ESP32-C3 on USB, never a strip in use: every run
-   factory-resets it. A bare board needs `sdkconfig.bare-board` (the button pin floats otherwise).
+   factory-resets it. A bare board needs `board = "bare"` (the button pin floats otherwise).
 2. **Toolchain.** `cd firmware && make bootstrap` (ESP-IDF), and [`uv`](https://docs.astral.sh/uv/).
 3. **`e2e/bench.toml`** from `bench.example.toml`: the board's BLE address (`make list`), Wi-Fi,
    Home Assistant, secrets included — it's git-ignored; keep it `chmod 600`. Any `E2E_*` environment
@@ -51,20 +51,20 @@ variant: `make integ-quick VARIANTS=bw-open-lan-hmac`. What's flashed now, no re
 
 ## The matrix
 
-Debug profile, plus `extra_sdkconfig` from the bench:
+Debug profile, the firmware's [build settings](../firmware/README.md#build-variants), plus the bench's `board`:
 
-| Variant              | Transport   | BLE security  | LAN  |
-| -------------------- | ----------- | ------------- | ---- |
-| `ble-bonded`         | BLE         | bonded        | —    |
-| `ble-open`           | BLE         | open          | —    |
-| `ble-hmac`           | BLE         | open+hmac-cmd | —    |
-| `bw-bonded-lan-open` | BLE + Wi-Fi | bonded        | open |
-| `bw-bonded-lan-hmac` | BLE + Wi-Fi | bonded        | hmac |
-| `bw-open-lan-open`   | BLE + Wi-Fi | open          | open |
-| `bw-open-lan-hmac`   | BLE + Wi-Fi | open          | hmac |
-| `bw-hmac-lan-hmac`   | BLE + Wi-Fi | open+hmac-cmd | hmac |
+| Variant                                   | `TRANSPORT` | `BLE_AUTH` | `WIFI_AUTH` |
+| ----------------------------------------- | ----------- | ---------- | ----------- |
+| `ble.ble-auth-bonded`                     | `ble`       | `bonded`   | —           |
+| `ble.ble-auth-open`                       | `ble`       | `open`     | —           |
+| `ble.ble-auth-hmac`                       | `ble`       | `hmac`     | —           |
+| `ble-wifi.ble-auth-bonded.wifi-auth-open` | `ble-wifi`  | `bonded`   | `open`      |
+| `ble-wifi.ble-auth-bonded.wifi-auth-hmac` | `ble-wifi`  | `bonded`   | `hmac`      |
+| `ble-wifi.ble-auth-open.wifi-auth-open`   | `ble-wifi`  | `open`     | `open`      |
+| `ble-wifi.ble-auth-open.wifi-auth-hmac`   | `ble-wifi`  | `open`     | `hmac`      |
+| `ble-wifi.ble-auth-hmac.wifi-auth-hmac`   | `ble-wifi`  | `hmac`     | `hmac`      |
 
-Per variant the runner builds `firmware/.build/e2e-<variant>`, flashes it — over USB when a port is
+Per variant the runner builds it (the Makefile picks the build dir), flashes it — over USB when a port is
 attached (`/dev/cu.usbmodem*`, `/dev/ttyACM*`), else over BLE OTA from the running image — and runs
 the suite. Each test skips what the build lacks: mode-tagged tests skip on other modes, LAN tests on
 BLE-only builds, HA tests without a token.
@@ -90,7 +90,7 @@ pytest run, one line per test. A failure is a lead, not a verdict: rerun the var
 
 ## Not automated
 
-- **Wi-Fi-only builds** (`sdkconfig.wifi`): the harness drives the board over BLE. Flash one, join
-  its setup network from a second device, and run `art-ac-strip wifi …` per [LAN.md](LAN.md).
+- **Wi-Fi-only builds** (`TRANSPORT=wifi`): the harness drives the board over BLE. Flash one, join
+  its setup network from a second device, and run `art-ac-strip wifi …` per [WIFI.md](WIFI.md).
 - **Release builds**: no test hooks. Flash `make release flash`, check `art-ac-strip status`, an
   outlet, and a button press by hand.

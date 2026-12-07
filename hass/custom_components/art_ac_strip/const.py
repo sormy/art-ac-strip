@@ -1,6 +1,6 @@
 """Wire constants for the art-ac-strip BLE and LAN interfaces.
 
-Mirrors the firmware — see docs/BLE.md and docs/LAN.md. The firmware is the spec.
+Mirrors the firmware — see docs/BLE.md and docs/WIFI.md. The firmware is the spec.
 """
 
 from typing import Final
@@ -49,7 +49,7 @@ STATUS_ADVERT_GRACE: Final = 10  # let passive adverts set state before pulling 
 POLICY_POLL_INTERVAL: Final = 300  # re-establish the power-on policy subscription this often once loaded
 POLICY_RETRY_INTERVAL: Final = 60  # not yet loaded: retry sooner, healing the link, without hammering
 
-# LAN (Wi-Fi builds; docs/LAN.md)
+# LAN (Wi-Fi builds; docs/WIFI.md)
 CONF_DEVICE_ID: Final = "device_id"  # LAN entries: the strip's id (art-ac-strip-xxxxxx), also its unique id
 LAN_API: Final = "/v1"
 LAN_HTTP_PORT: Final = 80

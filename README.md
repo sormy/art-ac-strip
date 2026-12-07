@@ -127,7 +127,7 @@ Boxed strip → couch-controlled outlets, five steps:
 ## Features
 
 - **Aggressively minimal** — no cloud, Matter, Thread, or border router. BLE by default; local
-  Wi-Fi as a build option for range ([LAN.md](docs/LAN.md)), set up over BLE without leaving your
+  Wi-Fi as a build option for range ([WIFI.md](docs/WIFI.md)), set up over BLE without leaving your
   network. One button handles pairing,
   Wi-Fi setup, and factory reset (not the outlets — the outlets are the radio's job). Reuses the
   strip's own hardware — swap the brain, keep the body.
@@ -211,7 +211,7 @@ pure hardware (wiring details in [`docs/HARDWARE.md`](docs/HARDWARE.md)).
   push.
 - [`docs/BLE.md`](docs/BLE.md) — the BLE protocol: GATT services, payload formats, validation, OTA.
 - [`docs/TESTING.md`](docs/TESTING.md) — unit and hardware-in-the-loop testing: one command per layer.
-- [`docs/LAN.md`](docs/LAN.md) — the Wi-Fi side (in progress): modes, setup, discovery, REST API.
+- [`docs/WIFI.md`](docs/WIFI.md) — the Wi-Fi side (in progress): modes, setup, discovery, REST API.
 - [`docs/SECURITY.md`](docs/SECURITY.md) — the three security modes and an honest, wrench-aware
   threat model.
 - [`docs/HARDWARE.md`](docs/HARDWARE.md) — teardown, CB2S rework, GPIO map, relay drive, and the

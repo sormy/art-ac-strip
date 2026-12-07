@@ -13,7 +13,7 @@
 #define WIFI_PSK_MAX      63
 #define WIFI_HTTP_PORT    80
 #define WIFI_API_VERSION  1        // /v1 and mDNS TXT "v"
-#if CONFIG_APP_LAN_SECURITY_HMAC
+#if CONFIG_APP_WIFI_AUTH_HMAC
 #define WIFI_LAN_SECURITY "hmac"   // /v1/info and mDNS TXT "sec"
 #else
 #define WIFI_LAN_SECURITY "open"

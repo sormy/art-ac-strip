@@ -1,0 +1,3 @@
+# BOARD=bare: a dev board with no strip around it. The button pin floats without the strip's pull-up,
+# reads as a held button, and arms a factory reset.
+CONFIG_APP_BTN_INTERNAL_PULL=y

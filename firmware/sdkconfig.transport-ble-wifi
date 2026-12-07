@@ -1,0 +1,2 @@
+# TRANSPORT=ble-wifi: both transports over one internal API (one radio, time-shared).
+CONFIG_APP_TRANSPORT_BLE_WIFI=y

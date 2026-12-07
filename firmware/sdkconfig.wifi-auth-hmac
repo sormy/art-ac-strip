@@ -1,0 +1,2 @@
+# WIFI_AUTH=hmac: LAN writes signed with an enrolled secret (the one table BLE hmac uses too).
+CONFIG_APP_WIFI_AUTH_HMAC=y

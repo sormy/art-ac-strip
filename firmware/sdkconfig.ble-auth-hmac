@@ -1,0 +1,2 @@
+# BLE_AUTH=hmac: plaintext link, control writes signed with an enrolled secret (open+hmac-cmd).
+CONFIG_APP_BLE_AUTH_HMAC=y

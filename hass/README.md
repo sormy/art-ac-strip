@@ -91,7 +91,7 @@ firmware with the advert off to keep state private (the flag is general, but pri
 here):
 
 ```sh
-# firmware sdkconfig (or an EXTRA_SDKCFG overlay)
+# firmware sdkconfig (or a sdkconfig.* fragment)
 CONFIG_APP_ADV_STATUS_BYTE=n
 ```
 
@@ -104,7 +104,7 @@ when you want the privacy.)
 ## Over Wi-Fi
 
 A strip with Wi-Fi on your network
-([LAN.md](https://github.com/sormy/art-ac-strip/blob/main/docs/LAN.md)) is discovered over zeroconf:
+([WIFI.md](https://github.com/sormy/art-ac-strip/blob/main/docs/WIFI.md)) is discovered over zeroconf:
 confirm, and it's added. State follows the strip's event stream; while the strip is unreachable its
 entities are `unavailable`, and the integration reconnects on its own. A new DHCP address is picked
 up from the next announcement.
@@ -115,7 +115,7 @@ entry added over BLE before keeps working; delete it to have the strip found on 
 
 A strip with LAN `hmac` asks for a key at setup: hold its button until the LED breathes and submit
 blank to enroll a new one, or paste a key enrolled with the CLI. After a factory reset, set up its
-Wi-Fi again ([LAN.md](https://github.com/sormy/art-ac-strip/blob/main/docs/LAN.md#setting-it-up)),
+Wi-Fi again ([WIFI.md](https://github.com/sormy/art-ac-strip/blob/main/docs/WIFI.md#setting-it-up)),
 then Reconfigure to enroll a new key; Reconfigure also enrolls one on a strip reflashed to `hmac`. A
 refused key opens a re-authenticate dialog that enrolls a new one the same way. On an `open` strip anyone on the network can switch the outlets.
 

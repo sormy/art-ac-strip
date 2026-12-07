@@ -1,4 +1,4 @@
-"""One strip over its LAN API (docs/LAN.md): REST writes, state from the event stream."""
+"""One strip over its LAN API (docs/WIFI.md): REST writes, state from the event stream."""
 
 from __future__ import annotations
 

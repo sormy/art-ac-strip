@@ -2,7 +2,7 @@
 
 ESP-IDF v6.0 firmware for a 6-outlet smart AC strip on a **Seeed XIAO ESP32-C3**, replacing the
 stock Tuya CB2S Wi-Fi module. Local control over BLE, or local Wi-Fi in Wi-Fi builds
-([`LAN.md`](../docs/LAN.md)); no cloud. Protocol: [`BLE.md`](../docs/BLE.md).
+([`WIFI.md`](../docs/WIFI.md)); no cloud. Protocol: [`BLE.md`](../docs/BLE.md).
 Hardware/rework: [`HARDWARE.md`](../docs/HARDWARE.md).
 
 ## What it does
@@ -70,49 +70,47 @@ First flash must be wired (USB/JTAG); after that `make ota` updates over BLE wit
 If a release build won't flash (light sleep confuses esptool sync), hold **BOOT** + tap **RESET**,
 then `make release flash`.
 
-## Security mode at build time
+## Build variants
 
-The default is `bonded` (see [`../docs/SECURITY.md`](../docs/SECURITY.md)). Opt into a
-different mode with `EXTRA_SDKCFG=` — no need to edit the committed defaults. Use a **separate
-`BUILD_DIR` per mode** (idf caches `sdkconfig` per build dir, so reusing one won't switch the choice):
+One make setting per axis; leave one out for its default. The Makefile layers the matching
+`sdkconfig.<axis>-<value>` fragment and gives every non-default variant its own build dir (IDF caches
+`sdkconfig` per dir), so switching variants never reuses a stale config.
+
+| Setting     | Values (default first)                         | What it picks                                   |
+| ----------- | ---------------------------------------------- | ----------------------------------------------- |
+| `TRANSPORT` | `ble` · `wifi` · `ble-wifi`                    | the radios; Wi-Fi adds the API in [`WIFI.md`](../docs/WIFI.md) |
+| `BLE_AUTH`  | `bonded` · `open` · `hmac`                     | who may control over BLE ([`SECURITY.md`](../docs/SECURITY.md)) |
+| `WIFI_AUTH` | `open` · `hmac`                                | who may write over Wi-Fi                        |
+| `BOARD`     | `strip` · `bare`                               | `bare`: a dev board with no strip (the button pin floats) |
 
 ```sh
-make release flash                                                            # bonded (default)
-make release flash EXTRA_SDKCFG=sdkconfig.openhmac-cmd BUILD_DIR=.build/openhmac-cmd  # open+hmac-cmd (signed, roams)
-make release flash EXTRA_SDKCFG=sdkconfig.open     BUILD_DIR=.build/open      # open, no auth
+make release flash                                                   # BLE, bonded → .build/release
+make release flash BLE_AUTH=hmac                                     # BLE, signed control (open+hmac-cmd)
+make release flash TRANSPORT=wifi WIFI_AUTH=hmac                     # Wi-Fi only, signed writes
+make release flash TRANSPORT=ble-wifi BLE_AUTH=hmac WIFI_AUTH=hmac   # both radios, signed on both
 ```
 
-`make menuconfig` is the interactive alternative (it edits the build dir's `sdkconfig`, not the
-defaults). To push a non-default mode over BLE, give `ota` the same `EXTRA_SDKCFG=` and a `BUILD_DIR=` of its
-own — IDF caches `sdkconfig` per build dir, so reusing one keeps the old mode. `bonded` pushes over the already-bonded link
-(pair once first); `open+hmac-cmd` signs each write with the enrolled key, taken from `KEY=<64 hex>` or a
-gitignored `.ota-key` file (`echo <hex> > firmware/.ota-key` once, then plain `make ota`). Hold the
+An auth setting for a radio the build lacks is an error, not a no-op. One enrolled secret signs on
+both radios: `hmac` on BLE and on Wi-Fi share the key table and the replay counter. `make menuconfig`
+is the interactive alternative (it edits the build dir's `sdkconfig`, not the defaults).
+
+To push a variant over BLE, give `ota` the same settings. `bonded` pushes over the already-bonded
+link (pair once first); `hmac` signs each write with the enrolled key, taken from `KEY=<64 hex>` or
+a gitignored `.ota-key` file (`echo <hex> > firmware/.ota-key` once, then plain `make ota`). Hold the
 button while it pushes and the key is enrolled first, so a fresh or factory-reset strip comes up over
 the air:
 
 ```sh
-make ota                                            # bonded image (or open+hmac-cmd via firmware/.ota-key)
-make ota EXTRA_SDKCFG=sdkconfig.openhmac-cmd KEY=<hex>  # open+hmac-cmd, key inline instead of the file
+make ota                            # bonded image (or hmac via firmware/.ota-key)
+make ota BLE_AUTH=hmac KEY=<hex>    # hmac, key inline instead of the file
 ```
 
 The pusher is `tools/ota.py` — a self-contained `uv run --script` (its own `bleak`, no CLI, no
 `pip install`); run it directly for a bench push: `uv run --script tools/ota.py <image.bin>`.
 
-## Transport at build time
-
-Bluetooth only is the default. Wi-Fi builds add the LAN API ([`LAN.md`](../docs/LAN.md), in
-progress) — Wi-Fi only, or both radios:
-
-```sh
-make release flash EXTRA_SDKCFG=sdkconfig.wifi     BUILD_DIR=.build/wifi      # Wi-Fi only
-make release flash EXTRA_SDKCFG=sdkconfig.ble_wifi BUILD_DIR=.build/ble_wifi  # BLE + Wi-Fi
-```
-
-`EXTRA_SDKCFG` takes several files, `;`-separated, to combine a transport with a security mode:
-`EXTRA_SDKCFG="sdkconfig.ble_wifi;sdkconfig.open"`, or `"sdkconfig.wifi;sdkconfig.lan-hmac"` for
-signed LAN writes. Debug builds of a Wi-Fi strip with nothing saved raise the setup network at boot
-with no button press (`CONFIG_APP_WIFI_AUTO_SETUP`, for e2e) — never ship one. BLE + Wi-Fi builds
-also take Wi-Fi over BLE (`CONFIG_APP_BLE_WIFI_SETUP`, on by default).
+Debug builds of a Wi-Fi strip with nothing saved raise the setup network at boot with no button press
+(`CONFIG_APP_WIFI_AUTO_SETUP`, for e2e) — never ship one. `ble-wifi` builds also take Wi-Fi over BLE
+(`CONFIG_APP_BLE_WIFI_SETUP`, on by default).
 
 ## Layout
 

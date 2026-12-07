@@ -56,7 +56,7 @@ extern void ble_store_config_init(void);
 
 #define MAX_CLIENTS           CONFIG_BT_NIMBLE_MAX_CONNECTIONS
 
-#if CONFIG_APP_BLE_SECURITY_BONDED
+#if CONFIG_APP_BLE_AUTH_BONDED
 #define CTRL_READ   (BLE_GATT_CHR_F_READ  | BLE_GATT_CHR_F_READ_ENC)
 #define CTRL_WRITE  (BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC)
 #else
@@ -88,7 +88,7 @@ static const ble_uuid128_t UUID_LOGS    = BLE_UUID128_INIT(UUID_BYTES(0x09, 0x00
 #if CONFIG_APP_DEBUG_HOOKS
 static const ble_uuid128_t UUID_DEBUG   = BLE_UUID128_INIT(UUID_BYTES(0x0A, 0x00));   // test hooks (BLE.md)
 #endif
-#if CONFIG_APP_BLE_HMAC_AUTH
+#if CONFIG_APP_BLE_AUTH_HMAC
 static const ble_uuid128_t UUID_COUNTER  = BLE_UUID128_INIT(UUID_BYTES(0x06, 0x00));   // read replay counter
 static const ble_uuid128_t UUID_ENROLL   = BLE_UUID128_INIT(UUID_BYTES(0x07, 0x00));   // write secret (window only)
 #endif
@@ -295,7 +295,7 @@ _Static_assert(BLE_PROTO_STATUS_LEN <= INITIAL_NOTIFY_MAX, "status mask outgrew 
 // integration suite's oracle. Pushed on subscribe and on every change; see BLE.md `debug`.
 static size_t debug_encode_state(uint8_t *buf) {
     int nbonds = 0;
-#if CONFIG_APP_BLE_SECURITY_BONDED
+#if CONFIG_APP_BLE_AUTH_BONDED
     ble_addr_t peers[CONFIG_BT_NIMBLE_MAX_BONDS];
     ble_store_util_bonded_peers(peers, &nbonds, CONFIG_BT_NIMBLE_MAX_BONDS);
 #endif
@@ -393,7 +393,7 @@ static void defer_initial(uint16_t handle, subscription_id_t sub) {
 static void signal_fault(void);
 static void refresh_led(void);
 
-#if CONFIG_APP_BLE_HMAC_AUTH
+#if CONFIG_APP_BLE_AUTH_HMAC
 #define SIGNED_OVERHEAD (AUTH_COUNTER_LEN + AUTH_TAG_LEN)   // counter ‖ tag appended to every control write
 
 // Control writes are signed: cmd ‖ counter(8 B LE) ‖ tag. Verify in place; the inner command stays
@@ -416,7 +416,7 @@ static int unwrap_signed(const uint8_t *buf, uint16_t len, size_t *cmd_len) {
 #define UNWRAP(buf, len, plen) do { *(plen) = (len); } while (0)
 #endif
 
-#if CONFIG_APP_BLE_SECURITY_BONDED
+#if CONFIG_APP_BLE_AUTH_BONDED
 // Every protected access — read, write, notify — needs a persistent bond, nothing less. The pairing
 // window only enables bonding (sm_bonding=1): an unbonded peer's first access returns INSUFFICIENT_AUTHEN,
 // which triggers pairing; only once it has actually bonded does it get in. A transient (non-bonding) pair
@@ -683,7 +683,7 @@ static int ota_data_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
 }
 #endif  // CONFIG_APP_BLE_OTA
 
-#if CONFIG_APP_BLE_HMAC_AUTH
+#if CONFIG_APP_BLE_AUTH_HMAC
 // Read → the highest counter the strip has honoured (8 B LE). Clients read this to resync their
 // per-command counter to `+ 1` after a reboot or a fresh install. Not secret; open to all.
 static int counter_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
@@ -747,7 +747,7 @@ static const struct ble_gatt_chr_def s_custom_chrs[] = {
       .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_NOTIFY,
       .val_handle = &s_h_chr[SUB_DEBUG] },
 #endif
-#if CONFIG_APP_BLE_HMAC_AUTH
+#if CONFIG_APP_BLE_AUTH_HMAC
     { .uuid = &UUID_COUNTER.u, .access_cb = counter_access, .flags = BLE_GATT_CHR_F_READ },
     { .uuid = &UUID_ENROLL.u,  .access_cb = enroll_access,  .flags = BLE_GATT_CHR_F_WRITE },
 #endif
@@ -785,9 +785,9 @@ static void signal_fault(void) {
 #define ADV_SETTINGS_WINDOW_OPEN 0x02
 #define ADV_SETTINGS_HMAC        0x04
 #define ADV_SETTINGS_WIFI        0x08
-#if CONFIG_APP_BLE_SECURITY_BONDED
+#if CONFIG_APP_BLE_AUTH_BONDED
 #define ADV_SETTINGS_SECURITY ADV_SETTINGS_BONDED
-#elif CONFIG_APP_BLE_HMAC_AUTH
+#elif CONFIG_APP_BLE_AUTH_HMAC
 #define ADV_SETTINGS_SECURITY ADV_SETTINGS_HMAC
 #else
 #define ADV_SETTINGS_SECURITY 0x00
@@ -965,7 +965,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
                      event->pairing_complete.conn_handle, event->pairing_complete.status);
         break;
 
-#if CONFIG_APP_BLE_SECURITY_BONDED
+#if CONFIG_APP_BLE_AUTH_BONDED
     case BLE_GAP_EVENT_REPEAT_PAIRING: {
         // A bonded peer is pairing again (its host cleared the bond, e.g. "forget device"). Re-bond only
         // inside the window — drop the stale bond and retry; outside it, keep the bond and refuse.
@@ -988,7 +988,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         bool wants = event->subscribe.cur_notify || event->subscribe.cur_indicate;
         bool refused = false;
         if (sub >= 0) {
-#if CONFIG_APP_BLE_SECURITY_BONDED
+#if CONFIG_APP_BLE_AUTH_BONDED
             // Notify follows the read policy: ports/policy are bonded-read, so don't stream them to a peer
             // that couldn't read them. NimBLE's CCCD permission is global (can't gate per-char), so enforce
             // it here by not tracking the subscription. logs is the deliberate exception — open so you can
@@ -1027,7 +1027,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
 
 #if PAIRING_ENABLED
 static void on_pairing_change(bool open) {
-#if CONFIG_APP_BLE_SECURITY_BONDED
+#if CONFIG_APP_BLE_AUTH_BONDED
     ble_hs_cfg.sm_bonding = open;   // persist a bond only for a pair that completes inside the window
 #endif
     refresh_led();
@@ -1044,7 +1044,7 @@ void ble_announce_gatt_change(void) {
 static void on_sync(void) {
     int rc = ble_hs_id_infer_auto(0, &s_own_addr_type);   // advertise the public identity; bonds key on it
     if (rc != 0) { ESP_LOGE(TAG, "infer_auto rc=%d", rc); return; }
-#if CONFIG_APP_BLE_SECURITY_BONDED
+#if CONFIG_APP_BLE_AUTH_BONDED
     // restore_irks() loaded stored peer IRKs into the controller resolving list just before this; turn on
     // resolution so a bonded peer reconnecting from a rotating RPA resolves to its bond instead of re-pairing.
     rc = ble_hs_pvcy_set_resolve_enabled(1);
@@ -1120,7 +1120,7 @@ static bool is_sec(int obj_type) {
 
 static int store_write(int obj_type, const union ble_store_value *val) {
     if (store_entry_unchanged(obj_type, val)) return 0;   // same value already stored: spare the flash
-#if CONFIG_APP_BLE_SECURITY_BONDED
+#if CONFIG_APP_BLE_AUTH_BONDED
     bool claims = is_sec(obj_type) && !s_bond_persisted;
     if (claims && !pairing_claim()) {   // a secret sent over Wi-Fi took it
         ESP_LOGW(TAG, "bond refused: this window admitted a credential already");
@@ -1130,7 +1130,7 @@ static int store_write(int obj_type, const union ble_store_value *val) {
     int rc = s_store_write(obj_type, val);
     if (rc != 0) {   // a silent persist failure = a bond that evaporates on disconnect; make it loud
         ESP_LOGW(TAG, "store write failed obj_type=%d rc=%d", obj_type, rc);
-#if CONFIG_APP_BLE_SECURITY_BONDED
+#if CONFIG_APP_BLE_AUTH_BONDED
         if (claims) pairing_unclaim();   // nothing was admitted: the window stays usable
 #endif
         return rc;

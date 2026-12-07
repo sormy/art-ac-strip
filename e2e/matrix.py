@@ -2,7 +2,7 @@
 
     uv run python matrix.py                    # every variant, the full suite
     uv run python matrix.py --quick            # smoke + LAN + CLI + Home Assistant per variant
-    uv run python matrix.py bw-open-lan-hmac   # just these variants
+    uv run python matrix.py ble-wifi.ble-auth-open.wifi-auth-hmac   # just these variants
 
 The bench comes from bench.toml (copy bench.example.toml). Logs land in .matrix/<variant>.log.
 """
@@ -33,29 +33,39 @@ QUICK = "smoke or lan or cli or hass"
 
 @dataclass(frozen=True)
 class Variant:
-    name: str
-    sdkconfig: tuple[str, ...]   # firmware/sdkconfig.* fragments over the debug defaults
-    what: str
+    transport: str   # the firmware Makefile's settings (firmware/README.md)
+    ble_auth: str = "bonded"
+    wifi_auth: str = "open"
+
+    @property
+    def name(self) -> str:
+        parts = [self.transport]
+        if self.transport != "wifi":
+            parts.append(f"ble-auth-{self.ble_auth}")
+        if self.transport != "ble":
+            parts.append(f"wifi-auth-{self.wifi_auth}")
+        return ".".join(parts)
+
+    def make_args(self) -> list[str]:
+        return [f"TRANSPORT={self.transport}", f"BLE_AUTH={self.ble_auth}", f"WIFI_AUTH={self.wifi_auth}"]
 
 
 VARIANTS = (
-    Variant("ble-bonded", (), "BLE only, bonded (the release default)"),
-    Variant("ble-open", ("sdkconfig.open",), "BLE only, open"),
-    Variant("ble-hmac", ("sdkconfig.openhmac-cmd",), "BLE only, open+hmac-cmd"),
-    Variant("bw-bonded-lan-open", ("sdkconfig.ble_wifi",), "BLE bonded + LAN open"),
-    Variant("bw-bonded-lan-hmac", ("sdkconfig.ble_wifi", "sdkconfig.lan-hmac"), "BLE bonded + LAN hmac"),
-    Variant("bw-open-lan-open", ("sdkconfig.ble_wifi", "sdkconfig.open"), "BLE open + LAN open"),
-    Variant("bw-open-lan-hmac", ("sdkconfig.ble_wifi", "sdkconfig.open", "sdkconfig.lan-hmac"),
-            "BLE open + LAN hmac"),
-    Variant("bw-hmac-lan-hmac", ("sdkconfig.ble_wifi", "sdkconfig.openhmac-cmd", "sdkconfig.lan-hmac"),
-            "BLE open+hmac-cmd + LAN hmac"),
+    Variant("ble"),   # the release default
+    Variant("ble", ble_auth="open"),
+    Variant("ble", ble_auth="hmac"),
+    Variant("ble-wifi"),
+    Variant("ble-wifi", wifi_auth="hmac"),
+    Variant("ble-wifi", ble_auth="open"),
+    Variant("ble-wifi", ble_auth="open", wifi_auth="hmac"),
+    Variant("ble-wifi", ble_auth="hmac", wifi_auth="hmac"),
 )
 
 
 @dataclass(frozen=True)
 class Bench:
     strip: str                       # BLE address (macOS: the CoreBluetooth UUID)
-    extra_sdkconfig: tuple[str, ...]  # e.g. sdkconfig.bare-board
+    board: str                       # strip | bare: a dev board with no strip around it
     flash: str                       # auto | usb | ble
     env: dict[str, str]              # what the suite reads: Wi-Fi, Home Assistant
 
@@ -72,7 +82,7 @@ class Bench:
             "E2E_HASS_SSH": hass.get("ssh", ""),
             "E2E_HASS_TOKEN": hass.get("token", ""),
         }
-        return cls(doc["strip"], tuple(doc.get("extra_sdkconfig", ())), doc.get("flash", "auto"),
+        return cls(doc["strip"], doc.get("board", "strip"), doc.get("flash", "auto"),
                    {k: v for k, v in env.items() if v and k not in os.environ})   # the environment wins
 
 
@@ -89,8 +99,7 @@ def run(cmd: list[str], log: TextIO, cwd: Path, env: dict[str, str] | None = Non
 
 def flash(variant: Variant, bench: Bench, log: TextIO) -> bool:
     """Build and flash: USB when a port is attached (any mode to any mode), else BLE OTA from the running image."""
-    config = ";".join((*variant.sdkconfig, *bench.extra_sdkconfig))
-    make = ["make", "debug", f"BUILD_DIR=.build/e2e-{variant.name}", f"EXTRA_SDKCFG={config}"]
+    make = ["make", "debug", *variant.make_args(), f"BOARD={bench.board}"]
     over_usb = bench.flash == "usb" or (bench.flash == "auto" and usb_port() is not None)
     if over_usb:
         ok = run([*make, "flash"], log, FIRMWARE) and run(["make", "boot"], log, FIRMWARE)
@@ -131,7 +140,7 @@ def main() -> int:
     results: list[tuple[str, str, str]] = []
     for variant in chosen:
         log_path = LOGS / f"{variant.name}.log"
-        print(f">>> {variant.name}: {variant.what}", flush=True)
+        print(f">>> {variant.name}", flush=True)
         with log_path.open("w") as log:
             if not args.no_flash and not flash(variant, bench, log):
                 results.append((variant.name, "FLASH FAILED", str(log_path)))

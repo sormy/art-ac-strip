@@ -1,4 +1,4 @@
-# art-ac-strip LAN interface
+# art-ac-strip Wi-Fi interface
 
 > The Wi-Fi side of the strip: a small REST API on the local network, for when Bluetooth range runs
 > out. No cloud.
@@ -10,15 +10,15 @@ firmware.
 
 Wi-Fi is a build option (`CONFIG_APP_TRANSPORT`):
 
-| Build      | Radios         | Config file          |
-| ---------- | -------------- | -------------------- |
-| `BLE`      | Bluetooth only | (default)            |
-| `WIFI`     | Wi-Fi only     | `sdkconfig.wifi`     |
-| `BLE_WIFI` | both           | `sdkconfig.ble_wifi` |
+| `TRANSPORT` | Radios         |
+| ----------- | -------------- |
+| `ble`       | Bluetooth only (default) |
+| `wifi`      | Wi-Fi only     |
+| `ble-wifi`  | both           |
 
-A second option, `CONFIG_APP_LAN_SECURITY`, picks who may write: `open` (the default) or `hmac`,
-[signed requests](#signed-requests-hmac); layer `sdkconfig.lan-hmac` on a Wi-Fi build. How to build
-one: [firmware/README.md](../firmware/README.md#transport-at-build-time).
+A second option, `WIFI_AUTH` (Kconfig `APP_WIFI_AUTH`), picks who may write: `open` (the default) or `hmac`,
+[signed requests](#signed-requests-hmac). How to build
+one: [firmware/README.md](../firmware/README.md#build-variants).
 
 ## Wi-Fi modes
 

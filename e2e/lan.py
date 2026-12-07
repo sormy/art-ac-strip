@@ -1,4 +1,4 @@
-"""A stdlib client for the strip's LAN API (docs/LAN.md): plain requests, signed writes, SSE streams."""
+"""A stdlib client for the strip's LAN API (docs/WIFI.md): plain requests, signed writes, SSE streams."""
 
 from __future__ import annotations
 

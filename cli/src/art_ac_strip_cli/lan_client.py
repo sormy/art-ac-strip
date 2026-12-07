@@ -1,4 +1,4 @@
-"""LAN transport: the strip's REST API and mDNS discovery (docs/LAN.md)."""
+"""LAN transport: the strip's REST API and mDNS discovery (docs/WIFI.md)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from . import protocol as proto
 
 AP_HOST = "192.168.4.1"  # the strip's address on its own network (setup or AP mode)
 MDNS_SERVICE = "_art-ac-strip._tcp.local."
-TXT_PORTS = "n"  # mDNS TXT keys (docs/LAN.md)
+TXT_PORTS = "n"  # mDNS TXT keys (docs/WIFI.md)
 TXT_SECURITY = "sec"
 TXT_FIRMWARE = "fw"
 TXT_NAME = "name"

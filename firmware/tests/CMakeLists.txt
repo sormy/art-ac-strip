@@ -79,7 +79,7 @@ foreach(t test_rest test_rest_sse test_rest_hmac)
     target_link_libraries(${t} PRIVATE cjson)
     target_compile_definitions(${t} PRIVATE CONFIG_APP_HAS_WIFI=1 CONFIG_APP_SETUP_WINDOW_SEC=300)
 endforeach()
-target_compile_definitions(test_rest_hmac PRIVATE CONFIG_APP_LAN_SECURITY_HMAC=1)
+target_compile_definitions(test_rest_hmac PRIVATE CONFIG_APP_WIFI_AUTH_HMAC=1)
 target_compile_definitions(test_rest_sse PRIVATE CONFIG_APP_DEBUG_LOGS=1 CONFIG_APP_DEBUG_LOGS_BUFFER_BYTES=1024)
 
 add_tt_test_stubbed(test_ble       ../main/ble.c ../main/ble_proto.c ../main/bytes.c ../main/api.c ../main/utf8.c ../main/pairing.c
