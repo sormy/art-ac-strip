@@ -1,8 +1,9 @@
 # art-ac-strip - Firmware
 
 ESP-IDF v6.0 firmware for a 6-outlet smart AC strip on a **Seeed XIAO ESP32-C3**, replacing the
-stock Tuya CB2S Wi-Fi module. Local BLE control, no Wi-Fi/cloud. Protocol:
-[`BLE.md`](../docs/BLE.md). Hardware/rework: [`HARDWARE.md`](../docs/HARDWARE.md).
+stock Tuya CB2S Wi-Fi module. Local control over BLE, or local Wi-Fi in Wi-Fi builds
+([`LAN.md`](../docs/LAN.md)); no cloud. Protocol: [`BLE.md`](../docs/BLE.md).
+Hardware/rework: [`HARDWARE.md`](../docs/HARDWARE.md).
 
 ## What it does
 
@@ -28,15 +29,16 @@ The button gestures and LED patterns are in the [primary README](../README.md#co
 Firmware-specific notes:
 
 - Hold thresholds (2 s / 10 s), the pairing window, and the LED enable are Kconfig knobs.
-- Pairing ends on the first of: a new bond, a short press
-  (`CONFIG_APP_CANCEL_PAIRING_ON_PRESS`), or the `CONFIG_APP_PAIRING_WINDOW_SEC` timeout.
+- The button window ends on the first of: a new bond, an enroll, a Wi-Fi change (station lease or
+  saved AP), a short press (`CONFIG_APP_CANCEL_PAIRING_ON_PRESS`), or the timeout
+  (`CONFIG_APP_PAIRING_WINDOW_SEC`; `CONFIG_APP_SETUP_WINDOW_SEC` on Wi-Fi builds).
 - A hard crash halts the LED task — the strip just reboots rather than lying with a stale pattern.
 
 ## Power
 
 - **Release**: light sleep + DFS + BT modem sleep, external 32 kHz crystal as LPCLK, 2M PHY. Console
   off.
-- **Debug**: PM off (USB-Serial-JTAG stays up), verbose logs, 5 s boot delay.
+- **Debug**: PM off (USB-Serial-JTAG stays up), verbose logs, test hooks.
 
 ## Setup
 
@@ -60,7 +62,7 @@ make flash              # flash, builds if stale  (make flash monitor = + serial
 make openocd            # OpenOCD for JTAG (or use the .vscode debug config)
 make test               # host unit tests
 make coverage           # tests + ≥95% line / 85% branch + HTML report
-make ota                # build release + push over BLE (ADDRESS=AA:BB:.. and KEY=<hex> optional)
+make ota                # build + push over BLE, same profile rules as flash (ADDRESS=, KEY= optional)
 make help               # all targets
 ```
 
@@ -81,8 +83,8 @@ make release flash EXTRA_SDKCFG=sdkconfig.open     BUILD_DIR=.build/open      # 
 ```
 
 `make menuconfig` is the interactive alternative (it edits the build dir's `sdkconfig`, not the
-defaults). To push a non-default mode over BLE, give `ota` the same `EXTRA_SDKCFG=` — it builds release
-into its own per-mode dir, so no `BUILD_DIR` needed. `bonded` pushes over the already-bonded link
+defaults). To push a non-default mode over BLE, give `ota` the same `EXTRA_SDKCFG=` and a `BUILD_DIR=` of its
+own — IDF caches `sdkconfig` per build dir, so reusing one keeps the old mode. `bonded` pushes over the already-bonded link
 (pair once first); `open+hmac-cmd` signs each write with the enrolled key, taken from `KEY=<64 hex>` or a
 gitignored `.ota-key` file (`echo <hex> > firmware/.ota-key` once, then plain `make ota`). Hold the
 button while it pushes and the key is enrolled first, so a fresh or factory-reset strip comes up over
@@ -96,6 +98,22 @@ make ota EXTRA_SDKCFG=sdkconfig.openhmac-cmd KEY=<hex>  # open+hmac-cmd, key inl
 The pusher is `tools/ota.py` — a self-contained `uv run --script` (its own `bleak`, no CLI, no
 `pip install`); run it directly for a bench push: `uv run --script tools/ota.py <image.bin>`.
 
+## Transport at build time
+
+Bluetooth only is the default. Wi-Fi builds add the LAN API ([`LAN.md`](../docs/LAN.md), in
+progress) — Wi-Fi only, or both radios:
+
+```sh
+make release flash EXTRA_SDKCFG=sdkconfig.wifi     BUILD_DIR=.build/wifi      # Wi-Fi only
+make release flash EXTRA_SDKCFG=sdkconfig.ble_wifi BUILD_DIR=.build/ble_wifi  # BLE + Wi-Fi
+```
+
+`EXTRA_SDKCFG` takes several files, `;`-separated, to combine a transport with a security mode:
+`EXTRA_SDKCFG="sdkconfig.ble_wifi;sdkconfig.open"`, or `"sdkconfig.wifi;sdkconfig.lan-hmac"` for
+signed LAN writes. Debug builds of a Wi-Fi strip with nothing saved raise the setup network at boot
+with no button press (`CONFIG_APP_WIFI_AUTO_SETUP`, for e2e) — never ship one. BLE + Wi-Fi builds
+also take Wi-Fi over BLE (`CONFIG_APP_BLE_WIFI_SETUP`, on by default).
+
 ## Layout
 
 ```
@@ -107,8 +125,10 @@ firmware/
 └── .toolchain/           gitignored; populated by bootstrap
 ```
 
-Modules: `relay` ← `ports`/`ports_sm` ← `ble`/`ble_proto`; `config` (NVS); `button`/`button_sm`,
-`led`; `device_id`, `pm`. Each `*_sm` is a pure, host-tested core under a thin IO wrapper.
+Modules: `relay` ← `ports`/`ports_sm` ← `api` ← `ble`/`ble_proto` and `rest`/`rest_*`; `auth`
+(secrets, counter); `pairing` (the button window); `wifi`/`wifi_sm`; `config` (NVS);
+`button`/`button_sm`, `led`; `ota`/`ota_sm`; `debug`/`debug_log` (debug builds); `device_id`, `pm`.
+Each `*_sm` is a pure, host-tested core under a thin IO wrapper.
 
 ## References
 

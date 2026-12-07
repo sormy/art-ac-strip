@@ -16,3 +16,7 @@ static inline esp_err_t timer_create_named(esp_timer_cb_t cb, const char *name, 
 static inline esp_err_t timer_start_once_ms(esp_timer_handle_t timer, uint64_t ms) {
     return esp_timer_start_once(timer, ms * US_PER_MS);
 }
+
+static inline esp_err_t timer_start_periodic_ms(esp_timer_handle_t timer, uint64_t ms) {
+    return esp_timer_start_periodic(timer, ms * US_PER_MS);
+}

@@ -19,7 +19,7 @@ from custom_components.art_ac_strip.const import (
     CONF_PORT_COUNT,
     DOMAIN,
 )
-from custom_components.art_ac_strip.device import StripInfo
+from custom_components.art_ac_strip.strip import StripInfo
 from tests.helpers import ADDRESS, NAME, service_info
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -134,6 +134,17 @@ async def test_discovery_bonding_already_bonded_skips_pairing(hass: HomeAssistan
     result = await _discover(hass, mode="bonding", bonded=True)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: ""}
+
+
+async def test_discovery_stale_host_bond_pairs_afresh(hass: HomeAssistant, enable_bluetooth) -> None:
+    # The strip was reset since the host bonded: the bond opens nothing → drop it, show the bond dialog.
+    with (
+        patch.object(config_flow.StripDevice, "async_read_info", AsyncMock(side_effect=TimeoutError)),
+        patch("custom_components.art_ac_strip.config_flow.remove_bond", AsyncMock()) as rm,
+    ):
+        result = await _discover(hass, mode="bonding", bonded=True)
+    rm.assert_awaited_once_with(ADDRESS)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "confirm"
 
 
 async def test_confirm_bonds_then_adds(hass: HomeAssistant, enable_bluetooth) -> None:
@@ -257,15 +268,32 @@ async def test_user_flow_pick_open_adds(hass: HomeAssistant, enable_bluetooth) -
     assert result["data"][CONF_KEY] == ""
 
 
-async def test_discovery_stale_host_bond_pairs_afresh(hass: HomeAssistant, enable_bluetooth) -> None:
-    # The strip was reset since the host bonded: the bond opens nothing → drop it, show the bond dialog.
-    with (
-        patch.object(config_flow.StripDevice, "async_read_info", AsyncMock(side_effect=TimeoutError)),
-        patch("custom_components.art_ac_strip.config_flow.remove_bond", AsyncMock()) as rm,
+async def test_hmac_advert_skips_the_gatt_probe(hass: HomeAssistant, enable_bluetooth) -> None:
+    # A discovery cut short would hide the counter; the advert's hmac bit is read without connecting.
+    probe = AsyncMock(side_effect=AssertionError("probed over GATT"))
+    with _ble(), patch.object(config_flow.StripDevice, "async_detect_mode", probe):
+        init = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info(hmac=True)
+        )
+        result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "key"
+    probe.assert_not_awaited()
+
+
+async def test_wifi_build_is_left_to_its_lan_discovery(hass: HomeAssistant, enable_bluetooth) -> None:
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info(wifi=True)
+    )
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "use_lan"
+
+
+async def test_user_flow_lists_no_wifi_build(hass: HomeAssistant, enable_bluetooth) -> None:
+    with patch(
+        "custom_components.art_ac_strip.config_flow.bluetooth.async_discovered_service_info",
+        return_value=[service_info(wifi=True)],
     ):
-        result = await _discover(hass, mode="bonding", bonded=True)
-    rm.assert_awaited_once_with(ADDRESS)
-    assert result["type"] is FlowResultType.FORM and result["step_id"] == "confirm"
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "no_devices_found"
 
 
 async def test_unbonded_build_clears_a_stale_host_bond(hass: HomeAssistant, enable_bluetooth) -> None:

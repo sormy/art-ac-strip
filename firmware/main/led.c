@@ -52,9 +52,9 @@ static int                    s_last_brightness = -1;   // -1 forces the next ap
 
 // Indicator inputs, all guarded by s_mux — the setters run on different tasks (and cores on a dual-core part).
 static bool      s_fault;
-static bool      s_ota;
+static uint8_t   s_ota;       // bit per led_link_t
 static bool      s_pairing;
-static bool      s_connected;
+static uint8_t   s_links;     // bit per led_link_t
 static led_arm_t s_armed;
 
 static void apply(uint8_t brightness) {
@@ -87,12 +87,12 @@ static led_pattern_t resolve(void) {
     if (s_armed == LED_ARM_PAIRING) return LED_BREATHE;
     if (s_ota)                      return LED_DOUBLE_BLINK;
     if (s_pairing)                  return LED_BREATHE;
-    if (s_connected)                return LED_SOLID;
+    if (s_links)                    return LED_SOLID;
     return LED_OFF;
 }
 
 // Caller holds s_mux. Recompute + publish the indicator, then RELEASE the lock and emit any change to
-// the observer — it notifies over NimBLE, and a module mutex must never be held across a NimBLE call
+// the observer — it fans out to BLE and the LAN, and a module mutex must never be held across either
 // (deadlock). The shared tail of every setter.
 static void republish_and_release(void) {
     led_pattern_t p = resolve();
@@ -103,10 +103,22 @@ static void republish_and_release(void) {
     if (changed && obs) obs(p);
 }
 
+static uint8_t with_link(uint8_t bits, led_link_t link, bool on) {
+    return on ? (uint8_t)(bits | (1u << link)) : (uint8_t)(bits & ~(1u << link));
+}
+
 void led_set_fault(bool latched)  { xSemaphoreTake(s_mux, portMAX_DELAY); s_fault = latched;  republish_and_release(); }
-void led_set_ota(bool active)     { xSemaphoreTake(s_mux, portMAX_DELAY); s_ota = active;     republish_and_release(); }
+void led_set_ota(led_link_t link, bool active) {
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    s_ota = with_link(s_ota, link, active);
+    republish_and_release();
+}
 void led_set_pairing(bool open)   { xSemaphoreTake(s_mux, portMAX_DELAY); s_pairing = open;   republish_and_release(); }
-void led_set_connected(bool any)  { xSemaphoreTake(s_mux, portMAX_DELAY); s_connected = any;  republish_and_release(); }
+void led_set_connected(led_link_t link, bool up) {
+    xSemaphoreTake(s_mux, portMAX_DELAY);
+    s_links = with_link(s_links, link, up);
+    republish_and_release();
+}
 void led_set_armed(led_arm_t arm) { xSemaphoreTake(s_mux, portMAX_DELAY); s_armed = arm;      republish_and_release(); }
 
 led_pattern_t led_current(void) {
@@ -179,7 +191,8 @@ esp_err_t led_init(void) {
     s_applied = LED_OFF;
     s_tick    = 0;
     s_last_brightness = -1;
-    s_fault = s_ota = s_pairing = s_connected = false;
+    s_fault = s_pairing = false;
+    s_ota = s_links = 0;
     s_armed = LED_ARM_NONE;
 
     ledc_timer_config_t timer = {

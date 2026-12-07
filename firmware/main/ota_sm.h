@@ -9,6 +9,7 @@
 typedef enum {
     OTA_SM_IDLE = 0,
     OTA_SM_ACTIVE,
+    OTA_SM_FINISHING,       // image complete, being validated and staged: still claimed until reset
 } ota_sm_state_t;
 
 typedef enum {

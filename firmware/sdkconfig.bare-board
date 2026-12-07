@@ -1,0 +1,4 @@
+# A bare dev board (no strip around it): the button pin floats without the strip's pull-up, reads as a
+# held button, and arms a factory reset. Layer on any build for bench work.
+# Usage: make flash EXTRA_SDKCFG="sdkconfig.open;sdkconfig.bare-board" BUILD_DIR=.build/bare-open
+CONFIG_APP_BTN_INTERNAL_PULL=y

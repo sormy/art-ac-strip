@@ -8,7 +8,7 @@ import asyncio
 import pytest
 from bleak.exc import BleakGATTProtocolError, BleakGATTProtocolErrorCode
 
-from art_ac_strip_cli import ble_client, protocol as proto
+from art_ac_strip_cli import ble_client, protocol as proto, strip as strip_mod
 from art_ac_strip_cli.protocol import PortPowerOnPolicy, PowerOnPolicy
 
 
@@ -28,6 +28,7 @@ class FakeClient:
         self.fail_reboot_write = False
         self.has_counter_char = False  # open+hmac-cmd strips expose CHR_COUNTER
         self.has_name_char = True  # firmware before names has no CHR_NAME
+        self.has_wifi_char = True  # BLE-only builds have no CHR_WIFI
         self.refuse_writes = False  # strip rejects control with refuse_code
         self.refuse_code = BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION  # bonded: unbonded link
         self.refuse_reads = False  # bonded strip rejects unbonded reads too
@@ -42,7 +43,8 @@ class FakeClient:
     @property
     def services(self) -> "FakeClient._Services":
         present = {proto.CHR_COUNTER} if self.has_counter_char else set()
-        return FakeClient._Services(present | ({proto.CHR_NAME} if self.has_name_char else set()))
+        present |= {proto.CHR_NAME} if self.has_name_char else set()
+        return FakeClient._Services(present | ({proto.CHR_WIFI} if self.has_wifi_char else set()))
 
     async def connect(self) -> None:
         self.connect_calls += 1
@@ -160,7 +162,7 @@ async def test_set_policy_read_modify_writes_one_port(strip, fake) -> None:
     fake.reads[proto.CHR_POLICY] = proto.encode_policy(
         PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF)
     )
-    await strip.set_policy(3, PortPowerOnPolicy.LAST)
+    await strip_mod.set_port_policy(strip, 3, PortPowerOnPolicy.LAST)
     uuid, payload, response = fake.writes[-1]
     assert uuid == proto.CHR_POLICY and response is True
     written = proto.decode_policy(payload, 6)
@@ -170,7 +172,7 @@ async def test_set_policy_read_modify_writes_one_port(strip, fake) -> None:
 
 async def test_set_policy_rejects_bad_port_before_io(strip, fake) -> None:
     with pytest.raises(ValueError):
-        await strip.set_policy(99, PortPowerOnPolicy.ON)
+        await strip_mod.set_port_policy(strip, 99, PortPowerOnPolicy.ON)
     assert fake.writes == []
 
 
@@ -178,7 +180,7 @@ async def test_set_system_policy_read_modify_writes_system(strip, fake) -> None:
     fake.reads[proto.CHR_POLICY] = proto.encode_policy(
         PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF)
     )
-    await strip.set_system_policy(PortPowerOnPolicy.LAST)
+    await strip_mod.set_system_policy(strip, PortPowerOnPolicy.LAST)
     assert proto.decode_policy(fake.writes[-1][1], 6).system == PortPowerOnPolicy.LAST
 
 
@@ -328,7 +330,7 @@ async def test_scan_filters_sorts_and_decodes(monkeypatch) -> None:
         {
             "CC": (
                 _Dev("art-ac-strip-bb", "CC"),
-                _Adv("art-ac-strip-bb", {proto.ADV_COMPANY_ID: bytes([0, 0x03, 0x00])}),
+                _Adv("art-ac-strip-bb", {proto.ADV_COMPANY_ID: bytes([proto.ADV_SETTINGS_WINDOW_OPEN, 0x03, 0x00])}),
             ),
             "AA": (_Dev(None, "AA"), _Adv("art-ac-strip-aa", {})),
             "ZZ": (_Dev("other-device", "ZZ"), _Adv("other-device", {})),  # filtered: wrong prefix
@@ -339,6 +341,7 @@ async def test_scan_filters_sorts_and_decodes(monkeypatch) -> None:
     assert [f.address for f in found] == ["AA", "CC"]
     assert found[0].name == "art-ac-strip-aa" and found[0].status_mask is None
     assert found[1].status_mask == 0x03
+    assert found[1].window_open and not found[0].window_open
 
 
 async def test_scan_falls_back_to_device_name(monkeypatch) -> None:
@@ -498,3 +501,21 @@ async def test_set_name_refusal_on_hmac_strips_survives_the_counter_resync(monke
     async with ble_client.connect("AA", bytes(32)) as strip:
         with pytest.raises(ble_client.NameRefused):
             await strip.set_name("Grow lights")
+
+
+async def test_wifi_join_then_read(strip, fake) -> None:
+    await strip.join_wifi("home", "hunter22")
+    assert fake.writes == [(proto.CHR_WIFI, b"\x04homehunter22", True)]
+    fake.reads[proto.CHR_WIFI] = bytes([1, 2, 0, 10, 0, 0, 7])
+    assert await strip.read_wifi() == proto.WifiLink("station", "connected", None, "10.0.0.7")
+
+
+async def test_wifi_setup_absent_on_ble_only_builds(strip, fake) -> None:
+    fake.has_wifi_char = False
+    with pytest.raises(proto.WifiSetupUnsupported):
+        await strip.read_wifi()
+    with pytest.raises(proto.WifiSetupUnsupported):
+        await strip.join_wifi("home", "hunter22")
+    with pytest.raises(ValueError, match="password"):
+        await strip.join_wifi("home", "short")  # checked before anything else
+    assert fake.writes == []

@@ -1,0 +1,3 @@
+# BLE and Wi-Fi: both transports over one internal API (one radio, time-shared).
+# Usage: make release flash EXTRA_SDKCFG=sdkconfig.ble_wifi BUILD_DIR=.build/ble_wifi
+CONFIG_APP_TRANSPORT_BLE_WIFI=y

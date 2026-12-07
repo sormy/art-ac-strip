@@ -6,10 +6,11 @@ from unittest.mock import AsyncMock
 import pytest
 from bleak.exc import BleakCharacteristicNotFoundError, BleakError
 
-from homeassistant.exceptions import ConfigEntryAuthFailed
+from homeassistant.exceptions import HomeAssistantError
 
 from custom_components.art_ac_strip import const, device
-from custom_components.art_ac_strip.device import StripDevice, StripInfo
+from custom_components.art_ac_strip.device import StripDevice
+from custom_components.art_ac_strip.strip import StripInfo
 
 
 class FakeBLEDevice:
@@ -41,21 +42,20 @@ class FakeClient:
         return True
 
     class _Services:
-        def __init__(self, has_counter: bool, has_ports: bool, has_name: bool) -> None:
-            self._has_counter = has_counter
-            self._has_ports = has_ports
-            self._has_name = has_name
+        def __init__(self, present: set[str]) -> None:
+            self._present = present
 
         def get_characteristic(self, uuid: str):
-            if uuid == const.CHR_PORTS:
-                return object() if self._has_ports else None
-            if uuid == const.CHR_NAME:
-                return object() if self._has_name else None
-            return object() if (self._has_counter and uuid == const.CHR_COUNTER) else None
+            return object() if uuid in self._present else None
 
     @property
     def services(self) -> "FakeClient._Services":
-        return FakeClient._Services(self._counter is not None, self._has_ports, self._name is not None)
+        present = {
+            const.CHR_PORTS: self._has_ports,
+            const.CHR_COUNTER: self._counter is not None,
+            const.CHR_NAME: self._name is not None,
+        }
+        return FakeClient._Services({uuid for uuid, exposed in present.items() if exposed})
 
     async def write_gatt_char(self, uuid: str, payload: bytes, response: bool) -> None:
         self.written.append((uuid, bytes(payload)))
@@ -196,24 +196,6 @@ async def test_set_port_off_payload(dev, fake_connect) -> None:
     assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_PORT_OFF, 5])
 
 
-async def test_toggle_payload(dev, fake_connect) -> None:
-    fake_connect(0b1)
-    await dev.toggle(0)
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_PORT_TOGGLE, 0])
-
-
-async def test_all_on_payload(dev, fake_connect) -> None:
-    fake_connect(0x3F)
-    await dev.all_on()
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_ON])
-
-
-async def test_all_off_payload(dev, fake_connect) -> None:
-    fake_connect(0)
-    await dev.all_off()
-    assert fake_connect.holder["client"].written[0][1] == bytes([const.OP_ALL_OFF])
-
-
 def test_port_count_unknown_until_set() -> None:
     dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")
     assert dev.port_count is None  # never fabricated — read from the info char at setup
@@ -274,8 +256,11 @@ async def test_control_without_key_fails_fast(monkeypatch) -> None:
     patch_connect(monkeypatch, client)
     dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")  # ...but we hold no key
     dev.port_count = 6
-    with pytest.raises(ConfigEntryAuthFailed):  # readable, triggers reauth
+    reauths: list[None] = []
+    dev.on_auth_failed = lambda: reauths.append(None)
+    with pytest.raises(HomeAssistantError, match="needs an HMAC key"):
         await dev.set_port(0, True)
+    assert reauths == [None]
     assert not any(uuid == const.CHR_PORTS for uuid, _ in client.written)
 
 
@@ -300,8 +285,8 @@ async def test_set_port_policy_uses_cached_policy(dev, monkeypatch) -> None:
     client = FakeClient(0, policy=bytes([1, 0, 0]))  # system ON, all ports OFF
     patch_connect(monkeypatch, client)
     await dev.async_load_policy()  # cache populated; set must not re-read
-    await dev.set_port_policy(2, const.PORT_POLICY_OPTIONS["System"])
-    assert client.written[-1] == (const.CHR_POLICY, bytes([1, 0x30, 0x00]))  # port 2 → System (wire 3)
+    await dev.set_port_policy(2, const.PORT_POLICY_OPTIONS["Inherit"])
+    assert client.written[-1] == (const.CHR_POLICY, bytes([1, 0x30, 0x00]))  # port 2 → Inherit (wire 3)
     assert dev.policy is not None
     assert dev.policy.per_port[2] == 3
 
@@ -360,6 +345,53 @@ def test_advert_requires_bonding() -> None:
     assert advert_requires_bonding({}) is False
 
 
+@pytest.mark.parametrize(("settings", "hmac"), [(0x04, True), (0x06, True), (0x00, False), (0x01, False)])
+def test_advert_says_hmac(settings: int, hmac: bool) -> None:
+    from custom_components.art_ac_strip.device import advert_says_hmac
+
+    assert advert_says_hmac({const.ADV_COMPANY_ID: bytes([settings, 0])}) is hmac
+    assert advert_says_hmac({}) is False
+
+
+async def test_setup_probe_and_info_read_share_one_link(dev, monkeypatch) -> None:
+    """A reconnect right after a disconnect can stall in BlueZ: setup steps reuse the probe's link. With the
+    outlet count still unknown, they subscribe to nothing."""
+    dev.port_count = None
+    client = FakeClient(0)
+    client.start_notify = AsyncMock()  # type: ignore[method-assign]
+    connects = 0
+
+    async def _connect(_cls, _ble, _name, **_kw):
+        nonlocal connects
+        connects += 1
+        return client
+
+    monkeypatch.setattr(device, "establish_connection", _connect)
+    assert await dev.async_detect_mode() == "open"
+    assert not client.disconnected
+    assert (await dev.async_read_info()).port_count == 6
+    assert (connects, client.disconnected) == (1, True)
+    client.start_notify.assert_not_awaited()
+
+
+@pytest.mark.parametrize(("bonded", "forgets"), [(False, True), (True, False)])
+async def test_missing_characteristic_forgets_an_unbonded_record(dev, monkeypatch, bonded, forgets) -> None:
+    """A reflash leaves BlueZ serving the old table to an unbonded peer: drop its record and rediscover."""
+    client = FakeClient(0)
+
+    async def missing(*_a, **_k) -> None:
+        raise BleakCharacteristicNotFoundError(const.CHR_PORTS)
+
+    client.write_gatt_char = missing  # type: ignore[method-assign]
+    patch_connect(monkeypatch, client)
+    monkeypatch.setattr(device, "is_bonded", AsyncMock(return_value=bonded))
+    forget = AsyncMock()
+    monkeypatch.setattr(device, "remove_bond", forget)
+    with pytest.raises(HomeAssistantError):
+        await dev.set_port(0, True)
+    assert forget.await_count == (device.MAX_ATTEMPTS if forgets else 0)
+
+
 async def test_load_status_sets_mask(dev, monkeypatch) -> None:
     # async_load_status READS the current mask, then subscribes for later changes.
     patch_connect(monkeypatch, FakeClient(0b0101))
@@ -387,6 +419,27 @@ async def test_load_status_subscribes_once_per_connection(dev, monkeypatch) -> N
     assert dev.mask == 0b0011
 
 
+async def test_held_link_follows_changes_even_when_adverts_carry_status(dev, monkeypatch) -> None:
+    """BlueZ drops a connected peer's adverts, so the held command link carries other clients' changes."""
+    client = FakeClient(0)
+    pushes: list = []
+    real = client.start_notify
+
+    async def capturing(uuid, cb):
+        if uuid == const.CHR_PORTS:
+            pushes.append(cb)
+        await real(uuid, cb)
+
+    client.start_notify = capturing  # type: ignore[method-assign]
+    patch_connect(monkeypatch, client)
+    dev.update_advertisement(FakeBLEDevice(), adv(0))
+    assert dev.advert_has_status
+    await dev.set_port(1, True)
+    pushes[0](None, bytearray([0b100, 0]))  # another client switches outlet 2
+    assert dev.mask == 0b100
+    await dev.async_shutdown()
+
+
 async def test_failed_write_drops_the_connection(dev, monkeypatch) -> None:
     client = FakeClient(0)
 
@@ -400,8 +453,8 @@ async def test_failed_write_drops_the_connection(dev, monkeypatch) -> None:
         return client
 
     monkeypatch.setattr(device, "establish_connection", _connect)
-    with pytest.raises(BleakError):  # exhausts retries, then raises
-        await dev.all_off()
+    with pytest.raises(HomeAssistantError):  # exhausts retries, then raises
+        await dev.set_port(0, False)
     assert client.disconnected  # dead link is dropped, not held
 
 
@@ -460,63 +513,3 @@ async def test_bond_times_out_instead_of_hanging(dev, monkeypatch) -> None:
     with pytest.raises(TimeoutError):
         await dev.async_bond()
     assert client.disconnected
-
-
-@pytest.mark.parametrize(("bonded", "forgets"), [(False, True), (True, False)])
-async def test_missing_characteristic_forgets_an_unbonded_record(dev, monkeypatch, bonded, forgets) -> None:
-    """A reflash leaves BlueZ serving the old table to an unbonded peer: drop its record and rediscover."""
-    client = FakeClient(0)
-
-    async def missing(*_a, **_k) -> None:
-        raise BleakCharacteristicNotFoundError(const.CHR_PORTS)
-
-    client.write_gatt_char = missing  # type: ignore[method-assign]
-    patch_connect(monkeypatch, client)
-    monkeypatch.setattr(device, "is_bonded", AsyncMock(return_value=bonded))
-    forget = AsyncMock()
-    monkeypatch.setattr(device, "remove_bond", forget)
-    with pytest.raises(BleakError):
-        await dev.set_port(0, True)
-    assert forget.await_count == (device.MAX_ATTEMPTS if forgets else 0)
-
-
-async def test_setup_probe_and_info_read_share_one_link(dev, monkeypatch) -> None:
-    """A reconnect right after a disconnect can stall in BlueZ: setup steps reuse the probe's link. With the
-    outlet count still unknown, they subscribe to nothing."""
-    dev.port_count = None
-    client = FakeClient(0)
-    client.start_notify = AsyncMock()  # type: ignore[method-assign]
-    connects = 0
-
-    async def _connect(_cls, _ble, _name, **_kw):
-        nonlocal connects
-        connects += 1
-        return client
-
-    monkeypatch.setattr(device, "establish_connection", _connect)
-    assert await dev.async_detect_mode() == "open"
-    assert not client.disconnected
-    assert (await dev.async_read_info()).port_count == 6
-    assert (connects, client.disconnected) == (1, True)
-    client.start_notify.assert_not_awaited()
-
-
-async def test_held_link_follows_changes_even_when_adverts_carry_status(dev, monkeypatch) -> None:
-    """BlueZ drops a connected peer's adverts, so the held command link carries other clients' changes."""
-    client = FakeClient(0)
-    pushes: list = []
-    real = client.start_notify
-
-    async def capturing(uuid, cb):
-        if uuid == const.CHR_PORTS:
-            pushes.append(cb)
-        await real(uuid, cb)
-
-    client.start_notify = capturing  # type: ignore[method-assign]
-    patch_connect(monkeypatch, client)
-    dev.update_advertisement(FakeBLEDevice(), adv(0))
-    assert dev.advert_has_status
-    await dev.set_port(1, True)
-    pushes[0](None, bytearray([0b100, 0]))  # another client switches outlet 2
-    assert dev.mask == 0b100
-    await dev.async_shutdown()

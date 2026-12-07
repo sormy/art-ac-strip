@@ -10,7 +10,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import StripConfigEntry
-from .device import StripDevice
+from .strip import Strip
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ class OutletSwitch(SwitchEntity):
     _attr_has_entity_name = True
     _attr_icon = "mdi:power-socket-us"
 
-    def __init__(self, device: StripDevice, port: int) -> None:
+    def __init__(self, device: Strip, port: int) -> None:
         self._device = device
         self._port = port
         self._attr_unique_id = f"{device.address}-{port}"

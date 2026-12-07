@@ -7,7 +7,7 @@ void ota_sm_reset(ota_sm_t *s) {
 }
 
 bool ota_sm_active(const ota_sm_t *s) {
-    return s->state == OTA_SM_ACTIVE;
+    return s->state != OTA_SM_IDLE;
 }
 
 uint32_t ota_sm_received(const ota_sm_t *s) {
@@ -37,6 +37,6 @@ ota_sm_err_t ota_sm_write(ota_sm_t *s, uint32_t len) {
 ota_sm_err_t ota_sm_end(ota_sm_t *s) {
     if (s->state != OTA_SM_ACTIVE) return OTA_SM_ERR_STATE;
     if (s->received != s->total) return OTA_SM_ERR_INCOMPLETE;
-    s->state = OTA_SM_IDLE;
+    s->state = OTA_SM_FINISHING;
     return OTA_SM_OK;
 }

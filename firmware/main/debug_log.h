@@ -6,7 +6,7 @@
 
 #include <esp_err.h>
 
-// Stream esp_log to transport sinks (debug builds; BLE.md `logs`). Lines are captured into
+// Stream esp_log to transport sinks (debug builds; BLE.md `logs`, LAN.md events). Lines are captured into
 // a RAM ring continuously — even with no sink active — so boot logs survive; a drain task delivers them to
 // each active sink from its own cursor. The hook never calls a sink: a transport's send path logs, and
 // that would recurse.

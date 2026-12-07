@@ -10,6 +10,7 @@
 #include "ota.h"
 #include "pairing.h"
 #include "ports.h"
+#include "wifi.h"
 
 #include "esp_timer.h"
 #include "host/ble_gap.h"
@@ -58,6 +59,12 @@ void ble_store_config_init(void);   // NimBLE default store; the stub re-registe
 
 // fakes
 extern ports_event_cb_t g_fake_ports_cb;
+extern wifi_status_t    g_fake_wifi_status;
+extern wifi_result_t    g_fake_wifi_result;
+extern char             g_fake_wifi_call[];
+extern char             g_fake_wifi_ssid[];
+extern char             g_fake_wifi_psk[];
+void fake_wifi_reset(void);
 extern port_mask_t      g_fake_ports_state;
 extern ports_sm_err_t   g_fake_ports_set_ret;
 extern esp_err_t        g_fake_ports_set_policies_ret;
@@ -90,7 +97,8 @@ extern esp_err_t g_fake_config_set_name_err;
 
 enum { SVC_DIS = 0, SVC_CUSTOM = 1 };
 enum { CHR_DIS_SERIAL = 0, CHR_DIS_FW_REV = 1 };
-enum { CHR_PORTS = 0, CHR_POLICY = 1, CHR_OTA_CTRL = 2, CHR_OTA_DATA = 3, CHR_INFO = 4, CHR_NAME = 5, CHR_DEBUG = 6 };
+enum { CHR_PORTS = 0, CHR_POLICY = 1, CHR_OTA_CTRL = 2, CHR_OTA_DATA = 3, CHR_INFO = 4, CHR_NAME = 5, CHR_WIFI = 6,
+       CHR_DEBUG = 7 };
 #define PORTS_ATTR_HANDLE 1   // val_handles assigned in table order: ports, policy, debug
 #define DEBUG_ATTR_HANDLE 3
 
@@ -153,6 +161,7 @@ static void reset_world(void) {
     g_stub_esp_timer_start_calls = 0;
 
     g_fake_ports_cb = NULL;
+    fake_wifi_reset();
     g_fake_ports_state = port_mask_zero();
     g_fake_ports_set_ret = PORTS_SM_OK;
     g_fake_ports_set_policies_ret = 0;
@@ -319,6 +328,60 @@ static void test_info_write_rejected(void) {
     reset_world();
     TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_INFO, BLE_GATT_ACCESS_OP_WRITE_CHR, NULL, 0, NULL),
                  BLE_ATT_ERR_REQ_NOT_SUPPORTED);
+}
+
+static void test_wifi_setup_joins_the_network(void) {
+    reset_world();
+    const char wire[] = "\x07my homehunter22";
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_WIFI, BLE_GATT_ACCESS_OP_WRITE_CHR, wire, sizeof wire - 1, NULL), 0);
+    TT_ASSERT(strcmp(g_fake_wifi_call, "join") == 0);
+    TT_ASSERT(strcmp(g_fake_wifi_ssid, "my home") == 0);
+    TT_ASSERT(strcmp(g_fake_wifi_psk, "hunter22") == 0);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_WIFI, BLE_GATT_ACCESS_OP_WRITE_CHR, "\x04open", 5, NULL), 0);
+    TT_ASSERT(strcmp(g_fake_wifi_ssid, "open") == 0 && g_fake_wifi_psk[0] == '\0');   // an open network
+}
+
+static void test_wifi_setup_refusals(void) {
+    struct { const char *wire; uint16_t len; wifi_result_t result; int att; } cases[] = {
+        { "", 0, WIFI_OK, BLE_PROTO_ATT_REJECTED },                       // no length byte
+        { "\x09home", 5, WIFI_OK, BLE_PROTO_ATT_REJECTED },              // ssid runs past the end
+        { "\x21xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", 34, WIFI_OK, BLE_PROTO_ATT_REJECTED },   // ssid 33 B
+        { "\x04ho\0ehunter22", 13, WIFI_OK, BLE_PROTO_ATT_REJECTED },   // embedded nul
+        { "\x04homeshort", 9, WIFI_ERR_BAD_ARG, BLE_PROTO_ATT_REJECTED },  // the join's own check
+        { "\x04homehunter22", 12, WIFI_ERR_STORAGE, BLE_PROTO_ATT_UNLIKELY },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        reset_world();
+        g_fake_wifi_result = cases[i].result;
+        TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_WIFI, BLE_GATT_ACCESS_OP_WRITE_CHR, cases[i].wire, cases[i].len, NULL),
+                     cases[i].att);
+    }
+    reset_world();
+    char too_long[2 + WIFI_SSID_MAX + WIFI_PSK_MAX];
+    memset(too_long, 'x', sizeof too_long);
+    too_long[0] = 1;
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_WIFI, BLE_GATT_ACCESS_OP_WRITE_CHR, too_long, sizeof too_long, NULL),
+                 BLE_PROTO_ATT_INVALID_LEN);
+    TT_ASSERT_EQ(g_fake_wifi_call[0], '\0');
+}
+
+static void test_wifi_status_reads_state_and_address(void) {
+    reset_world();
+    g_fake_wifi_status.mode = WIFI_SM_MODE_STATION;
+    g_fake_wifi_status.state = WIFI_SM_CONNECTED;
+    g_fake_wifi_status.last_error = WIFI_SM_ERR_AUTH;
+    const uint8_t addr[] = { 192, 168, 1, 208 };
+    memcpy(&g_fake_wifi_status.ip, addr, sizeof addr);
+    struct os_mbuf out = {0};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_WIFI, BLE_GATT_ACCESS_OP_READ_CHR, NULL, 0, &out), 0);
+    const uint8_t want[] = { WIFI_SM_MODE_STATION, WIFI_SM_CONNECTED, WIFI_SM_ERR_AUTH, 192, 168, 1, 208 };
+    TT_ASSERT(out.len == sizeof want && memcmp(out.data, want, sizeof want) == 0);
+    g_stub_conn_bonded = 0;
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_WIFI, BLE_GATT_ACCESS_OP_READ_CHR, NULL, 0, &out),
+                 BLE_ATT_ERR_INSUFFICIENT_AUTHEN);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_WIFI, BLE_GATT_ACCESS_OP_WRITE_CHR, "\x04homehunter22", 12, NULL),
+                 BLE_ATT_ERR_INSUFFICIENT_AUTHEN);
+    TT_ASSERT_EQ(g_fake_wifi_call[0], '\0');
 }
 
 // ---- power-on policy characteristic ----
@@ -521,6 +584,19 @@ static void test_ota_aborted_when_flasher_disconnects(void) {
     deliver_gap(&d);
     TT_ASSERT_EQ(g_fake_ota_abort_calls, 1);       // stale session + PM lock released
     TT_ASSERT_EQ(g_fake_led_pattern, LED_OFF);
+}
+
+static void test_early_ota_end_still_aborts_on_disconnect(void) {
+    reset_world();
+    connect_with_handle(10);
+    uint8_t begin[5] = {OTA_OP_BEGIN, 0x10, 0, 0, 0}, end[1] = {OTA_OP_END};
+    access(SVC_CUSTOM, CHR_OTA_CTRL, BLE_GATT_ACCESS_OP_WRITE_CHR, begin, 5, NULL);
+    g_fake_ota_end_ret = OTA_RESULT_INCOMPLETE;
+    access(SVC_CUSTOM, CHR_OTA_CTRL, BLE_GATT_ACCESS_OP_WRITE_CHR, end, 1, NULL);
+    struct ble_gap_event d = { .type = BLE_GAP_EVENT_DISCONNECT,
+        .disconnect = { .reason = 0, .conn = { .conn_handle = 10 } } };
+    deliver_gap(&d);
+    TT_ASSERT_EQ(g_fake_ota_abort_calls, 1);       // the half-sent image doesn't hold the slot
 }
 
 static void test_ota_data_dispatches(void) {
@@ -728,6 +804,14 @@ static void test_on_sync_aborts_when_infer_auto_fails(void) {
     TT_ASSERT_EQ(g_stub_adv_start_calls, before);
 }
 
+static void test_advert_flags_open_window(void) {
+    reset_world();
+    pairing_open();
+    TT_ASSERT_EQ(g_stub_last_adv_mfg[2], 0x03);   // bonded | window open
+    pairing_close("test");
+    TT_ASSERT_EQ(g_stub_last_adv_mfg[2], 0x01);
+}
+
 static void test_on_sync_advertises_public_addr(void) {
     reset_world();                               // bonds key on the stable public identity address
     TT_ASSERT_EQ(g_stub_last_adv_own_addr, 0);   // 0 = public
@@ -908,6 +992,8 @@ static void test_failed_bond_persist_keeps_window_open(void) {
     union ble_store_value val = {0};
     TT_ASSERT(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val) != 0);
     TT_ASSERT(pairing_is_open());                               // nothing stored → window must not close
+    g_stub_store_write_rc = 0;
+    TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val), 0);   // the retry is admitted
 }
 
 static void test_sec_store_overflow_evicts_oldest_bond(void) {
@@ -1212,6 +1298,9 @@ TT_MAIN(
     TT_RUN(test_ports_write_propagates_rejection);
     TT_RUN(test_info_read_encodes);
     TT_RUN(test_info_write_rejected);
+    TT_RUN(test_wifi_setup_joins_the_network);
+    TT_RUN(test_wifi_setup_refusals);
+    TT_RUN(test_wifi_status_reads_state_and_address);
     TT_RUN(test_name_round_trip);
     TT_RUN(test_name_write_errors);
     TT_RUN(test_policy_read_encodes);
@@ -1228,6 +1317,7 @@ TT_MAIN(
     TT_RUN(test_ota_begin_rejection_propagates);
     TT_RUN(test_ota_end_dispatches);
     TT_RUN(test_ota_abort_dispatches);
+    TT_RUN(test_early_ota_end_still_aborts_on_disconnect);
     TT_RUN(test_ota_reboot_calls_restart);
     TT_RUN(test_ota_ctrl_bad_op);
     TT_RUN(test_ota_ctrl_read_rejected);
@@ -1255,6 +1345,7 @@ TT_MAIN(
     TT_RUN(test_notify_survives_send_error);
     TT_RUN(test_advertises_name_and_status_in_primary);
     TT_RUN(test_on_sync_aborts_when_infer_auto_fails);
+    TT_RUN(test_advert_flags_open_window);
     TT_RUN(test_on_sync_advertises_public_addr);
     TT_RUN(test_on_sync_enables_address_resolution);
     TT_RUN(test_adv_set_fields_failure_aborts);

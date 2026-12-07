@@ -1,7 +1,8 @@
 # art-ac-strip BLE interface
 
-> Everything the strip does, it does over one small Bluetooth service. No cloud, no Wi-Fi, no app —
-> just a handful of characteristics and the two bytes that flip a relay.
+> Everything the strip does, it does over one small Bluetooth service. No cloud, no app — just a
+> handful of characteristics and the two bytes that flip a relay. Wi-Fi builds expose the same model
+> over a local REST API ([LAN.md](LAN.md)); this doc is the Bluetooth side.
 
 The outlet count **N** is set at build time (`CONFIG_APP_PORTS_COUNT`, default 6) and reported on the
 wire by [`info`](#info); clients read it at connect and size fields off it, so one CLI/integration
@@ -33,14 +34,16 @@ the characteristics apart):
 | `counter`         | 06   | read                | open+hmac-cmd replay counter                  |
 | `enroll`          | 07   | write               | open+hmac-cmd secret enrollment (window only) |
 | `info`            | 08   | read                | contract version + outlet count           |
+| `name`            | 0B   | read, write         | the strip's name (UTF-8; empty = unset)   |
+| `wifi`            | 0C   | read, write         | join a Wi-Fi network; its state + address |
 | `logs`            | 09   | notify, write       | log stream; a write replays the backlog   |
 | `debug`           | 0A   | read, write, notify | test hooks: state (read/notify) + drive   |
-| `name`            | 0B   | read, write         | the strip's name (UTF-8; empty = unset)   |
 | DIS serial #      | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                     |
 | DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
 `counter`/`enroll` exist only in the `open+hmac-cmd` build; `logs` (`CONFIG_APP_DEBUG_LOGS`) and `debug`
-(`CONFIG_APP_DEBUG_HOOKS`) only in the debug profile — both compiled out of release.
+(`CONFIG_APP_DEBUG_HOOKS`) only in the debug profile — both compiled out of release. `wifi` exists in
+BLE + Wi-Fi builds while `CONFIG_APP_BLE_WIFI_SETUP` is on (the default).
 
 `logs` streams live output; **a write replays the buffered since-boot backlog**. The firmware can't push it
 on subscribe — that notify lands before the central arms its handler and is lost — so the client
@@ -54,8 +57,8 @@ subscribes, then writes once (payload ignored).
 | Characteristic             | Read | Write | Notify |
 | -------------------------- | ---- | ----- | ------ |
 | `ports`, `power_on_policy` | bond | bond  | bond   |
+| `name`, `wifi`             | bond | bond  | —      |
 | `info`                     | bond | —     | —      |
-| `name`                     | bond | bond  | —      |
 | `ota_ctrl`, `ota_data`     | —    | bond  | —      |
 | `logs` (debug)             | —    | open  | open   |
 | `debug` (debug)            | open | open  | open   |
@@ -67,8 +70,8 @@ but writes are unsigned (bench-only):
 | Characteristic             | Read | Write   | Notify |
 | -------------------------- | ---- | ------- | ------ |
 | `ports`, `power_on_policy` | open | signed¹ | open   |
+| `name`, `wifi`             | open | signed¹ | —      |
 | `info`                     | open | —       | —      |
-| `name`                     | open | signed¹ | —      |
 | `ota_ctrl`, `ota_data`     | —    | signed¹ | —      |
 | `counter`                  | open | —       | —      |
 | `enroll`                   | —    | window² | —      |
@@ -98,6 +101,38 @@ GAP device name stay the id, so discovery never depends on it. A read returns th
 while unset); a write of 1–32 bytes sets it, an empty write clears it. Control or format (Unicode Cf) characters or
 invalid UTF-8 → `WRITE_REQ_REJECTED`; over 32 bytes → `INVALID_ATTR_VALUE_LEN`; a name that can't be saved
 → `UNLIKELY_ERROR`. Signed like a control write in `open+hmac-cmd`.
+Wi-Fi builds share it with the LAN ([`PUT /v1/name`](LAN.md#put-v1name)).
+
+## `wifi`
+
+Sets up Wi-Fi without leaving your own network: a client that may already control the strip hands it
+a network to join, then reads how the join went — the BLE side of
+[`PUT /v1/wifi`](LAN.md#put-v1wifi), station mode only. Gated like `name`; no pairing window needed.
+
+**Write** `ssid_len | ssid | psk` — `ssid_len` 1–32, then the SSID bytes, then the password (8–63
+bytes; none for an open network). The strip starts the join and answers at once; nothing is saved
+until the network gives it an address. A bad layout, a NUL, or lengths out of bounds →
+`WRITE_REQ_REJECTED`; over 96 bytes → `INVALID_ATTR_VALUE_LEN`.
+
+```
+04 68 6f 6d 65 68 75 6e 74 65 72 32 32   # "home", password "hunter22"
+```
+
+**Read** seven bytes: `mode | state | error | ip[4]`.
+
+| byte  | values                                                                               |
+| ----- | ------------------------------------------------------------------------------------ |
+| mode  | 0 none, 1 station, 2 ap                                                              |
+| state | 0 idle, 1 joining, 2 connected, 3 retrying, 4 serving                                |
+| error | why the last join failed: 0 none, 1 auth_failed, 2 ssid_not_found, 3 join_failed, 4 storage_failed |
+| ip    | IPv4 address in order (`c0 a8 01 d0` = 192.168.1.208); zeros while the strip has none |
+
+Poll it after a write: `joining`, then `connected` with an address, or the old setting back with
+`error` set. The error stands until a join succeeds.
+
+On an `hmac` LAN, a BLE `enroll` (`open+hmac-cmd`) keys the LAN too — the transports share the secret
+table — so enroll first, then join. A `bonded` strip still enrolls its LAN key over the LAN, in a
+second button window.
 
 ## `ports`
 
@@ -156,7 +191,7 @@ The parser is a pedant — a bad command is rejected whole, never clamped, never
 
 | Failure                       | ATT error                       |
 | ----------------------------- | ------------------------------- |
-| length ≠ 3                    | `INVALID_ATTR_VALUE_LEN` (0x0D) |
+| length wrong for the op       | `INVALID_ATTR_VALUE_LEN` (0x0D) |
 | op ∉ {0x01…0x06}              | `WRITE_REQ_REJECTED` (0xFC)     |
 | `PORT_*` with port ≥ N        | `WRITE_REQ_REJECTED`            |
 | `ALL_MASK` with a bit ≥ N set | `WRITE_REQ_REJECTED`            |
@@ -196,16 +231,21 @@ the flash, so a hard power cut can lose up to that last window.
 
 `FF FF <settings> [<status>]`:
 
-| Field        | Meaning                                              |
-| ------------ | ---------------------------------------------------- |
-| `FF FF`      | `0xFFFF`, the SIG's "no company assigned" test ID    |
-| `<settings>` | settings byte, always present — **bit 0 = bonded**   |
-| `<status>`   | one-byte LE outlet bitmask, same as the `ports` read |
+| Field        | Meaning                                                                      |
+| ------------ | ---------------------------------------------------------------------------- |
+| `FF FF`      | `0xFFFF`, the SIG's "no company assigned" test ID                            |
+| `<settings>` | settings byte, always present — **bit 0 = bonded**, **bit 1 = window open**, **bit 2 = hmac**, **bit 3 = Wi-Fi** |
+| `<status>`   | one-byte LE outlet bitmask, same as the `ports` read                         |
 
-The **settings** byte's bit 0 lets a passive scanner see the strip needs bonding _without connecting_,
-so a client never touches an encrypted characteristic before the bond completes (that combination hangs
-`ReadValue` on BlueZ/Linux — [#21](https://github.com/bluez/bluez/issues/21)). The remaining bits are
-reserved. hmac isn't flagged — it's inferred from the `counter` characteristic at discovery. The status
+The **settings** byte carries the security mode, so a passive scanner knows it _without connecting_:
+bit 0 = `bonded`, bit 2 = `open+hmac-cmd`, neither = `open`. Bit 0 keeps a client from touching an
+encrypted characteristic before the bond completes (that combination hangs `ReadValue` on BlueZ/Linux —
+[#21](https://github.com/bluez/bluez/issues/21)); bit 2 means a client never reads the mode off a GATT
+table, whose discovery can come back cut short. Firmware from before bit 2 leaves it clear: a `counter`
+characteristic still means hmac. Bit 1 is set while the pairing window is open, so a client picks out
+the strip whose button was just held. Bit 3 marks a Wi-Fi build: a hub on the network (Home Assistant)
+reaches it over the LAN, never over Bluetooth — join it to Wi-Fi first (`art-ac-strip wifi`). The
+remaining bits are reserved. The status
 byte appears only with `CONFIG_APP_ADV_STATUS_BYTE` — on by default because it delivers outlet-change
 notifications passively, with no persistent connection. It's a convenience/privacy trade the operator
 owns: turn it off and outlet state stays off the air, read only over a connection. (Above 8 outlets the
@@ -224,7 +264,8 @@ persist in NVS, so a paired client comes home without knocking twice.
   `INSUFFICIENT_AUTHEN` (0x05) on purpose — that's the code that makes the central pair, so first
   contact bonds and then gets in. (The mirror of `open+hmac-cmd`'s `AUTH_FAILED`, which must *not*.)
 - **Pairing window** — a medium button-hold cracks it open (`CONFIG_APP_PAIRING_WINDOW_SEC`,
-  default 30 s, LED breathing). New bonds are accepted only while it's open. It shuts on the first
+  default 30 s; Wi-Fi builds: `CONFIG_APP_SETUP_WINDOW_SEC`, 5 min; LED breathing). New bonds are
+  accepted only while it's open. It shuts on the first
   of: a new bond completing (a _returning_ bonded client doesn't count), an accepted `enroll` write
   (one credential per window), a short button press, or the timeout.
 - **Factory reset** (long button-hold) — wipes NVS, config _and_ bonds, then reboots with no memory
@@ -240,7 +281,7 @@ bonded mode would mean carrying the strip to each Home Assistant adapter to pair
 proxies may not persist bonds at all. So open+hmac-cmd drops bonding for a plaintext link that roams
 anywhere, signing each _write_ with an HMAC (replay counter, secret table, a tag per command). Each
 write stands alone — no handshake, no session state — so it survives HA's pooling and proxy hops.
-Reads stay open; only `ports` / `power_on_policy` / `name` / `ota_*` writes are signed:
+Reads stay open; only `ports` / `power_on_policy` / `name` / `wifi` / `ota_*` writes are signed:
 
 ```
 command ‖ counter (8 B LE) ‖ HMAC-SHA256(secret, command ‖ counter)[:16]
@@ -253,8 +294,11 @@ command ‖ counter (8 B LE) ‖ HMAC-SHA256(secret, command ‖ counter)[:16]
   bad key without the 0x05 that tells a central "authenticate, then retry" — on which macOS/BlueZ open
   the pairing dialog. (Bonded mode is the opposite: there 0x05 is deliberate, see below.)
 - `counter` (u64) must beat the highest the strip has honoured — remembered across reboots,
-  reserve-ahead so not every write hits flash. Replay/stale → `WRITE_REQ_REJECTED`. Lost track? Read
-  `counter`, resume at `+1`.
+  reserve-ahead so not every write hits flash. Replay/stale → `WRITE_REQ_REJECTED`; a reserve that
+  can't be saved → `UNLIKELY_ERROR` (0x0E), nothing applied. Lost track? Read `counter`, resume at
+  `+1`. A Wi-Fi build with LAN `hmac` shares the counter and the secret table, so LAN writes advance
+  it too ([LAN.md](LAN.md#signed-requests-hmac)); the LAN signs with a key derived from the secret,
+  so a LAN message never passes for a BLE one.
 
 **Enrollment** reuses the button window: a 32-byte write to `enroll` stores a secret (re-enrolling
 an existing one is a no-op) and shuts the window — one credential per window, as with a bond.
@@ -269,9 +313,10 @@ default); when **full**:
 ## Firmware update (OTA)
 
 Two app slots (`ota_0`/`ota_1`): the image streams into the one you're _not_ running, then the strip
-reboots into it — a botched flash can't brick the firmware under your feet. No Wi-Fi; a connected
-central is the image source. No signing (single-user), but `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE`
-reverts an image that can't boot far enough to vouch for itself.
+reboots into it — a botched flash can't brick the firmware under your feet. Here a connected
+central is the image source; Wi-Fi builds also take one over HTTP
+([LAN.md](LAN.md#post-v1ota--post-v1reboot)). No signing (single-user), but
+`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` reverts an image that can't boot far enough to vouch for itself.
 
 `ota_ctrl` write (1–5 bytes), `op [+ args]`:
 
@@ -285,7 +330,8 @@ reverts an image that can't boot far enough to vouch for itself.
 `ota_data` write: raw image bytes in order, MTU-chunked. The device rejects out-of-order / over-long
 writes; `END` insists on the whole image and runs ESP-IDF's validation before committing. LED
 double-blinks `BEGIN`→`END`/`ABORT`; drop the link mid-flash and the session aborts, inactive slot
-untouched.
+untouched. A second `BEGIN` restarts the session, so a flasher can retry; while
+another transport is flashing (Wi-Fi builds), `BEGIN` is rejected.
 
 ```
 BEGIN(total) → ota_data × N → END → REBOOT
@@ -311,9 +357,9 @@ subscribe gate, not a leak). It exposes only log text, never outlet state or con
 A headless instrumentation channel so the integration suite can **drive** the strip (inject a button
 press, force a reboot) and **watch** it (LED + bond state) without a finger on the button or a power
 switch. It's a focused twin of `logs`: the same **free-text UTF-8, notify-only** observe path — but
-carrying a structured state line instead of log text — plus a **write** to drive the strip. No read:
-a subscriber gets the current snapshot on subscribe (like `logs` flushes its backlog), then one per
-change. Present only with `CONFIG_APP_DEBUG_HOOKS` (debug profile); **compiled out of release entirely**,
+carrying a structured state line instead of log text — plus a **write** to drive the strip. A read
+returns the current state line; a subscriber also gets it on subscribe (like `logs` flushes its
+backlog), then one per change. Present only with `CONFIG_APP_DEBUG_HOOKS` (debug profile); **compiled out of release entirely**,
 never advertised.
 
 > **This is a backdoor, on purpose.** Open + unencrypted, and its writes can open the pairing window
@@ -346,11 +392,11 @@ asserts `window=open led=BREATHE`; bonds and asserts `bonds=1`; reboots and asse
 
 A verb and its args, space-separated:
 
-| command       | effect                                          |
-| ------------- | ----------------------------------------------- |
-| `button <ms>` | inject an `<ms>`-ms hold via the real gesture SM |
-| `reboot`      | `esp_restart()` — imitate a power cycle         |
-| `factory`     | wipe NVS (config + bonds) and reboot, at once   |
+| command               | effect                                           |
+| --------------------- | ------------------------------------------------ |
+| `button <ms>`         | inject an `<ms>`-ms hold via the real gesture SM |
+| `reboot`              | `esp_restart()` — imitate a power cycle          |
+| `factory`             | wipe NVS (config + bonds) and reboot             |
 
 ```
 button 1000    # hold 1 s  → opens the pairing window (if ≥ pairing threshold)
@@ -362,14 +408,15 @@ factory        # immediate factory reset (skips the 10 s button hold)
 - **`button`** plays the hold out over **real time** through the actual gesture state machine, so the
   LED steps through its armed states as each threshold passes (watch them on this char's notify). The
   write returns at once; the hold runs asynchronously.
-- **`reboot`** restarts now (the link drops). Bonds and committed NVS survive — testing bond
-  persistence across "power loss"; anything still inside the last-state debounce window is lost, as a
+- **`reboot`** restarts half a second after the write is acknowledged (the link drops). Bonds and
+  committed NVS survive — testing bond persistence across "power loss"; anything still inside the last-state debounce window is lost, as a
   real cut would.
 - **`factory`** is the button-hold's end state without the wait: same `config_factory_reset()` + reboot
   as a ≥ factory-threshold hold, for tests that need a bonds=0 slate fast (`button 60000` still exercises
   the gesture path itself). The link drops on reboot.
 
-Unknown verb, unparseable args, or `button` outside 1–60000 ms → `WRITE_REQ_REJECTED` (0xFC).
+Unknown verb, unparseable args, `button` outside 1–60000 ms, or a `reboot`/`factory` while
+another is pending → `WRITE_REQ_REJECTED` (0xFC).
 
 ## Connection limits
 

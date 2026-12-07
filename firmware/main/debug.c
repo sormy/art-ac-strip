@@ -34,7 +34,7 @@ static int                s_observer_count;
 static esp_timer_handle_t s_action;
 static bool               s_wipe;   // the pending restart wipes first
 static bool               s_busy;   // an action is pending: one at a time
-static portMUX_TYPE       s_mux = portMUX_INITIALIZER_UNLOCKED;   // s_busy: callers' tasks race
+static portMUX_TYPE       s_mux = portMUX_INITIALIZER_UNLOCKED;   // s_busy: BLE and HTTP tasks race
 
 static void notify(void) {
     for (int i = 0; i < s_observer_count; i++) s_observers[i]();

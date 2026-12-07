@@ -5,6 +5,8 @@
 #include <sdkconfig.h>
 
 #include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/semphr.h>
 #include <nvs.h>
 #include <psa/crypto.h>
 
@@ -25,15 +27,29 @@ static uint8_t      s_secrets[AUTH_MAX_SECRETS][AUTH_SECRET_LEN];
 static uint8_t      s_count;
 static uint8_t      s_next;          // next slot to overwrite once the table is full
 static uint64_t     s_counter;       // highest counter honoured
-static uint64_t     s_counter_floor; // value persisted to NVS (s_counter has reached up to here)
+static uint64_t     s_counter_floor; // highest floor reserved; may still be on its way to NVS
+static uint64_t     s_floor_durable; // floor NVS holds: a counter below it is safe to honour at once
+static uint32_t     s_generation;    // bumped by every table change, so a racing enroll retries
 static nvs_handle_t s_nvs;
+static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;   // the state above: BLE and HTTP tasks both call in
+static SemaphoreHandle_t s_persist;   // orders floor writes so NVS only climbs; guards no state
+
+typedef struct {
+    uint8_t secrets[AUTH_MAX_SECRETS][AUTH_SECRET_LEN];
+    uint8_t  count;
+    uint8_t  next;
+    uint32_t generation;
+} table_t;
 
 esp_err_t auth_init(void) {
     s_count = 0;
     s_next = 0;
     s_counter = 0;
     s_counter_floor = 0;
+    s_floor_durable = 0;
     psa_crypto_init();   // idempotent; HMAC lives in PSA on mbedtls 4
+    if (!s_persist) s_persist = xSemaphoreCreateMutex();
+    if (!s_persist) return ESP_ERR_NO_MEM;
     esp_err_t err = nvs_open(NVS_NS, NVS_READWRITE, &s_nvs);
     if (err != ESP_OK) return err;
     size_t len = sizeof s_secrets;
@@ -43,63 +59,104 @@ esp_err_t auth_init(void) {
     uint8_t next = 0;
     if (nvs_get_u8(s_nvs, KEY_NEXT, &next) == ESP_OK && next < AUTH_MAX_SECRETS) s_next = next;
     nvs_get_u64(s_nvs, KEY_CTR, &s_counter);   // absent → 0
-    s_counter_floor = s_counter;               // already reserved ahead at last persist
+    s_counter_floor = s_floor_durable = s_counter;   // already reserved ahead at last persist
     ESP_LOGI(TAG, "%u secret(s) enrolled, counter floor %llu", s_count, (unsigned long long)s_counter);
     return ESP_OK;
 }
 
-static bool already_have(const uint8_t secret[AUTH_SECRET_LEN]) {
-    for (uint8_t i = 0; i < s_count; i++) {
-        if (bytes_equal_ct(s_secrets[i], secret, AUTH_SECRET_LEN)) return true;
+static void snapshot(table_t *t) {
+    portENTER_CRITICAL(&s_mux);
+    memcpy(t->secrets, s_secrets, sizeof s_secrets);
+    t->count = s_count;
+    t->next = s_next;
+    t->generation = s_generation;
+    portEXIT_CRITICAL(&s_mux);
+}
+
+// The new table goes live unless another enroll beat it there. false: retry from a fresh snapshot.
+static bool commit(const table_t *t) {
+    portENTER_CRITICAL(&s_mux);
+    bool current = t->generation == s_generation;
+    if (current) {
+        memcpy(s_secrets, t->secrets, sizeof s_secrets);
+        s_count = t->count;
+        s_next = t->next;
+        s_generation++;
+    }
+    portEXIT_CRITICAL(&s_mux);
+    return current;
+}
+
+static bool has_secret(const table_t *t, const uint8_t secret[AUTH_SECRET_LEN]) {
+    for (uint8_t i = 0; i < t->count; i++) {
+        if (bytes_equal_ct(t->secrets[i], secret, AUTH_SECRET_LEN)) return true;
     }
     return false;
 }
 
-static bool persist_secrets(void) {
-    return nvs_set_blob(s_nvs, KEY_BLOB, s_secrets, (size_t)s_count * AUTH_SECRET_LEN) == ESP_OK &&
-           nvs_set_u8(s_nvs, KEY_NEXT, s_next) == ESP_OK &&
-           nvs_commit(s_nvs) == ESP_OK;
+static esp_err_t persist(const table_t *t) {
+    esp_err_t err = nvs_set_blob(s_nvs, KEY_BLOB, t->secrets, (size_t)t->count * AUTH_SECRET_LEN);
+    if (err == ESP_OK) err = nvs_set_u8(s_nvs, KEY_NEXT, t->next);
+    if (err == ESP_OK) err = nvs_commit(s_nvs);
+    return err;
 }
 
-bool auth_enroll(const uint8_t secret[AUTH_SECRET_LEN]) {
-    if (already_have(secret)) return true;            // re-enroll = no-op, like re-bonding
+// One enroll attempt against a snapshot. ESP_ERR_INVALID_STATE: another enroll committed first.
+static esp_err_t enroll_once(const uint8_t secret[AUTH_SECRET_LEN]) {
+    table_t t;
+    snapshot(&t);
+    if (has_secret(&t, secret)) return ESP_OK;   // re-enroll = no-op, like re-bonding
 
     uint8_t idx;
-    if (s_count < AUTH_MAX_SECRETS) {
-        idx = s_count++;
+    if (t.count < AUTH_MAX_SECRETS) {
+        idx = t.count++;
     } else {
-#if CONFIG_APP_BLE_HMAC_EVICT_OLDEST
-        idx = s_next;                                 // rolling allow-list: overwrite the oldest
-        s_next = (uint8_t)((s_next + 1) % AUTH_MAX_SECRETS);
+#if CONFIG_APP_AUTH_EVICT_OLDEST
+        idx = t.next;                                 // rolling allow-list: overwrite the oldest
+        t.next = (uint8_t)((t.next + 1) % AUTH_MAX_SECRETS);
         ESP_LOGW(TAG, "table full — evicting oldest secret in slot %u", idx);
 #else
-        ESP_LOGW(TAG, "table full");
-        return false;
+        ESP_LOGW(TAG, "enroll rejected: table full");
+        return ESP_ERR_NO_MEM;
 #endif
     }
-    memcpy(s_secrets[idx], secret, AUTH_SECRET_LEN);
-    if (!persist_secrets()) { ESP_LOGE(TAG, "persist failed"); return false; }
-    ESP_LOGI(TAG, "enrolled secret in slot %u (%u used)", idx, s_count);
-    return true;
+    memcpy(t.secrets[idx], secret, AUTH_SECRET_LEN);
+    esp_err_t err = persist(&t);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "enroll persist failed: %s", esp_err_to_name(err));
+        table_t committed;
+        snapshot(&committed);
+        persist(&committed);   // best effort: a racing enroll's write may have landed in between
+        return err;
+    }
+    if (!commit(&t)) return ESP_ERR_INVALID_STATE;
+    ESP_LOGI(TAG, "enrolled secret in slot %u (%u used)", idx, t.count);
+    return ESP_OK;
+}
+
+esp_err_t auth_enroll(const uint8_t secret[AUTH_SECRET_LEN]) {
+    esp_err_t err;
+    while ((err = enroll_once(secret)) == ESP_ERR_INVALID_STATE) {}   // the loser persists last, with both
+    return err;
 }
 
 uint64_t auth_counter(void) {
-    return s_counter;
+    portENTER_CRITICAL(&s_mux);
+    uint64_t c = s_counter;
+    portEXIT_CRITICAL(&s_mux);
+    return c;
 }
 
-// Reserve the counter forward in NVS once it catches up to the persisted floor.
-static void commit_counter(void) {
-    if (s_counter < s_counter_floor) return;
-    // Saturate: near UINT64_MAX the reserve-ahead would wrap the floor to a tiny value, rewinding the
-    // replay floor below what's been honoured — a reboot could then re-accept an already-used counter.
-    s_counter_floor = (s_counter > UINT64_MAX - COUNTER_RESERVE) ? UINT64_MAX : s_counter + COUNTER_RESERVE;
-    if (nvs_set_u64(s_nvs, KEY_CTR, s_counter_floor) != ESP_OK || nvs_commit(s_nvs) != ESP_OK) {
-        ESP_LOGE(TAG, "counter persist failed");
-    }
+// The next floor to reserve, saturating: near UINT64_MAX the reserve-ahead would wrap to a tiny value,
+// rewinding the replay floor below what's been honoured.
+static uint64_t reserve_ahead(uint64_t counter) {
+    return counter > UINT64_MAX - COUNTER_RESERVE ? UINT64_MAX : counter + COUNTER_RESERVE;
 }
 
 #define HMAC_SHA256     PSA_ALG_HMAC(PSA_ALG_SHA_256)
 #define HMAC_SHA256_LEN 32
+_Static_assert(HMAC_SHA256_LEN == AUTH_SECRET_LEN, "a derived key is an HMAC digest");
+
 static int hmac_sha256(const uint8_t key[AUTH_SECRET_LEN],
                        const uint8_t *msg, size_t msg_len, uint8_t out[HMAC_SHA256_LEN]) {
     psa_key_attributes_t attr = PSA_KEY_ATTRIBUTES_INIT;
@@ -114,24 +171,61 @@ static int hmac_sha256(const uint8_t key[AUTH_SECRET_LEN],
     return (st == PSA_SUCCESS && olen == HMAC_SHA256_LEN) ? 0 : -1;
 }
 
-auth_result_t auth_check(const uint8_t *cmd, size_t cmd_len,
-                         uint64_t counter, const uint8_t tag[AUTH_TAG_LEN]) {
-    // Static, not on-stack: ~½ KB, and auth_check runs frames deep in NimBLE's ATT server on the 4 KB
-    // host task. ATT callbacks are serialized on that task, so one shared scratch buffer is safe.
-    static uint8_t msg[512 + AUTH_COUNTER_LEN];   // largest control write (an OTA data chunk) + the counter
-    if (cmd_len > sizeof msg - AUTH_COUNTER_LEN) return AUTH_BAD_SIG;
-    memcpy(msg, cmd, cmd_len);
-    bytes_put_le64(msg + cmd_len, counter);
+static bool signed_by(const uint8_t secret[AUTH_SECRET_LEN], const char *key_label,
+                      const uint8_t *msg, size_t msg_len, const uint8_t tag[AUTH_TAG_LEN]) {
+    uint8_t key[AUTH_SECRET_LEN], mac[HMAC_SHA256_LEN];
+    if (!key_label) memcpy(key, secret, sizeof key);
+    else if (hmac_sha256(secret, (const uint8_t *)key_label, strlen(key_label), key) != 0) return false;
+    return hmac_sha256(key, msg, msg_len, mac) == 0 && bytes_equal_ct(mac, tag, AUTH_TAG_LEN);
+}
 
+static esp_err_t persist_floor(uint64_t floor) {
+    esp_err_t err = nvs_set_u64(s_nvs, KEY_CTR, floor);
+    return err == ESP_OK ? nvs_commit(s_nvs) : err;
+}
+
+// Makes the floor covering `counter` durable before it's honoured; on failure the accept is undone.
+static auth_result_t persist_reserve(uint64_t counter, uint64_t prev_counter) {
+    xSemaphoreTake(s_persist, portMAX_DELAY);
+    portENTER_CRITICAL(&s_mux);
+    if (counter >= s_counter_floor) s_counter_floor = reserve_ahead(counter);   // a failed writer rolled it back
+    uint64_t floor = s_counter_floor;
+    bool covered = counter < s_floor_durable;   // an earlier writer already saved a higher floor
+    portEXIT_CRITICAL(&s_mux);
+    esp_err_t err = covered ? ESP_OK : persist_floor(floor);
+    portENTER_CRITICAL(&s_mux);
+    if (err == ESP_OK && floor > s_floor_durable) s_floor_durable = floor;
+    if (err != ESP_OK) {
+        if (s_counter_floor == floor) s_counter_floor = s_floor_durable;
+        if (s_counter == counter) s_counter = prev_counter;
+    }
+    portEXIT_CRITICAL(&s_mux);
+    xSemaphoreGive(s_persist);
+    if (err == ESP_OK) return AUTH_OK;
+    ESP_LOGE(TAG, "counter persist failed: %s", esp_err_to_name(err));
+    return AUTH_STORAGE;
+}
+
+auth_result_t auth_check(const char *key_label, const uint8_t *msg, size_t msg_len, uint64_t counter,
+                         const uint8_t tag[AUTH_TAG_LEN]) {
+    table_t t;
+    snapshot(&t);
     bool sig_ok = false;
-    for (uint8_t i = 0; i < s_count; i++) {           // try every secret, flat timing
-        uint8_t mac[HMAC_SHA256_LEN];
-        if (hmac_sha256(s_secrets[i], msg, cmd_len + AUTH_COUNTER_LEN, mac) == 0 &&
-            bytes_equal_ct(mac, tag, AUTH_TAG_LEN)) sig_ok = true;
+    for (uint8_t i = 0; i < t.count; i++) {           // try every secret, flat timing
+        if (signed_by(t.secrets[i], key_label, msg, msg_len, tag)) sig_ok = true;
     }
     if (!sig_ok) return AUTH_BAD_SIG;
-    if (counter <= s_counter) return AUTH_REPLAY;
+
+    portENTER_CRITICAL(&s_mux);
+    if (counter <= s_counter) {
+        portEXIT_CRITICAL(&s_mux);
+        return AUTH_REPLAY;
+    }
+    uint64_t prev_counter = s_counter;
     s_counter = counter;
-    commit_counter();
-    return AUTH_OK;
+    bool durable = counter < s_floor_durable;
+    if (!durable && counter >= s_counter_floor) s_counter_floor = reserve_ahead(counter);
+    portEXIT_CRITICAL(&s_mux);
+
+    return durable ? AUTH_OK : persist_reserve(counter, prev_counter);
 }

@@ -2,15 +2,18 @@
 CONFIG_PM_ENABLE=n
 
 # Verbose: surfaces NimBLE's SMP/pairing trace and the bond-store NVS writes (DEBUG), at the cost of
-# chatter. Release stays at INFO. The BLE log ring (32 KB) holds a bonding session; serial holds more.
+# chatter. Release stays at INFO. The log ring (32 KB) holds a bonding session; serial holds more.
 CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y
 CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
 
-# Mirror the console over BLE notify (the `logs` char) — USB serial is sealed inside the strip.
+# Mirror the console over the air (BLE `logs`, LAN `log` events) — USB serial is sealed inside the strip.
 CONFIG_APP_DEBUG_LOGS=y
 
-# Test backdoor char (state notify + button/reboot injection) — debug only, never release.
+# Test backdoor (BLE `debug`, LAN /v1/debug: state + button/reboot/factory injection) — debug only, never release.
 CONFIG_APP_DEBUG_HOOKS=y
+
+# Unprovisioned Wi-Fi strips raise the setup network at boot, so e2e recovers from a factory reset.
+CONFIG_APP_WIFI_AUTO_SETUP=y
 
 # Boot delay off: the e2e suite reboots ~14x per run and would pay it each time. Raise it (e.g. 5000) so
 # `idf.py monitor` opened after `flash` catches boot logs when debugging boot — then keep the WDT off below.

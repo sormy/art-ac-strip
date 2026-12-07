@@ -32,6 +32,17 @@
       "reconfigure_bond": {
         "title": "Re-bond {name}",
         "description": "Hold the strip's button until the LED breathes, then submit. Re-bonds in place, keeping the device, entities, and automations. Use after a factory reset, or to bond another adapter for roaming."
+      },
+      "zeroconf_confirm": {
+        "title": "{name}",
+        "description": "Do you want to set up the art-ac-strip {name} on your network?"
+      },
+      "lan_key": {
+        "title": "Key for {name}",
+        "description": "This strip signs requests on the network. Hold its button until the LED breathes, then submit blank to enroll a new key, or paste one you enrolled with the CLI.",
+        "data": {
+          "key": "Key (hex, optional)"
+        }
       }
     },
     "error": {
@@ -39,15 +50,24 @@
       "enroll_failed": "Couldn't enroll the key. Make sure the LED is breathing (hold the button ~2 s) and the strip is in range, then submit again.",
       "table_full": "This strip's key table is full. Factory-reset it (hold the button ~10 s) to clear the keys, or paste an existing key.",
       "cannot_connect": "Couldn't connect. Submit to retry; if it persists, try another adapter or an ESPHome proxy.",
-      "bond_failed": "Couldn't bond. Make sure the LED is breathing (hold the button ~2 s) and you're on a single local adapter, then submit again."
+      "bond_failed": "Couldn't bond. Make sure the LED is breathing (hold the button ~2 s) and you're on a single local adapter, then submit again.",
+      "cannot_reach": "Couldn't reach the strip on the network. Submit to retry.",
+      "window_closed": "The strip isn't accepting a new key. Hold its button until the LED breathes (~2 s), then submit while it breathes."
     },
     "abort": {
       "already_configured": "This art-ac-strip is already configured.",
+      "already_in_progress": "This art-ac-strip is already being set up.",
       "no_devices_found": "No art-ac-strip found nearby. Power it on, bring it in range, and try again.",
       "reauth_successful": "Re-authentication was successful.",
-      "reconfigure_successful": "Re-paired successfully.",
+      "reconfigure_successful": "Reconfigured successfully.",
       "nothing_to_reconfigure": "Nothing to reconfigure — this strip has no key or bond to re-establish.",
-      "cannot_read_info": "Connected, but couldn't read the outlet count. Bring the strip closer and try again."
+      "cannot_read_info": "Connected, but couldn't read the outlet count. Bring the strip closer and try again.",
+      "not_art_ac_strip": "This device isn't an art-ac-strip.",
+      "not_ipv4_address": "The strip announced no IPv4 address, and the integration reaches strips over IPv4 only.",
+      "unsupported_security": "This strip uses a LAN security mode this integration doesn't support yet. Update the integration.",
+      "cannot_reach": "Couldn't reach the strip on the network.",
+      "use_lan": "This strip has Wi-Fi: Home Assistant adds it over the network. Join it to Wi-Fi (`art-ac-strip wifi`) and it's discovered there.",
+      "cannot_connect": "Couldn't connect to the strip over Bluetooth. Bring it closer and try again."
     }
   }
 }

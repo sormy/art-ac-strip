@@ -8,11 +8,13 @@ import logging
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth.match import ADDRESS, BluetoothCallbackMatcher
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import CONF_ADDRESS, Platform
+from homeassistant.const import CONF_ADDRESS, CONF_HOST, Platform
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from .const import (
+    CONF_DEVICE_ID,
     CONF_KEY,
     CONF_PORT_COUNT,
     POLICY_POLL_INTERVAL,
@@ -20,17 +22,44 @@ from .const import (
     STATUS_ADVERT_GRACE,
 )
 from .device import StripDevice
+from .lan_device import LanStripDevice
 from .pairing_agent import remove_bond
+from .strip import Strip
 
 PLATFORMS = [Platform.SWITCH, Platform.SELECT]
 
 _LOGGER = logging.getLogger(__name__)
 
-type StripConfigEntry = ConfigEntry[StripDevice]
+type StripConfigEntry = ConfigEntry[Strip]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> bool:
-    """Set up art-ac-strip from a config entry."""
+    """Set up art-ac-strip from a config entry: over the LAN if it has a host, else over BLE."""
+    if CONF_HOST in entry.data:
+        return await _setup_lan(hass, entry)
+    return await _setup_ble(hass, entry)
+
+
+async def _setup_lan(hass: HomeAssistant, entry: StripConfigEntry) -> bool:
+    host: str = entry.data[CONF_HOST]
+    _LOGGER.info("%s: setting up '%s' at %s", entry.data[CONF_DEVICE_ID], entry.title, host)
+    key_hex: str = entry.data.get(CONF_KEY) or ""
+    device = LanStripDevice(
+        async_get_clientsession(hass),
+        host,
+        entry.data[CONF_DEVICE_ID],
+        entry.title,
+        entry.data[CONF_PORT_COUNT],
+        bytes.fromhex(key_hex) if key_hex else None,
+    )
+    device.on_auth_failed = lambda: entry.async_start_reauth(hass)
+    entry.runtime_data = device
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    entry.async_create_background_task(hass, device.async_follow_events(), "art_ac_strip_events")
+    return True
+
+
+async def _setup_ble(hass: HomeAssistant, entry: StripConfigEntry) -> bool:
     address: str = entry.data[CONF_ADDRESS]
     _LOGGER.info(
         "%s: setting up '%s' (port_count=%d, key=%s)",
@@ -46,6 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: StripConfigEntry) -> boo
     key_hex: str = entry.data.get(CONF_KEY) or ""
     device = StripDevice(ble_device, entry.title, bytes.fromhex(key_hex) if key_hex else None)
     device.port_count = entry.data[CONF_PORT_COUNT]  # discovered once at config-flow, persisted in the entry
+    device.on_auth_failed = lambda: entry.async_start_reauth(hass)
     entry.runtime_data = device
 
     @callback
@@ -107,11 +137,12 @@ async def _poll_status(device: StripDevice) -> None:
     """Hold a CHR_PORTS notify subscription only for strips that don't advertise status.
 
     When the strip advertises its status (`CONFIG_APP_ADV_STATUS_BYTE=y`, the default), every change
-    rides a *changed* advert; HA delivers it instantly and de-dups the unchanged rebroadcasts — so
-    "no advert callback lately" means "state unchanged", not "adverts gone", and holding a connection
-    for status would needlessly pin the link. We fall back to a held subscription only when the strip's
+    rides a *changed* advert while no link is held; HA delivers it instantly and de-dups the unchanged
+    rebroadcasts — so "no advert callback lately" means "state unchanged", not "adverts gone", and
+    holding a connection for status would needlessly pin the link. We fall back to a held subscription only when the strip's
     adverts carry no status (`=n`, `advert_has_status is False`), healing the link on failure. A command
-    connection already pulls + subscribes status too (the free train); this is the idle-time fallback that
+    connection pulls + subscribes status on any build (the free train): BlueZ reports no adverts from a
+    peer it's connected to. This is the idle-time fallback that
     re-opens the subscription for `=n` builds when nothing else has.
     """
     failing = False  # warn once per outage streak, not every tick
@@ -132,14 +163,16 @@ async def _poll_status(device: StripDevice) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: StripConfigEntry) -> bool:
     """Unload a config entry."""
-    _LOGGER.info("%s: unloading", entry.data[CONF_ADDRESS])
+    _LOGGER.info("%s: unloading", entry.unique_id)
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        await entry.runtime_data.async_shutdown()  # drop the held BLE connection
+        await entry.runtime_data.async_shutdown()
     return unloaded
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: StripConfigEntry) -> None:
     """On device removal, clear the host's BlueZ bond so removal leaves nothing stale behind."""
+    if CONF_ADDRESS not in entry.data:
+        return  # a LAN entry holds no bond
     _LOGGER.info("%s: removed — clearing host bond", entry.data[CONF_ADDRESS])
     await remove_bond(entry.data[CONF_ADDRESS])  # best-effort; a no-op off BlueZ

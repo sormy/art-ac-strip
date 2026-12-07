@@ -14,5 +14,6 @@
   "iot_class": "local_push",
   "issue_tracker": "https://github.com/sormy/art-ac-strip/issues",
   "requirements": ["bleak-retry-connector>=4.6.0"],
-  "version": "1.0.0"
+  "version": "1.0.0",
+  "zeroconf": ["_art-ac-strip._tcp.local."]
 }

@@ -2,7 +2,8 @@
 
 A small command-line tool for the [art-ac-strip](../firmware) BLE smart power strip. Scans for the
 strip, shows its 6 outlets and their state + power-on defaults, and lets you switch outlets or change
-the per-outlet startup policy (and the system policy that `default` outlets inherit).
+the per-outlet startup policy (and the system policy that `inherit` outlets follow). Talks BLE by
+default, or the LAN API on a Wi-Fi build ([`LAN.md`](../docs/LAN.md)).
 
 ## Install
 
@@ -27,8 +28,8 @@ uv run art-ac-strip off 2               # turn outlet 2 off
 uv run art-ac-strip toggle 0            # flip outlet 0
 uv run art-ac-strip all-on              # / all-off
 uv run art-ac-strip mask 0x05           # set every outlet from a 6-bit mask
-uv run art-ac-strip default 3 last      # outlet 3 power-on policy: off | on | last | default
-uv run art-ac-strip default-policy on   # what "default" outlets inherit: off | on | last
+uv run art-ac-strip port-policy 3 last  # outlet 3 power-on policy: off | on | last | inherit
+uv run art-ac-strip system-policy on    # what "inherit" outlets follow: off | on | last
 uv run art-ac-strip name                # print the strip's name
 uv run art-ac-strip name "Grow lights"  # name it: 1–32 bytes of UTF-8, no control or format characters
 uv run art-ac-strip name --clear        # back to just the id
@@ -52,6 +53,31 @@ uv run art-ac-strip ota fw.bin   # terminal 2
 ```
 
 
+## Wi-Fi
+
+On a Wi-Fi build, `--host` (`-H`) sends the same commands over the LAN instead of BLE; `scan` lists
+strips found either way — one entry per strip, a `ble` and/or `wifi` line for each way to reach it. `hold` stays BLE-only; `logs` streams over either (debug builds). With
+`-a` and no `-H`, `wifi station` and `wifi status` go over BLE (BLE + Wi-Fi builds).
+
+On a strip with LAN `hmac`, writes are signed with the saved secret (or `--key`). `wifi station` and
+`wifi ap` during the button window enroll one for you; `-H <strip> enroll` does it on its own.
+
+```sh
+uv run art-ac-strip -H art-ac-strip-a1b2c3.local status
+uv run art-ac-strip -H 192.168.1.10 ui              # live, from the strip's event stream
+uv run art-ac-strip -H 192.168.1.10 ota fw.bin      # upload, validate, reboot
+
+uv run art-ac-strip -a <address> wifi station home-wifi  # over BLE: no network hop; waits for the lease
+uv run art-ac-strip -a <address> wifi status
+
+uv run art-ac-strip wifi status                     # on the strip's own network (192.168.4.1)
+uv run art-ac-strip wifi station home-wifi          # join a network; prompts for its password
+uv run art-ac-strip wifi ap --ssid barn --password  # run its own network instead
+uv run art-ac-strip -H 192.168.1.10 wifi forget     # Wi-Fi off
+```
+
+Setup and the modes: [`LAN.md`](../docs/LAN.md#setting-it-up).
+
 ## Firmware update
 
 `ota` streams a firmware `.bin` into the strip's inactive OTA slot and reboots into it — no USB
@@ -64,26 +90,30 @@ Every command (except `scan`) ends by printing the current state:
 
 ```
 art-ac-strip-f4dc42   2/6 outlets on
-port  state  default
-----  -----  -------
+port  state  policy
+----  -----  ------
   0   ON     LAST
   1   off    OFF
   2   ON     ON
-  3   off    SYSTEM
+  3   off    INHERIT
   4   off    OFF
   5   off    OFF
-system default: OFF
+system policy: OFF
 ```
 
-A named strip heads it with `Grow lights (art-ac-strip-f4dc42)`; the id never changes.
+A named strip heads it with `Grow lights (art-ac-strip-f4dc42)`; the id never changes, and `scan`
+shows a LAN strip's name too.
 
-A `SYSTEM` outlet follows the `system default` policy on power-up; set it with `default <port> default`
-and change the system policy with `default-policy <off|on|last>`.
+An `INHERIT` outlet follows the system policy on power-up; set one with `port-policy <port> inherit`,
+and the system policy with `system-policy <off|on|last>`.
 
-`scan` reads the outlet bitmask straight from the advertisement, so it works without pairing:
+`scan` reads the security mode and outlet bitmask straight from the advertisement, so it works
+without pairing, and lists Wi-Fi strips it finds over mDNS:
 
 ```
-art-ac-strip-f4dc42  @F4:DC:42:…   outlets ●○●○○○
+art-ac-strip-f4dc42  ble   @F4:DC:42:11:22:33   bonded, 2 on (0x05)
+Grow lights (art-ac-strip-a1b2c3)  ble   @A1:B2:C3:44:55:66   hmac, has wifi, 1 on (0x01)
+                                   wifi  http://192.168.1.40:80   6 ports, hmac, 1.0.0
 ```
 
 If multiple strips advertise you'll get an indexed prompt to pick one.
@@ -95,14 +125,14 @@ If multiple strips advertise you'll get an indexed prompt to pick one.
 ```
 art-ac-strip-f4dc42   2/6 on
  [0:off]  [1:off] >[2:ON ]<  [3:off]  [4:off]  [5:off]
-port 2 power-on: off   (system default: off)
-←/→ select  ↑/↓ on/off  space toggle  a/o all  d default  s system  q quit
+port 2 power-on: off   (system policy: off)
+←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  q quit
 ```
 
 - **←/→** (or `h`/`l`) move the selection, **↑/↓** (or `k`/`j`) switch the selected outlet on/off,
   **space** toggles it, **a**/**o** all-on/all-off, **q**/**Esc** quit.
-- **d** cycles the selected outlet's power-on policy (off → on → last → default), **s** cycles the
-  system default (off → on → last) that `default` outlets inherit — both apply live.
+- **p** cycles the selected outlet's power-on policy (off → on → last → inherit), **s** cycles the
+  system policy (off → on → last) that `inherit` outlets follow — both apply live.
 - The display updates **live** — it subscribes to state-change notifications, so pressing the strip's
   physical button (or another client switching outlets) is reflected immediately.
 

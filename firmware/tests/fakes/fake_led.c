@@ -6,7 +6,8 @@
 // without pulling in the LEDC driver. The real resolver is locked by test_led.c; keep these in step.
 led_pattern_t g_fake_led_pattern = LED_OFF;
 
-static bool      s_fault, s_ota, s_pairing, s_connected;
+static bool      s_fault, s_pairing;
+static uint8_t   s_ota, s_links;   // bit per led_link_t
 static led_arm_t s_armed;
 static void      (*s_observer)(led_pattern_t);
 
@@ -16,7 +17,7 @@ static led_pattern_t resolve(void) {
     if (s_armed == LED_ARM_PAIRING) return LED_BREATHE;
     if (s_ota)                      return LED_DOUBLE_BLINK;
     if (s_pairing)                  return LED_BREATHE;
-    if (s_connected)                return LED_SOLID;
+    if (s_links)                    return LED_SOLID;
     return LED_OFF;
 }
 
@@ -28,7 +29,8 @@ static void apply(void) {
 }
 
 void fake_led_reset(void) {
-    s_fault = s_ota = s_pairing = s_connected = false;
+    s_fault = s_pairing = false;
+    s_ota = s_links = 0;
     s_armed = LED_ARM_NONE;
     g_fake_led_pattern = LED_OFF;
     s_observer = NULL;
@@ -38,9 +40,16 @@ esp_err_t led_init(void) { return 0; }
 void      led_pattern_tick(void) {}
 
 void led_set_fault(bool latched)  { s_fault = latched;  apply(); }
-void led_set_ota(bool active)     { s_ota = active;     apply(); }
+static uint8_t with_link(uint8_t bits, led_link_t link, bool on) {
+    return on ? (uint8_t)(bits | (1u << link)) : (uint8_t)(bits & ~(1u << link));
+}
+
+void led_set_ota(led_link_t link, bool active) { s_ota = with_link(s_ota, link, active); apply(); }
 void led_set_pairing(bool open)   { s_pairing = open;   apply(); }
-void led_set_connected(bool any)  { s_connected = any;  apply(); }
+void led_set_connected(led_link_t link, bool up) {
+    s_links = with_link(s_links, link, up);
+    apply();
+}
 void led_set_armed(led_arm_t arm) { s_armed = arm;      apply(); }
 
 led_pattern_t led_current(void) { return g_fake_led_pattern; }

@@ -37,6 +37,9 @@ extern void ble_store_config_init(void);
 #include "ota.h"
 #include "pairing.h"
 #include "timer_util.h"
+#if CONFIG_APP_BLE_WIFI_SETUP
+#include "wifi.h"
+#endif
 
 #define ADV_INTERVAL_MS       100
 #define CONN_INT_MIN_MS       30
@@ -76,6 +79,9 @@ static const ble_uuid128_t UUID_OTA_DATA = BLE_UUID128_INIT(UUID_BYTES(0x05, 0x0
 #endif
 static const ble_uuid128_t UUID_INFO     = BLE_UUID128_INIT(UUID_BYTES(0x08, 0x00));   // version + port_count
 static const ble_uuid128_t UUID_NAME     = BLE_UUID128_INIT(UUID_BYTES(0x0B, 0x00));   // the user's label
+#if CONFIG_APP_BLE_WIFI_SETUP
+static const ble_uuid128_t UUID_WIFI     = BLE_UUID128_INIT(UUID_BYTES(0x0C, 0x00));   // station join + status
+#endif
 #if CONFIG_APP_DEBUG_LOGS
 static const ble_uuid128_t UUID_LOGS    = BLE_UUID128_INIT(UUID_BYTES(0x09, 0x00));   // notify: log stream
 #endif
@@ -396,9 +402,11 @@ static int unwrap_signed(const uint8_t *buf, uint16_t len, size_t *cmd_len) {
     if (len < SIGNED_OVERHEAD) return BLE_PROTO_ATT_INVALID_LEN;
     size_t n = (size_t)len - SIGNED_OVERHEAD;
     uint64_t counter = bytes_get_le64(buf + n);
-    switch (auth_check(buf, n, counter, buf + n + AUTH_COUNTER_LEN)) {
-    case AUTH_OK:     *cmd_len = n; return 0;
-    case AUTH_REPLAY: return BLE_PROTO_ATT_REJECTED;
+    size_t signed_len = n + AUTH_COUNTER_LEN;   // cmd ‖ counter
+    switch (auth_check(NULL, buf, signed_len, counter, buf + signed_len)) {
+    case AUTH_OK:      *cmd_len = n; return 0;
+    case AUTH_REPLAY:  return BLE_PROTO_ATT_REJECTED;
+    case AUTH_STORAGE: return BLE_PROTO_ATT_UNLIKELY;
     default:          return BLE_PROTO_ATT_AUTH_FAILED;   // wrong/unknown key — reject, never invite pairing
     }
 }
@@ -562,6 +570,55 @@ static int name_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ct
     return r == API_OK ? 0 : BLE_PROTO_ATT_UNLIKELY;
 }
 
+#if CONFIG_APP_BLE_WIFI_SETUP
+#define WIFI_SETUP_MAX  (1 + WIFI_SSID_MAX + WIFI_PSK_MAX)   // [ssid_len][ssid][psk]
+#define WIFI_STATUS_LEN 7                                    // [mode][state][error][ipv4]
+
+static int wifi_status_read(struct os_mbuf *om) {
+    wifi_status_t st;
+    wifi_get_status(&st);
+    uint8_t buf[WIFI_STATUS_LEN] = { st.mode, st.state, st.last_error };
+    memcpy(&buf[3], &st.ip, sizeof st.ip);   // network order: the address's bytes as written
+    return os_mbuf_append(om, buf, sizeof buf) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+}
+
+// Takes the bytes apart into nul-terminated strings; false on a bad layout or an embedded nul.
+static bool wifi_setup_decode(const uint8_t *buf, size_t len, char ssid[WIFI_SSID_MAX + 1], char psk[WIFI_PSK_MAX + 1]) {
+    if (len < 1) return false;
+    size_t ssid_len = buf[0], psk_len = len - 1 - ssid_len;
+    if (ssid_len > len - 1 || ssid_len > WIFI_SSID_MAX || psk_len > WIFI_PSK_MAX) return false;
+    if (memchr(&buf[1], '\0', len - 1)) return false;
+    memcpy(ssid, &buf[1], ssid_len);
+    ssid[ssid_len] = '\0';
+    memcpy(psk, &buf[1 + ssid_len], psk_len);
+    psk[psk_len] = '\0';
+    return true;
+}
+
+static int wifi_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
+    (void)ah; (void)arg;
+    REQUIRE_BONDED(ch);
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) return wifi_status_read(ctxt->om);
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    uint8_t buf[WIFI_SETUP_MAX + SIGNED_OVERHEAD];
+    uint16_t len = 0;
+    if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) return BLE_PROTO_ATT_INVALID_LEN;
+    size_t setup_len;
+    UNWRAP(buf, len, &setup_len);
+    char ssid[WIFI_SSID_MAX + 1], psk[WIFI_PSK_MAX + 1];
+    bool decoded = wifi_setup_decode(buf, setup_len, ssid, psk);
+    wifi_result_t r = decoded ? wifi_join(ssid, psk) : WIFI_ERR_BAD_ARG;
+    memset(psk, 0, sizeof psk);
+    memset(buf, 0, sizeof buf);
+    if (r == WIFI_ERR_BAD_ARG) {
+        ESP_LOGW(TAG, "wifi setup rejected len=%u", (unsigned)setup_len);
+        return BLE_PROTO_ATT_REJECTED;
+    }
+    if (r == WIFI_OK) ESP_LOGI(TAG, "wifi setup ssid=%s", ssid);
+    return r == WIFI_OK ? 0 : BLE_PROTO_ATT_UNLIKELY;
+}
+#endif
+
 static int serial_number_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ch; (void)ah; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
@@ -575,6 +632,8 @@ static int fw_revision_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_c
     const char *v = ota_version();
     return os_mbuf_append(ctxt->om, v, strlen(v)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
+
+static const char OTA_OWNER = 0;   // only its address matters: BLE's token for ota sessions
 
 #if CONFIG_APP_BLE_OTA
 
@@ -593,11 +652,15 @@ static int ota_ctrl_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
     switch (buf[0]) {
     case OTA_OP_BEGIN:
         if (cmd_len != 5) return BLE_PROTO_ATT_INVALID_LEN;
-        r = ota_begin(bytes_get_le32(&buf[1]));
+        r = ota_begin(&OTA_OWNER, bytes_get_le32(&buf[1]));
         if (r == OTA_RESULT_OK) { s_ota_active = true; refresh_led(); }
         break;
-    case OTA_OP_END:    r = ota_end(); s_ota_active = false; refresh_led(); break;
-    case OTA_OP_ABORT:  ota_abort(); r = OTA_RESULT_OK; s_ota_active = false; refresh_led(); break;
+    case OTA_OP_END:    // an early END leaves the session open: the flasher may send the rest
+        r = ota_end(&OTA_OWNER);
+        s_ota_active = r == OTA_RESULT_INCOMPLETE;
+        refresh_led();
+        break;
+    case OTA_OP_ABORT:  ota_abort(&OTA_OWNER); r = OTA_RESULT_OK; s_ota_active = false; refresh_led(); break;
     case OTA_OP_REBOOT: esp_restart(); return 0;        // never returns on device; client sees a drop
     default:            ESP_LOGW(TAG, "ota unknown op=0x%02x", buf[0]); return BLE_PROTO_ATT_REJECTED;
     }
@@ -614,7 +677,7 @@ static int ota_data_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt
     if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) return BLE_PROTO_ATT_INVALID_LEN;
     size_t cmd_len;
     UNWRAP(buf, len, &cmd_len);
-    ota_result_t r = ota_write(buf, cmd_len);
+    ota_result_t r = ota_write(&OTA_OWNER, buf, cmd_len);
     if (r != OTA_RESULT_OK) ESP_LOGW(TAG, "ota data write result=%d", r);
     return r == OTA_RESULT_OK ? 0 : BLE_PROTO_ATT_REJECTED;
 }
@@ -635,17 +698,21 @@ static int counter_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt 
 static int enroll_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ch; (void)ah; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
-    if (!pairing_is_open()) {
-        ESP_LOGW(TAG, "enroll rejected: window closed");
+    if (!pairing_claim()) {
+        ESP_LOGW(TAG, "enroll rejected: window closed or spent");
         return BLE_PROTO_ATT_REJECTED;   // a shut window is a state refusal, not a pairing prompt
     }
     uint8_t secret[AUTH_SECRET_LEN];
     uint16_t len = 0;
     if (ble_hs_mbuf_to_flat(ctxt->om, secret, sizeof secret, &len) != 0 || len != AUTH_SECRET_LEN) {
         ESP_LOGW(TAG, "enroll rejected: bad length %u", len);
+        pairing_unclaim();
         return BLE_PROTO_ATT_INVALID_LEN;
     }
-    if (!auth_enroll(secret)) return BLE_ATT_ERR_INSUFFICIENT_RES;   // table full
+    if (auth_enroll(secret) != ESP_OK) {
+        pairing_unclaim();
+        return BLE_ATT_ERR_INSUFFICIENT_RES;   // table full, or NVS
+    }
     pairing_close("enrolled");   // mirror bonding: one credential per window
     return 0;
 }
@@ -668,6 +735,9 @@ static const struct ble_gatt_chr_def s_custom_chrs[] = {
 #endif
     { .uuid = &UUID_INFO.u,     .access_cb = info_access,     .flags = CTRL_READ },
     { .uuid = &UUID_NAME.u,     .access_cb = name_access,     .flags = CTRL_READ | CTRL_WRITE },
+#if CONFIG_APP_BLE_WIFI_SETUP
+    { .uuid = &UUID_WIFI.u,     .access_cb = wifi_access,     .flags = CTRL_READ | CTRL_WRITE },
+#endif
 #if CONFIG_APP_DEBUG_LOGS
     { .uuid = &UUID_LOGS.u, .access_cb = logs_access,
       .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_WRITE, .val_handle = &s_h_chr[SUB_LOGS] },
@@ -695,8 +765,8 @@ static int on_gap_event(struct ble_gap_event *event, void *arg);
 // Push ble-owned indicator inputs to led.c, which resolves them (with app.c's armed state) into a pattern.
 static void refresh_led(void) {
     led_set_fault(s_fault);
-    led_set_ota(s_ota_active);
-    led_set_connected(connection_count() > 0);
+    led_set_ota(LED_LINK_BLE, s_ota_active);
+    led_set_connected(LED_LINK_BLE, connection_count() > 0);
 #if CONFIG_APP_DEBUG_HOOKS
     debug_notify_state();   // every observable transition routes through here (conns/window/ota/fault)
 #endif
@@ -707,12 +777,25 @@ static void signal_fault(void) {
     refresh_led();
 }
 
-// Advert settings byte (mfg[2]): bit 0 = bonding required, remaining bits reserved. A passive scanner
-// reads bit 0 to avoid touching an encrypted characteristic before the bond completes (BlueZ #21 hang).
+// Advert settings byte (mfg[2]): the security mode, readable without connecting — so a client never
+// touches an encrypted characteristic before bonding (BlueZ #21 hang), nor reads the mode off a GATT
+// table whose discovery may be cut short. Bit 1 finds the strip whose button was just pressed; bit 3
+// tells a hub to reach the strip over its LAN instead.
+#define ADV_SETTINGS_BONDED      0x01
+#define ADV_SETTINGS_WINDOW_OPEN 0x02
+#define ADV_SETTINGS_HMAC        0x04
+#define ADV_SETTINGS_WIFI        0x08
 #if CONFIG_APP_BLE_SECURITY_BONDED
-#define ADV_SETTINGS_BYTE 0x01   // bit 0 set: a control client must bond first
+#define ADV_SETTINGS_SECURITY ADV_SETTINGS_BONDED
+#elif CONFIG_APP_BLE_HMAC_AUTH
+#define ADV_SETTINGS_SECURITY ADV_SETTINGS_HMAC
 #else
-#define ADV_SETTINGS_BYTE 0x00   // open / open+hmac-cmd — hmac is inferred from the counter characteristic
+#define ADV_SETTINGS_SECURITY 0x00
+#endif
+#if CONFIG_APP_HAS_WIFI
+#define ADV_SETTINGS_BYTE (ADV_SETTINGS_SECURITY | ADV_SETTINGS_WIFI)
+#else
+#define ADV_SETTINGS_BYTE ADV_SETTINGS_SECURITY
 #endif
 
 // Status rides the advert only while it fits the 31-byte budget: at >16 ports its ceil(N/8) mask needs
@@ -726,11 +809,11 @@ static void signal_fault(void) {
 #define ADV_STATUS_IN_ADVERT 0
 #endif
 
-// Manufacturer data: 0xFFFF (no-company test id) ‖ settings byte (bit 0 = bonded) ‖ optional status
-// mask (ceil(N/8) LE, ≤16 ports). Bit 0 lets passive scanners route bonding vs open without ever
-// touching the strip. Name + mfg fit the 31-byte primary advert (flags 3 + name 21 + mfg 6..7).
+// Manufacturer data: 0xFFFF (no-company test id) ‖ settings byte ‖ optional status mask (ceil(N/8) LE,
+// ≤16 ports). Name + mfg fit the 31-byte primary advert (flags 3 + name 21 + mfg 6..7).
 static int set_primary_adv_fields(void) {
-    uint8_t mfg[3 + BLE_PROTO_STATUS_LEN] = { 0xFF, 0xFF, ADV_SETTINGS_BYTE };
+    uint8_t settings = ADV_SETTINGS_BYTE | (pairing_is_open() ? ADV_SETTINGS_WINDOW_OPEN : 0);
+    uint8_t mfg[3 + BLE_PROTO_STATUS_LEN] = { 0xFF, 0xFF, settings };
     uint8_t mfg_len = 3;
 #if ADV_STATUS_IN_ADVERT
     mfg_len += (uint8_t)ble_proto_encode_status(&mfg[3], s_status_mask);
@@ -830,7 +913,7 @@ static int on_gap_event(struct ble_gap_event *event, void *arg) {
         debug_log_set_active(s_log_sink, has_subscriber(SUB_LOGS));   // last log subscriber may have dropped
 #endif
         if (s_ota_active && connection_count() == 0) {   // flasher left → drop the half-finished flash
-            ota_abort();
+            ota_abort(&OTA_OWNER);
             s_ota_active = false;
         }
         // BLE_HS_HCI_ERR wraps the HCI reason in the low byte; 0x3d = MIC failure = the bonded link's
@@ -949,6 +1032,7 @@ static void on_pairing_change(bool open) {
 #endif
     refresh_led();
     if (open) start_advertising();
+    refresh_adv();   // the window bit
 }
 #endif
 
@@ -1030,16 +1114,30 @@ static bool store_entry_unchanged(int obj_type, const union ble_store_value *val
     }
 }
 
+static bool is_sec(int obj_type) {
+    return obj_type == BLE_STORE_OBJ_TYPE_OUR_SEC || obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC;
+}
+
 static int store_write(int obj_type, const union ble_store_value *val) {
     if (store_entry_unchanged(obj_type, val)) return 0;   // same value already stored: spare the flash
+#if CONFIG_APP_BLE_SECURITY_BONDED
+    bool claims = is_sec(obj_type) && !s_bond_persisted;
+    if (claims && !pairing_claim()) {   // a secret sent over Wi-Fi took it
+        ESP_LOGW(TAG, "bond refused: this window admitted a credential already");
+        return BLE_HS_EREJECT;
+    }
+#endif
     int rc = s_store_write(obj_type, val);
     if (rc != 0) {   // a silent persist failure = a bond that evaporates on disconnect; make it loud
         ESP_LOGW(TAG, "store write failed obj_type=%d rc=%d", obj_type, rc);
+#if CONFIG_APP_BLE_SECURITY_BONDED
+        if (claims) pairing_unclaim();   // nothing was admitted: the window stays usable
+#endif
         return rc;
     }
     if (obj_type == BLE_STORE_OBJ_TYPE_CCCD || obj_type == BLE_STORE_OBJ_TYPE_CSFC)
         ESP_LOGI(TAG, "descriptor persisted obj_type=%d", obj_type);   // a genuine flash write, not a dedup skip
-    if (obj_type == BLE_STORE_OBJ_TYPE_OUR_SEC || obj_type == BLE_STORE_OBJ_TYPE_PEER_SEC)
+    if (is_sec(obj_type))
         s_bond_persisted = true;   // a NEW bond (not a restore); ENC_CHANGE reads this to shut the window
     return rc;
 }

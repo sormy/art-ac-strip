@@ -15,7 +15,6 @@ import hmac
 import logging
 import sys
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 
 from bleak.backends.device import BLEDevice
 from bleak.exc import BleakCharacteristicNotFoundError, BleakError
@@ -26,6 +25,9 @@ from homeassistant.helpers.device_registry import CONNECTION_BLUETOOTH, DeviceIn
 
 from .const import (
     ADV_COMPANY_ID,
+    ADV_SETTINGS_BONDED,
+    ADV_SETTINGS_HMAC,
+    ADV_SETTINGS_WIFI,
     AUTH_TAG_LEN,
     BOND_TIMEOUT,
     CHR_COUNTER,
@@ -38,23 +40,36 @@ from .const import (
     COUNTER_LEN,
     DISCONNECT_DELAY,
     MAX_ATTEMPTS,
-    OP_ALL_OFF,
-    OP_ALL_ON,
     OP_PORT_OFF,
     OP_PORT_ON,
-    OP_PORT_TOGGLE,
     OP_TIMEOUT,
     READ_TIMEOUT,
 )
 from .pairing_agent import is_bonded, just_works_agent, remove_bond
+from .protocol import decode_policy, decode_status, encode_policy
+from .strip import PowerOnPolicy, Strip, StripInfo
 
 _LOGGER = logging.getLogger(__name__)
 
 
-def advert_requires_bonding(manufacturer_data: dict[int, bytes]) -> bool:
-    """Manufacturer-data byte 0 is the settings byte; bit 0 set = bonded firmware."""
+def _advert_settings(manufacturer_data: dict[int, bytes]) -> int:
+    """Manufacturer-data byte 0 is the settings byte; 0 without one."""
     data = manufacturer_data.get(ADV_COMPANY_ID)
-    return bool(data and data[0] & 1)
+    return data[0] if data else 0
+
+
+def advert_requires_bonding(manufacturer_data: dict[int, bytes]) -> bool:
+    return bool(_advert_settings(manufacturer_data) & ADV_SETTINGS_BONDED)
+
+
+def advert_says_wifi(manufacturer_data: dict[int, bytes]) -> bool:
+    """A Wi-Fi build: HA reaches it over the LAN, not over Bluetooth."""
+    return bool(_advert_settings(manufacturer_data) & ADV_SETTINGS_WIFI)
+
+
+def advert_says_hmac(manufacturer_data: dict[int, bytes]) -> bool:
+    """open+hmac-cmd per the advert. Firmware from before the bit leaves it clear."""
+    return bool(_advert_settings(manufacturer_data) & ADV_SETTINGS_HMAC)
 
 
 def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:
@@ -63,38 +78,19 @@ def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:
     return body + hmac.new(secret, body, hashlib.sha256).digest()[:AUTH_TAG_LEN]
 
 
-@dataclass(frozen=True, slots=True)
-class StripInfo:
-    """What a strip reports about itself at setup; `name` is None while unset."""
+class StripDevice(Strip):
+    """One art-ac-strip over BLE: passive status + a reused, retrying write connection."""
 
-    port_count: int
-    name: str | None
-
-
-@dataclass(slots=True)
-class PowerOnPolicy:
-    """The `power_on_policy` characteristic: per-port power-on policy + system policy."""
-
-    system: int
-    per_port: list[int]
-
-
-class StripDevice:
-    """One art-ac-strip: passive status + a reused, retrying write connection."""
+    transport_errors = (BleakError,)
 
     def __init__(self, ble_device: BLEDevice, name: str, secret: bytes | None = None) -> None:
+        super().__init__(ble_device.address, name)
         self._ble_device = ble_device
-        self.name = name
-        self.address = ble_device.address
         self._secret = secret  # open+hmac-cmd signing key; None for bonding/open strips
-        self.mask: int | None = None
-        self.policy: PowerOnPolicy | None = None
         self.advert_has_status: bool | None = (
             None  # None: no advert yet; True/False: adverts carry status (False = ADV_STATUS_BYTE=n)
         )
-        self.port_count: int | None = None  # unknown until read from `info` at setup; then sizes the wire decoders
         self._advert_status_warned = False  # warn once if the advert can't carry status for every outlet
-        self._callbacks: list[Callable[[], None]] = []
         self._operation_lock = asyncio.Lock()  # serialises whole operations
         self._connect_lock = asyncio.Lock()  # serialises connection setup
         self._client: BleakClientWithServiceCache | None = None
@@ -106,8 +102,8 @@ class StripDevice:
         self._status_subscribed = False  # CHR_PORTS notify active (advert-off fallback)
 
     @property
-    def _mask_all(self) -> int:
-        return (1 << self.port_count) - 1 if self.port_count else 0  # 0 while the count is unknown
+    def _known_ports(self) -> int:
+        return self.port_count or 0  # decode no outlets while the count is unknown
 
     @property
     def device_info(self) -> DeviceInfo:
@@ -118,43 +114,8 @@ class StripDevice:
             manufacturer="art-ac-strip",
         )
 
-    def is_on(self, port: int) -> bool | None:
-        if self.mask is None:
-            return None
-        return bool(self.mask & (1 << port))
-
-    def register_callback(self, callback: Callable[[], None]) -> Callable[[], None]:
-        self._callbacks.append(callback)
-
-        def unregister() -> None:
-            self._callbacks.remove(callback)
-
-        return unregister
-
-    def _notify(self) -> None:
-        for callback in self._callbacks:
-            callback()
-
-    def _set_mask(self, mask: int | None) -> None:
-        if mask == self.mask:
-            return
-        self.mask = mask
-        _LOGGER.debug("%s: status → %s", self.address, "unknown" if mask is None else f"0x{mask:03x}")
-        self._notify()
-
     def _set_policy(self, data: bytes) -> None:
-        """Decode the bit-packed policy (2 bits/port) for as many ports as config + payload allow.
-
-        Bound by the payload too: a config port_count past what the (shorter) payload carries leaves the
-        extra ports out — those selects read unknown rather than IndexError on a config/firmware mismatch.
-        """
-        n = min(self.port_count or 0, max(0, (len(data) - 1) * 4))
-        self.policy = PowerOnPolicy(
-            system=data[0],
-            per_port=[(data[1 + i // 4] >> ((i % 4) * 2)) & 0x3 for i in range(n)],
-        )
-        _LOGGER.debug("%s: policy → system=%d per_port=%s", self.address, self.policy.system, self.policy.per_port)
-        self._notify()
+        self._apply_policy(decode_policy(data, self._known_ports))
 
     def update_advertisement(self, ble_device: BLEDevice, manufacturer_data: dict[int, bytes]) -> None:
         """Refresh the BLE handle and state from an advert: byte 0 = settings, bytes 1.. = ceil(N/8) status."""
@@ -167,7 +128,7 @@ class StripDevice:
         needed = (self.port_count + 7) // 8  # ceil(N/8) bytes cover every outlet
         if status_bytes >= needed:
             self.advert_has_status = True
-            self._set_mask(int.from_bytes(data[1:], "little") & self._mask_all)
+            self._set_mask(decode_status(data[1:], self.port_count))
         elif status_bytes:
             # Advert too narrow for this outlet count (>16 outlets can't fit the budget) — read over the link.
             if not self._advert_status_warned:
@@ -182,8 +143,6 @@ class StripDevice:
             self.advert_has_status = False
         elif self.advert_has_status is None:
             self.advert_has_status = False  # status-less advert before any with status ⇒ ADV_STATUS_BYTE=n
-
-    # ---- connection management ------------------------------------------------
 
     async def _ensure_connected(self) -> BleakClientWithServiceCache:
         """Return a live connection, establishing one if needed. Reused across operations."""
@@ -314,10 +273,9 @@ class StripDevice:
         self._counter += 1
         return payload
 
-    # ---- operations -----------------------------------------------------------
-
     async def async_detect_mode(self) -> str:
-        """'hmac' if the counter characteristic is present, else 'open'.
+        """'hmac' if the counter characteristic is present, else 'open' — for firmware whose advert
+        doesn't flag hmac. A discovery cut short reads as 'open', which is why the advert flag wins.
 
         Bonding is detected from the advert's mode byte, not here — so this only ever runs against an
         open/open+hmac-cmd strip, and never reads or writes (just discovery), so it can't touch an
@@ -420,11 +378,11 @@ class StripDevice:
 
     def _on_status_notify(self, _sender: object, data: bytearray) -> None:
         """CHR_PORTS change notify while the connection is held — BlueZ drops a connected peer's adverts."""
-        self._set_mask(int.from_bytes(bytes(data), "little") & self._mask_all)
+        self._set_mask(decode_status(bytes(data), self._known_ports))
 
     async def _read_and_subscribe_status(self, client: BleakClientWithServiceCache) -> None:
         """Read port state and, if not already, subscribe for later changes on the held link."""
-        self._set_mask(int.from_bytes(bytes(await client.read_gatt_char(CHR_PORTS)), "little") & self._mask_all)
+        self._set_mask(decode_status(bytes(await client.read_gatt_char(CHR_PORTS)), self._known_ports))
         if not self._status_subscribed:
             await client.start_notify(CHR_PORTS, self._on_status_notify)
             self._status_subscribed = True
@@ -456,31 +414,16 @@ class StripDevice:
         except Exception as e:  # noqa: BLE001 — opportunistic; the poll loops still bridge any gap
             _LOGGER.debug("%s: opportunistic state refresh skipped: %r", self.address, e)
 
-    async def _write_policy(self, system: int, per_port: list[int]) -> None:
-        """Write power-on policies, bit-packed; apply the known result locally (the notify reconciles)."""
+    async def _load_policy(self) -> None:
+        await self.async_load_policy()
+
+    async def _write_policy(self, policy: PowerOnPolicy) -> None:
+        """Write the policy; apply the known result locally (the notify reconciles)."""
         assert self.port_count is not None  # set at setup, before any runtime operation
-        _LOGGER.debug("%s: writing policy system=%d per_port=%s", self.address, system, per_port)
-        packed = bytearray(1 + (self.port_count + 3) // 4)
-        packed[0] = system
-        for i, p in enumerate(per_port):
-            packed[1 + i // 4] |= (p & 0x3) << ((i % 4) * 2)
-        payload = bytes(packed)
+        _LOGGER.debug("%s: writing policy system=%d per_port=%s", self.address, policy.system, policy.per_port)
+        payload = encode_policy(policy, self.port_count)
         await self._execute(lambda c: c.write_gatt_char(CHR_POLICY, self._signed(payload), response=True))
         self._set_policy(payload)
-
-    async def set_port_policy(self, port: int, policy: int) -> None:
-        if self.policy is None:
-            await self.async_load_policy()
-        assert self.policy is not None
-        per_port = list(self.policy.per_port)
-        per_port[port] = policy
-        await self._write_policy(self.policy.system, per_port)
-
-    async def set_system_policy(self, policy: int) -> None:
-        if self.policy is None:
-            await self.async_load_policy()
-        assert self.policy is not None
-        await self._write_policy(policy, self.policy.per_port)
 
     async def _write_ports(self, command: bytes, resulting_mask: int | None) -> None:
         """Send a ports command; on success apply the known result locally (adverts reconcile)."""
@@ -494,16 +437,6 @@ class StripDevice:
             return None
         return self.mask | (1 << port) if on else self.mask & ~(1 << port)
 
-    async def set_port(self, port: int, on: bool) -> None:
+    async def _set_port(self, port: int, on: bool) -> None:
         op = OP_PORT_ON if on else OP_PORT_OFF
         await self._write_ports(bytes([op, port]), self._with_bit(port, on))  # op + index
-
-    async def toggle(self, port: int) -> None:
-        flipped = None if self.mask is None else self.mask ^ (1 << port)
-        await self._write_ports(bytes([OP_PORT_TOGGLE, port]), flipped)
-
-    async def all_on(self) -> None:
-        await self._write_ports(bytes([OP_ALL_ON]), self._mask_all)  # op only
-
-    async def all_off(self) -> None:
-        await self._write_ports(bytes([OP_ALL_OFF]), 0)

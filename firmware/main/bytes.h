@@ -24,3 +24,6 @@ static inline void bytes_put_le64(uint8_t *p, uint64_t v) {
 
 // Compares every byte, so the time taken doesn't reveal where a secret first differs.
 bool bytes_equal_ct(const uint8_t *a, const uint8_t *b, size_t len);
+
+// Exactly 2*len hex digits, either case, into len bytes.
+bool bytes_from_hex(const char *s, uint8_t *out, size_t len);

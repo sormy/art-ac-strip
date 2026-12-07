@@ -1,23 +1,37 @@
-"""Simple argparse CLI: scan, show status, switch outlets, set power-on policies."""
+"""Simple argparse CLI: scan, show status, switch outlets, set power-on policies, join Wi-Fi."""
 
 from __future__ import annotations
 
 import argparse
 import asyncio
 import contextlib
+import getpass
 import os
 import sys
 
-from . import ble_client, keystore, protocol as proto, tui
+import aiohttp
+
+from . import ble_client, keystore, lan_client, protocol as proto, tui
 from .protocol import PortPowerOnPolicy
+from .strip import Strip, set_port_policy, set_system_policy
 
 # Commands that only read (status is the default) — they don't need the open+hmac-cmd handshake.
 _READONLY = frozenset({"status", "version", "hold", "logs"})
+_BLE_ONLY = frozenset({"hold"})
+_WIFI_FORGET = "forget"
+_BLE_WIFI_CMDS = frozenset({"status", "station"})
+_WIFI_JOIN_TIMEOUT_SEC = 45.0  # a scan, the handshake, and DHCP, with room for a slow router
+_WIFI_POLL_SEC = 1.0
+_TABLE_FULL_HINT = "factory-reset the strip (hold the button 10 s) to clear the keys, or pass --key"
+_LAN_ERROR_HINTS = {
+    lan_client.WINDOW_CLOSED: "hold the button until the LED breathes, then retry",
+    lan_client.TABLE_FULL: _TABLE_FULL_HINT,
+    lan_client.BAD_SIGNATURE: "the strip refused the key — `enroll` (with -H for the LAN) or pass --key",
+}
 
 # The system policy is what an INHERIT port resolves to, so it can't itself be INHERIT.
 SYSTEM_POLICY = {"off": PortPowerOnPolicy.OFF, "on": PortPowerOnPolicy.ON, "last": PortPowerOnPolicy.LAST}
-# A port may also follow the system policy via "system" (wire value INHERIT).
-PORT_POLICY = {**SYSTEM_POLICY, "system": PortPowerOnPolicy.INHERIT}
+PORT_POLICY = {**SYSTEM_POLICY, "inherit": PortPowerOnPolicy.INHERIT}  # inherit: follow the system policy
 
 
 def describe_error(e: BaseException) -> str:
@@ -40,13 +54,22 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(prog="art-ac-strip", description="Control an art-ac-strip BLE smart power strip.")
+    p = argparse.ArgumentParser(
+        prog="art-ac-strip", description="Control an art-ac-strip smart power strip over BLE or the LAN."
+    )
     p.add_argument("-a", "--address", help="BLE address (skip scan)")
-    p.add_argument("-t", "--scan-timeout", type=float, default=5.0, help="scan window in seconds (default: 5)")
-    p.add_argument("-k", "--key", help="open+hmac-cmd secret as hex (else $ART_AC_STRIP_KEY, else the saved one)")
+    p.add_argument("-H", "--host", help="LAN address: talk to the strip over Wi-Fi instead of BLE")
+    p.add_argument(
+        "-t",
+        "--scan-timeout",
+        type=float,
+        default=proto.SCAN_TIMEOUT_S,
+        help="scan window in seconds (default: %(default)s)",
+    )
+    p.add_argument("-k", "--key", help="hmac secret as hex (else $ART_AC_STRIP_KEY, else the saved one)")
     sub = p.add_subparsers(dest="cmd")
 
-    sub.add_parser("scan", help="list strips + advertised status (no connect)")
+    sub.add_parser("scan", help="list strips over BLE and on the LAN (no connect)")
     sub.add_parser("status", help="show outlet states + power-on policies (default command)")
     sub.add_parser("ui", help="interactive arrow-key control (live)")
     for name, helptext in (("on", "turn an outlet on"), ("off", "turn an outlet off"), ("toggle", "flip an outlet")):
@@ -58,19 +81,31 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sp.add_argument("mask", help="outlet bitmask, decimal or 0x-hex (bulk mask caps at 16 outlets)")
     sp = sub.add_parser("port-policy", help="set an outlet's power-on policy")
     sp.add_argument("port", type=int, help="outlet index (0-based)")
-    sp.add_argument("policy", choices=list(PORT_POLICY), help="power-on behaviour ('system' follows the system policy)")
-    sp = sub.add_parser("system-policy", help="set the system policy that 'system' outlets follow")
+    sp.add_argument(
+        "policy", choices=list(PORT_POLICY), help="power-on behaviour ('inherit' follows the system policy)"
+    )
+    sp = sub.add_parser("system-policy", help="set the system policy that 'inherit' outlets follow")
     sp.add_argument("policy", choices=list(SYSTEM_POLICY), help="system power-on behaviour")
     sp = sub.add_parser("name", help="show the strip's name, or set or clear it")
     group = sp.add_mutually_exclusive_group()
     group.add_argument("name", nargs="?", help=f"new name: 1-{proto.NAME_MAX_LEN} bytes of UTF-8")
     group.add_argument("--clear", action="store_true", help="drop the name")
-    sub.add_parser("enroll", help="enroll an open+hmac-cmd secret (hold the button first); saves it locally")
+    sub.add_parser("enroll", help="enroll an hmac secret (hold the button first); saves it locally")
     sub.add_parser("version", help="print the running firmware version")
     sub.add_parser("hold", help="connect and keep the link open (Ctrl-C to release); no reads/writes")
-    sub.add_parser("logs", help="stream the firmware log over BLE (debug builds; Ctrl-C to stop)")
-    sp = sub.add_parser("ota", help="push a firmware .bin over BLE, then reboot")
+    sub.add_parser("logs", help="stream the firmware log (debug builds; Ctrl-C to stop)")
+    sp = sub.add_parser("ota", help="push a firmware .bin (over BLE, or the LAN with --host), then reboot")
     sp.add_argument("file", help="path to firmware/.build/release/art-ac-strip.bin")
+    wifi = sub.add_parser("wifi", help="Wi-Fi: join a network or run the strip's own, show status, forget")
+    wsub = wifi.add_subparsers(dest="wifi_cmd", required=True)
+    wsub.add_parser("status", help="show the strip's Wi-Fi state")
+    sp = wsub.add_parser("station", help="join a network; prompts for its password")
+    sp.add_argument("ssid", help="network name")
+    sp.add_argument("--open", action="store_true", help="the network has no password")
+    sp = wsub.add_parser("ap", help="run the strip's own network (open unless --password)")
+    sp.add_argument("--ssid", default="", help="network name (default: the strip's device id)")
+    sp.add_argument("--password", action="store_true", help="prompt for a WPA2/WPA3 password")
+    wsub.add_parser("forget", help="turn Wi-Fi off and drop the saved settings")
     return p.parse_args(argv)
 
 
@@ -89,18 +124,59 @@ def render_status(serial: str, name: str | None, mask: int, policy: proto.PowerO
     return "\n".join([header, *rows])
 
 
-def render_scan(found: list[ble_client.Found]) -> str:
-    if not found:
+def render_wifi_link(link: proto.WifiLink) -> str:
+    line = f"{link.mode}: {link.state}"
+    if link.ip is not None:
+        line += f"  ip {link.ip}"
+    if link.error:
+        line += f"  last error: {link.error}"
+    return line
+
+
+def render_wifi(st: lan_client.WifiStatus) -> str:
+    line = f"{st.mode}: {st.state}"
+    if st.ssid:
+        line += f" {'to' if st.state == 'connected' else '·'} {st.ssid}"
+    if st.ip is not None:
+        line += f"  ip {st.ip}"
+    if st.rssi is not None:
+        line += f"  {st.rssi} dBm"
+    if st.clients:
+        line += f"  {st.clients} joined"
+    if st.error:
+        line += f"  last error: {st.error}"
+    if st.setup:
+        line += "\nsetup network: up"
+    if st.window:
+        line += "\nbutton window: open"
+    return line
+
+
+def render_scan(found: list[ble_client.Found], lan: list[lan_client.LanFound]) -> str:
+    if not found and not lan:
         return "no art-ac-strip devices found"
-    rows = []
+    # One entry per strip, a line per way to reach it: the advertised name and the LAN id are the same id.
+    links: dict[str, list[str]] = {}
+    names: dict[str, str | None] = {}
     for f in found:
         # The advert carries no outlet count, so a no-connect scan reports the mask, not per-outlet bullets.
         if f.status_mask is None:
             badge = "status not advertised"  # >16 outlets or ADV_STATUS_BYTE=n — connect to read it
         else:
             badge = f"{bin(f.status_mask).count('1')} on (0x{f.status_mask:02x})"
-        rows.append(f"{f.name}  @{f.address}   {badge}")
-    return "\n".join(rows)
+        window = "   window open" if f.window_open else ""
+        wifi = ", has wifi" if f.wifi else ""
+        links.setdefault(f.name, []).append(f"ble   @{f.address}   {f.security}{wifi}, {badge}{window}")
+    for f in lan:
+        detail = ", ".join(x for x in (f"{f.ports} ports" if f.ports else None, f.security, f.firmware) if x)
+        names[f.id] = f.name
+        links.setdefault(f.id, []).append(f"wifi  http://{f.host}   {detail}")
+    rows: list[str] = []
+    for strip_id, ways in links.items():
+        head = label(strip_id, names.get(strip_id))
+        rows.append(f"{head}  {ways[0]}")
+        rows.extend(f"{'':{len(head)}}  {way}" for way in ways[1:])
+    return "\n".join(row.rstrip() for row in rows)
 
 
 def _parse_mask(text: str) -> int:
@@ -110,11 +186,16 @@ def _parse_mask(text: str) -> int:
 async def _dispatch(args: argparse.Namespace) -> int:
     cmd = args.cmd or "status"
     if cmd == "scan":
-        print(render_scan(await ble_client.scan(args.scan_timeout)))
+        found, lan = await asyncio.gather(ble_client.scan(args.scan_timeout), _discover_lan(args.scan_timeout))
+        print(render_scan(found, lan))
         return 0
+    if cmd == "wifi":
+        return await _wifi(args)
     if cmd == "ota" and not os.path.isfile(args.file):
         print(f"error: no such file: {args.file}", file=sys.stderr)
         return 1
+    if args.host:
+        return await _lan(cmd, args)
 
     address = args.address or await _pick_address(args.scan_timeout)
     if address is None:
@@ -158,7 +239,7 @@ def _reads_only(cmd: str, args: argparse.Namespace) -> bool:
     return cmd in _READONLY or _reads_name(cmd, args)
 
 
-async def _print_name(strip: ble_client.StripClient) -> None:
+async def _print_name(strip: Strip) -> None:
     name = await strip.read_name()
     if name is None:
         print("no name set", file=sys.stderr)
@@ -171,7 +252,7 @@ def _key_bytes(hexed: str) -> bytes:
     try:
         return bytes.fromhex(hexed)
     except ValueError as e:
-        raise ValueError(f"key must be hex, got {hexed!r}") from e
+        raise ValueError("key must be hex") from e
 
 
 def _is_table_full(e: BaseException) -> bool:
@@ -193,47 +274,43 @@ async def _enroll(address: str, args: argparse.Namespace) -> int:
         secret = _key_bytes(args.key) if args.key else keystore.generate()
         async with ble_client.connect(address) as strip:
             await strip.enroll(secret)
+            device_id = await strip.read_serial()
     except Exception as e:  # noqa: BLE001 — bleak/value errors
         if _is_table_full(e):
-            print(
-                "error: the strip's key table is full — factory-reset it (hold the button 10 s) "
-                "to clear the keys, or pass --key to reuse an existing one",
-                file=sys.stderr,
-            )
+            print(f"error: the strip's key table is full — {_TABLE_FULL_HINT}", file=sys.stderr)
         else:
             print(f"error: {describe_error(e)} (is the pairing window open? hold the button)", file=sys.stderr)
         return 1
-    keystore.save(address, secret)
-    print(f"enrolled — secret saved for {address}", file=sys.stderr)
+    for key in (address, device_id):  # the same secret signs -H requests, looked up by the strip's id
+        keystore.save(key, secret)
+    print(f"enrolled — secret saved for {address} and {device_id}", file=sys.stderr)
     return 0
 
 
 _HOLD_PING_SEC = 1.0
 
 
-async def _hold(strip: ble_client.StripClient) -> None:
-    """Keep the link alive with a periodic DIS read (unencrypted, protocol-agnostic) until drop/Ctrl-C."""
-    print(f"holding link to {strip.address} — Ctrl-C to release", file=sys.stderr)
+async def _keep_alive(strip: ble_client.StripClient) -> None:
+    """A periodic DIS read (unencrypted, protocol-agnostic) until the link drops: an idle link gets dropped."""
     while not strip.disconnected.is_set():
         try:
-            await strip.read_version()  # keep-alive; prevents an idle link from being dropped
+            await strip.read_version()
         except Exception:  # noqa: BLE001 — link gone
             break
         await asyncio.sleep(_HOLD_PING_SEC)
     print("link dropped", file=sys.stderr)
+
+
+async def _hold(strip: ble_client.StripClient) -> None:
+    print(f"holding link to {strip.address} — Ctrl-C to release", file=sys.stderr)
+    await _keep_alive(strip)
 
 
 async def _logs(strip: ble_client.StripClient) -> None:
     """Stream the firmware log over BLE notify (debug builds) until the link drops or Ctrl-C."""
     print(f"streaming logs from {strip.address} — Ctrl-C to stop", file=sys.stderr)
     await strip.subscribe_logs(lambda line: print(line, end="", flush=True))
-    while not strip.disconnected.is_set():
-        try:
-            await strip.read_version()  # keep-alive; an idle link gets dropped otherwise
-        except Exception:  # noqa: BLE001 — link gone
-            break
-        await asyncio.sleep(_HOLD_PING_SEC)
-    print("link dropped", file=sys.stderr)
+    await _keep_alive(strip)
 
 
 _OTA_ATTEMPTS = 10
@@ -280,7 +357,7 @@ async def _ota(address: str, path: str, secret: bytes | None = None) -> int:
     return 1  # pragma: no cover — unreachable; the loop always returns or raises
 
 
-async def _apply(cmd: str, args: argparse.Namespace, strip: ble_client.StripClient) -> None:
+async def _apply(cmd: str, args: argparse.Namespace, strip: Strip) -> None:
     if cmd == "status":
         return
     if cmd == "on":
@@ -296,14 +373,14 @@ async def _apply(cmd: str, args: argparse.Namespace, strip: ble_client.StripClie
     elif cmd == "mask":
         await strip.set_mask(_parse_mask(args.mask))
     elif cmd == "port-policy":
-        await strip.set_policy(args.port, PORT_POLICY[args.policy])
+        await set_port_policy(strip, args.port, PORT_POLICY[args.policy])
     elif cmd == "system-policy":
-        await strip.set_system_policy(SYSTEM_POLICY[args.policy])
+        await set_system_policy(strip, SYSTEM_POLICY[args.policy])
     elif cmd == "name":
         await strip.set_name(args.name)  # None with --clear
 
 
-async def _show_status(strip: ble_client.StripClient) -> None:
+async def _show_status(strip: Strip) -> None:
     try:
         serial = await strip.read_serial()
     except Exception:  # noqa: BLE001 — DIS optional
@@ -331,3 +408,157 @@ async def _pick_address(scan_timeout: float) -> str | None:
     except (ValueError, IndexError, EOFError):
         print("error: invalid selection", file=sys.stderr)
         return None
+
+
+async def _discover_lan(timeout: float) -> list[lan_client.LanFound]:
+    try:
+        return await lan_client.discover(timeout)
+    except OSError as e:  # no usable network interface: BLE results still stand
+        print(f"warning: LAN discovery failed: {describe_error(e)}", file=sys.stderr)
+        return []
+
+
+async def _lan(cmd: str, args: argparse.Namespace) -> int:
+    if cmd in _BLE_ONLY:
+        print(f"error: {cmd} works over BLE only — drop --host", file=sys.stderr)
+        return 2
+    try:
+        async with lan_client.connect(args.host) as strip:
+            if cmd == "enroll":
+                return await _lan_enroll(strip, args)
+            if strip.info.security == lan_client.SECURITY_HMAC:
+                strip.use_secret(_resolve_secret(args, strip.info.id))
+            if cmd == "version":
+                print(strip.info.firmware)
+            elif cmd == "ota":
+                print(f"  uploading {os.path.getsize(args.file) // 1024} KB…", file=sys.stderr)
+                await strip.update_firmware(args.file)
+                print("  staged & validated — device rebooting into the new image", file=sys.stderr)
+            elif _reads_name(cmd, args):
+                await _print_name(strip)
+            elif cmd == "logs":
+                await _lan_logs(strip)
+            elif cmd == "ui":
+                await strip.ensure_controllable()
+                await tui.run(strip)
+            else:
+                await _apply(cmd, args, strip)
+                await _show_status(strip)
+    except lan_client.LanError as e:
+        print(_describe_lan_error(e), file=sys.stderr)
+        return 1
+    except (aiohttp.ClientError, TimeoutError, ValueError) as e:
+        print(f"error: {describe_error(e)}", file=sys.stderr)
+        return 1
+    return 0
+
+
+async def _lan_logs(strip: lan_client.LanStrip) -> None:
+    print(f"streaming logs from {strip.info.id} — Ctrl-C to stop", file=sys.stderr)
+    await strip.subscribe_logs(lambda line: print(line, end="", flush=True))
+    await strip.disconnected.wait()
+    print(f"stream closed: {strip.link_error}" if strip.link_error else "stream closed", file=sys.stderr)
+
+
+def _describe_lan_error(e: lan_client.LanError) -> str:
+    hint = _LAN_ERROR_HINTS.get(e.code)
+    return f"error: {describe_error(e)}" + (f" — {hint}" if hint else "")
+
+
+async def _lan_enroll(strip: lan_client.LanStrip, args: argparse.Namespace) -> int:
+    if strip.info.security != lan_client.SECURITY_HMAC:
+        print(f"error: the strip isn't in hmac mode (LAN security: {strip.info.security})", file=sys.stderr)
+        return 1
+    secret = _key_bytes(args.key) if args.key else keystore.generate()
+    try:
+        await strip.enroll(secret)
+    except lan_client.LanError as e:
+        print(_describe_lan_error(e), file=sys.stderr)
+        return 1
+    keystore.save(strip.info.id, secret)
+    print(f"enrolled — secret saved for {strip.info.id}", file=sys.stderr)
+    return 0
+
+
+async def _wifi_credentials(host: str, args: argparse.Namespace) -> tuple[str, lan_client.Signer | None, bytes | None]:
+    """Id, signer, and a secret to enroll alongside (window only; saved before sending)."""
+    info = await lan_client.get_info(host)
+    if info.security != lan_client.SECURITY_HMAC:
+        return info.id, None, None
+    secret = _resolve_secret(args, info.id)
+    if not (await lan_client.wifi_status(host)).window:
+        return info.id, None if secret is None else lan_client.Signer(secret), None
+    if args.wifi_cmd == _WIFI_FORGET:
+        return info.id, None, None
+    secret = secret or keystore.generate()
+    keystore.save(info.id, secret)
+    return info.id, None, secret
+
+
+async def _await_join(strip: ble_client.StripClient) -> proto.WifiLink:
+    """Poll until the join settles: a lease, or the reason it failed. The last reading on timeout."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _WIFI_JOIN_TIMEOUT_SEC
+    link = await strip.read_wifi()
+    while link.state == proto.WIFI_JOINING and loop.time() < deadline:
+        await asyncio.sleep(_WIFI_POLL_SEC)
+        link = await strip.read_wifi()
+    return link
+
+
+async def _ble_wifi(address: str, args: argparse.Namespace) -> int:
+    if args.wifi_cmd not in _BLE_WIFI_CMDS:
+        print(f"error: `wifi {args.wifi_cmd}` runs over the LAN only — use -H", file=sys.stderr)
+        return 1
+    station = args.wifi_cmd == "station"
+    psk = "" if not station or args.open else getpass.getpass(f"password for {args.ssid}: ")
+    try:
+        secret = _resolve_secret(args, address)
+        async with ble_client.connect(address, secret, require_auth=station) as strip:
+            if not station:
+                print(render_wifi_link(await strip.read_wifi()))
+                return 0
+            await strip.join_wifi(args.ssid, psk)
+            link = await _await_join(strip)
+    except Exception as e:  # noqa: BLE001 — bleak/value errors
+        print(f"error: {describe_error(e)}", file=sys.stderr)
+        return 1
+    print(render_wifi_link(link))
+    if link.state == proto.WIFI_JOINING:
+        print(f"still joining after {_WIFI_JOIN_TIMEOUT_SEC:.0f} s; `wifi status` tells how it ends", file=sys.stderr)
+        return 1
+    if link.state != proto.WIFI_CONNECTED:
+        print("the join failed; the strip kept its old setting", file=sys.stderr)
+        return 1
+    print(f"joined — reach it with -H {link.ip}", file=sys.stderr)
+    return 0
+
+
+async def _wifi(args: argparse.Namespace) -> int:
+    if args.address and not args.host:
+        return await _ble_wifi(args.address, args)
+    host: str = args.host or lan_client.AP_HOST
+    try:
+        if args.wifi_cmd == "status":
+            print(render_wifi(await lan_client.wifi_status(host)))
+            return 0
+        device_id, signer, enroll = await _wifi_credentials(host, args)
+        if args.wifi_cmd == "station":
+            psk = "" if args.open else getpass.getpass(f"password for {args.ssid}: ")
+            print(render_wifi(await lan_client.wifi_station(host, args.ssid, psk, signer=signer, enroll=enroll)))
+            print("joining; `wifi status` shows when it has a lease", file=sys.stderr)
+        elif args.wifi_cmd == "ap":
+            psk = getpass.getpass("AP password (8-63 chars): ") if args.password else ""
+            print(render_wifi(await lan_client.wifi_ap(host, args.ssid, psk, signer=signer, enroll=enroll)))
+        else:
+            print(render_wifi(await lan_client.wifi_forget(host, signer=signer)))
+            return 0
+        if enroll is not None:
+            print(f"enrolled — secret saved for {device_id}", file=sys.stderr)
+    except lan_client.LanError as e:
+        print(_describe_lan_error(e), file=sys.stderr)
+        return 1
+    except (aiohttp.ClientError, TimeoutError, ValueError) as e:
+        print(f"error: {describe_error(e)}", file=sys.stderr)
+        return 1
+    return 0

@@ -14,6 +14,11 @@ typedef enum {
 } led_pattern_t;
 
 typedef enum {
+    LED_LINK_BLE = 0,
+    LED_LINK_WIFI,
+} led_link_t;
+
+typedef enum {
     LED_ARM_NONE = 0,   // not mid button-hold
     LED_ARM_PAIRING,    // held past the pairing threshold (release to pair)
     LED_ARM_FACTORY,    // held past the factory threshold (release to factory-reset)
@@ -23,9 +28,9 @@ esp_err_t led_init(void);                 // configure LED GPIO; spawn tick task
 
 // Indicator inputs — led.c owns the priority and renders the winner; callers never pick a pattern.
 void led_set_fault(bool latched);
-void led_set_ota(bool active);
+void led_set_ota(led_link_t link, bool active);       // DOUBLE_BLINK while any link is flashing
 void led_set_pairing(bool window_open);
-void led_set_connected(bool any);
+void led_set_connected(led_link_t link, bool up);   // SOLID while any link is up
 void led_set_armed(led_arm_t arm);
 
 led_pattern_t led_current(void);          // the pattern now showing — for the debug observable / tests

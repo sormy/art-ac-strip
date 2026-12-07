@@ -1,4 +1,4 @@
-// auth.c compiled with CONFIG_APP_BLE_HMAC_EVICT_OLDEST=1 (see CMakeLists): a full table
+// auth.c compiled with CONFIG_APP_AUTH_EVICT_OLDEST=1 (see CMakeLists): a full table
 // rolls over the oldest secret instead of rejecting the enroll.
 #include <string.h>
 
@@ -25,14 +25,14 @@ static bool verifies(const uint8_t secret[AUTH_SECRET_LEN]) {
     uint8_t full[32], tag[AUTH_TAG_LEN];
     stub_hmac_fake(secret, AUTH_SECRET_LEN, msg, sizeof msg, full);
     memcpy(tag, full, AUTH_TAG_LEN);
-    return auth_check(cmd, 1, c, tag) == AUTH_OK;
+    return auth_check(NULL, msg, sizeof msg, c, tag) == AUTH_OK;
 }
 
 static void fill(void) {
     for (int i = 0; i < AUTH_MAX_SECRETS; i++) {
         uint8_t s[AUTH_SECRET_LEN];
         mk(s, (uint8_t)(i + 1));
-        TT_ASSERT(auth_enroll(s));
+        TT_ASSERT_EQ(auth_enroll(s), ESP_OK);
     }
 }
 
@@ -42,7 +42,7 @@ static void test_full_table_evicts_oldest(void) {
     fill();
     uint8_t extra[AUTH_SECRET_LEN];
     mk(extra, 200);
-    TT_ASSERT(auth_enroll(extra));                 // never rejected in evict mode
+    TT_ASSERT_EQ(auth_enroll(extra), ESP_OK);                 // never rejected in evict mode
 
     uint8_t oldest[AUTH_SECRET_LEN], second[AUTH_SECRET_LEN];
     mk(oldest, 1);
@@ -59,7 +59,7 @@ static void test_eviction_rolls_in_order(void) {
     for (int i = 0; i < AUTH_MAX_SECRETS; i++) {   // enroll a whole fresh set
         uint8_t e[AUTH_SECRET_LEN];
         mk(e, (uint8_t)(150 + i));
-        TT_ASSERT(auth_enroll(e));
+        TT_ASSERT_EQ(auth_enroll(e), ESP_OK);
     }
     for (int i = 0; i < AUTH_MAX_SECRETS; i++) {   // every original gone, every newcomer present
         uint8_t o[AUTH_SECRET_LEN], e[AUTH_SECRET_LEN];
@@ -76,7 +76,7 @@ static void test_reenroll_when_full_evicts_nobody(void) {
     fill();
     uint8_t first[AUTH_SECRET_LEN];
     mk(first, 1);
-    TT_ASSERT(auth_enroll(first));                 // dedup: a known secret is a no-op even when full
+    TT_ASSERT_EQ(auth_enroll(first), ESP_OK);                 // dedup: a known secret is a no-op even when full
     for (int i = 0; i < AUTH_MAX_SECRETS; i++) {   // nothing evicted
         uint8_t s[AUTH_SECRET_LEN];
         mk(s, (uint8_t)(i + 1));

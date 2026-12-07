@@ -140,10 +140,37 @@ def test_decode_adv_status_absent() -> None:
     assert p.decode_adv_status({p.ADV_COMPANY_ID: bytes([1])}) is None  # mode byte only, no status
 
 
-def test_decode_adv_bonding() -> None:
-    assert p.decode_adv_bonding({p.ADV_COMPANY_ID: bytes([1, 0x2A])}) is True
-    assert p.decode_adv_bonding({p.ADV_COMPANY_ID: bytes([0, 0x2A])}) is False
-    assert p.decode_adv_bonding({}) is False
+@pytest.mark.parametrize(
+    ("data", "wifi"),
+    [
+        ({p.ADV_COMPANY_ID: bytes([p.ADV_SETTINGS_WIFI | p.ADV_SETTINGS_HMAC])}, True),
+        ({p.ADV_COMPANY_ID: bytes([p.ADV_SETTINGS_HMAC, 0x08])}, False),  # a status byte, not the settings
+        ({}, False),
+    ],
+)
+def test_decode_adv_wifi(data: dict[int, bytes], wifi: bool) -> None:
+    assert p.decode_adv_wifi(data) is wifi
+
+
+@pytest.mark.parametrize(
+    ("data", "security"),
+    [
+        ({p.ADV_COMPANY_ID: bytes([1, 0x2A])}, "bonded"),
+        ({p.ADV_COMPANY_ID: bytes([4, 0x2A])}, "hmac"),
+        ({p.ADV_COMPANY_ID: bytes([6])}, "hmac"),  # with the window open
+        ({p.ADV_COMPANY_ID: bytes([0, 0x2A])}, "open"),
+        ({p.ADV_COMPANY_ID: bytes([2])}, "open"),  # window bit alone
+        ({}, "open"),
+    ],
+)
+def test_decode_adv_security(data: dict[int, bytes], security: str) -> None:
+    assert p.decode_adv_security(data) == security
+
+
+def test_decode_adv_window_open() -> None:
+    assert p.decode_adv_window_open({p.ADV_COMPANY_ID: bytes([3, 0x2A])}) is True
+    assert p.decode_adv_window_open({p.ADV_COMPANY_ID: bytes([1, 0x2A])}) is False
+    assert p.decode_adv_window_open({}) is False
 
 
 def test_encode_ota_begin() -> None:
@@ -226,3 +253,59 @@ def test_decode_name(wire: bytes, name: str | None) -> None:
 def test_decode_name_rejects_invalid_utf8() -> None:
     with pytest.raises(p.ProtocolError):
         p.decode_name(b"\xff")
+
+
+@pytest.mark.parametrize(
+    ("ssid", "psk", "wire"),
+    [
+        ("home", "hunter22", b"\x04homehunter22"),
+        ("open net", "", b"\x08open net"),
+        (
+            "x" * p.SSID_MAX_LEN,
+            "y" * p.PSK_MAX_LEN,
+            bytes([p.SSID_MAX_LEN]) + b"x" * p.SSID_MAX_LEN + b"y" * p.PSK_MAX_LEN,
+        ),
+    ],
+)
+def test_encode_wifi_join(ssid: str, psk: str, wire: bytes) -> None:
+    assert p.encode_wifi_join(ssid, psk) == wire
+
+
+@pytest.mark.parametrize(
+    ("ssid", "psk", "what"),
+    [
+        ("", "hunter22", "ssid"),
+        ("x" * (p.SSID_MAX_LEN + 1), "", "ssid"),
+        ("home", "short", "password"),
+        ("home", "y" * (p.PSK_MAX_LEN + 1), "password"),
+    ],
+)
+def test_encode_wifi_join_rejects_what_the_strip_rejects(ssid: str, psk: str, what: str) -> None:
+    with pytest.raises(ValueError, match=what):
+        p.encode_wifi_join(ssid, psk)
+
+
+@pytest.mark.parametrize(
+    ("wire", "link"),
+    [
+        (bytes([1, 2, 0, 192, 168, 1, 208]), p.WifiLink("station", "connected", None, "192.168.1.208")),
+        (bytes([1, 1, 1, 0, 0, 0, 0, 0xEE]), p.WifiLink("station", "joining", "auth_failed", None)),
+        (bytes([0, 0, 4, 0, 0, 0, 0]), p.WifiLink("none", "idle", "storage_failed", None)),
+    ],
+)
+def test_decode_wifi_link(wire: bytes, link: p.WifiLink) -> None:
+    assert p.decode_wifi_link(wire) == link
+
+
+@pytest.mark.parametrize(
+    ("wire", "what"),
+    [
+        (bytes(6), "expected"),
+        (bytes([3, 0, 0, 0, 0, 0, 0]), "mode"),
+        (bytes([0, 5, 0, 0, 0, 0, 0]), "state"),
+        (bytes([0, 0, 5, 0, 0, 0, 0]), "error"),
+    ],
+)
+def test_decode_wifi_link_refuses_what_it_cant_read(wire: bytes, what: str) -> None:
+    with pytest.raises(p.ProtocolError, match=what):
+        p.decode_wifi_link(wire)

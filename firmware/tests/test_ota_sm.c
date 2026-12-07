@@ -51,6 +51,10 @@ static void test_end_requires_full_image(void) {
     TT_ASSERT_EQ(ota_sm_end(&s), OTA_SM_ERR_INCOMPLETE);
     ota_sm_write(&s, 1);
     TT_ASSERT_EQ(ota_sm_end(&s), OTA_SM_OK);
+    TT_ASSERT(ota_sm_active(&s));                       // claimed until the caller resets it
+    TT_ASSERT_EQ(ota_sm_write(&s, 1), OTA_SM_ERR_STATE);
+    TT_ASSERT_EQ(ota_sm_end(&s), OTA_SM_ERR_STATE);
+    ota_sm_reset(&s);
     TT_ASSERT(!ota_sm_active(&s));
 }
 

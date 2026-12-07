@@ -4,7 +4,7 @@
 
 #include <esp_err.h>
 
-// Test hooks every transport serves in debug builds (BLE `debug`): commands that drive
+// Test hooks every transport serves in debug builds (BLE `debug`, LAN /v1/debug): commands that drive
 // the real code paths, and a signal when the observable state (LED pattern, pairing window) changes.
 
 #define DEBUG_MAX_OBSERVERS 2    // one per transport

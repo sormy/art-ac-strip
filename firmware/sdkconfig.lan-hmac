@@ -1,0 +1,3 @@
+# Signed LAN writes; layer on a Wi-Fi build.
+# Usage: make release flash EXTRA_SDKCFG="sdkconfig.wifi;sdkconfig.lan-hmac" BUILD_DIR=.build/wifi-hmac
+CONFIG_APP_LAN_SECURITY_HMAC=y

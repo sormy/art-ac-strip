@@ -1,5 +1,28 @@
 menu "art-ac-strip"
 
+choice APP_TRANSPORT
+    prompt "Transports"
+    default APP_TRANSPORT_BLE
+    help
+        Which radios carry the control API. Both share one internal API, pairing window, and
+        outlet state; see docs/LAN.md.
+
+    config APP_TRANSPORT_BLE
+        bool "BLE only"
+    config APP_TRANSPORT_WIFI
+        bool "Wi-Fi only (REST over the LAN)"
+    config APP_TRANSPORT_BLE_WIFI
+        bool "BLE and Wi-Fi"
+endchoice
+
+config APP_HAS_BLE
+    bool
+    default y if APP_TRANSPORT_BLE || APP_TRANSPORT_BLE_WIFI
+
+config APP_HAS_WIFI
+    bool
+    default y if APP_TRANSPORT_WIFI || APP_TRANSPORT_BLE_WIFI
+
 config APP_PORTS_COUNT
     int "Number of outlets"
     default 6
@@ -38,9 +61,9 @@ config APP_BTN_ACTIVE_HIGH
     bool "Button is active-high"
     default n
     help
-        n = the button shorts the GPIO to GND when pressed (active-low; firmware
-        enables an internal pull-up). y = the button drives the GPIO to 3V3 when
-        pressed (active-high; internal pull-down). Most strips are active-low.
+        n = the button shorts the GPIO to GND when pressed (active-low). y = the
+        button drives the GPIO to 3V3 when pressed (active-high). Most strips are
+        active-low. APP_BTN_INTERNAL_PULL picks whether the chip pulls the idle level.
 
 config APP_BTN_INTERNAL_PULL
     bool "Enable the button's internal pull resistor"
@@ -61,6 +84,7 @@ config APP_LED_ACTIVE_HIGH
 
 config APP_ADV_STATUS_BYTE
     bool "Advertise the port status byte"
+    depends on APP_HAS_BLE
     default y
     help
         Include the outlet on/off bitmask (ceil(N/8) little-endian bytes: 1 for ≤8 outlets,
@@ -71,6 +95,7 @@ config APP_ADV_STATUS_BYTE
 
 choice APP_BLE_SECURITY
     prompt "BLE access control"
+    depends on APP_HAS_BLE
     default APP_BLE_SECURITY_BONDED
     help
         How strict link security is. The device has no display/keypad, so pairing
@@ -103,9 +128,13 @@ config APP_BLE_HMAC_AUTH
         during the pairing window. The "open+hmac-cmd" mode: a no-bond link that roams
         freely yet still authenticates who may switch. See docs/SECURITY.md.
 
-config APP_BLE_HMAC_EVICT_OLDEST
+config APP_AUTH
+    bool
+    default y if APP_BLE_HMAC_AUTH || APP_LAN_SECURITY_HMAC
+
+config APP_AUTH_EVICT_OLDEST
     bool "Overwrite the oldest secret when the table is full"
-    depends on APP_BLE_HMAC_AUTH
+    depends on APP_AUTH
     default y
     help
         When the secret table is full, enroll the new secret over the oldest one
@@ -122,7 +151,7 @@ config APP_PAIRING_WINDOW_SEC
         After the pairing button gesture, accept new bonds for this long. Outside
         the window the stack won't persist new bonds, so a stranger can't gain
         lasting control — a shorter window is a smaller opening. Bonded clients
-        reconnect anytime.
+        reconnect anytime. Bluetooth-only builds; Wi-Fi builds use APP_SETUP_WINDOW_SEC.
 
 config APP_CANCEL_PAIRING_ON_PRESS
     bool "Cancel pairing mode on a short button press"
@@ -136,7 +165,7 @@ choice APP_FACTORY_SYSTEM_POLICY
     default APP_FACTORY_SYSTEM_POLICY_OFF
     help
         The system policy a port follows when set to Inherit. This is only the value
-        loaded on first boot / factory reset; it's then runtime-settable over BLE. On
+        loaded on first boot / factory reset; it's then runtime-settable over BLE or the LAN. On
         factory reset every port is set to Inherit, so this governs the whole strip out
         of the box.
 
@@ -165,25 +194,27 @@ config APP_BTN_FACTORY_HOLD_MS
     default 10000
 
 config APP_DEBUG_LOGS
-    bool "Stream the firmware log over a BLE notify characteristic"
+    bool "Stream the firmware log to clients"
     default n
     help
-        Mirror the serial console to a notify-only `logs` characteristic (slot d05e0009),
-        readable over the air without opening the enclosure to reach USB. The esp_log hook
-        only enqueues; a low-priority task does the notify (calling NimBLE from the hook would
-        deadlock). Idle with no subscriber. On in the debug profile, off in release.
+        Mirror the serial console over the air without opening the enclosure to reach USB: the BLE
+        `logs` characteristic (slot d05e0009) and the LAN event stream's `log` events. The esp_log
+        hook only captures; a low-priority task delivers (calling a stack from the hook would
+        deadlock). Idle with no listener. On in the debug profile, off in release.
 
 config APP_DEBUG_HOOKS
-    bool "Expose the debug test characteristic"
+    bool "Expose the debug test hooks"
     default n
     help
-        Deliberate test backdoor (slot d05e000a, see BLE.md): notify streams the strip's observable
-        state (led/window/bonds/conns); writes inject a button hold or a reboot through the real
-        code paths. Open and unencrypted in every mode so integration tests can drive an unbonded
-        strip through bonding. On in the debug profile; NEVER enable in release.
+        Deliberate test backdoor — the BLE `debug` characteristic (slot d05e000a, see BLE.md) and
+        LAN `/v1/debug` (LAN.md): watch the strip's observable state (led/window, plus bonds/conns
+        on BLE); inject a button hold, a reboot, or a factory reset through the real code paths.
+        Open and unsigned in every mode so integration tests can drive a strip through pairing.
+        On in the debug profile; NEVER enable in release.
 
 config APP_BLE_OTA
     bool "Expose the firmware-update (OTA) characteristics"
+    depends on APP_HAS_BLE
     default y
     help
         Serve the ota_ctrl / ota_data characteristics (slots d05e0004/0005) so firmware updates
@@ -191,8 +222,17 @@ config APP_BLE_OTA
         rollback self-test and the reported firmware version are unaffected — they don't go through
         these characteristics.
 
+config APP_BLE_WIFI_SETUP
+    bool "Provision Wi-Fi over BLE"
+    depends on APP_HAS_BLE && APP_HAS_WIFI
+    default y
+    help
+        Serve the wifi characteristic (slot d05e000c): a client already allowed to control the strip
+        over BLE hands it a network to join and reads how the join went, without hopping onto the
+        setup network. Off = Wi-Fi is set up over the setup network only.
+
 config APP_DEBUG_LOGS_BUFFER_BYTES
-    int "BLE log backlog buffer (bytes)"
+    int "Log backlog buffer (bytes)"
     depends on APP_DEBUG_LOGS
     default 32768
     range 4096 65536
@@ -201,5 +241,51 @@ config APP_DEBUG_LOGS_BUFFER_BYTES
         it when a client subscribes, so boot and connect logs are visible after the fact. The
         XIAO C3 has no PSRAM and shares ~320 KB DRAM with the BT stack/heap, so keep this ≤64 KB.
         DEBUG-level chatter fills it fast; the conservative default log level keeps it useful.
+
+choice APP_LAN_SECURITY
+    prompt "LAN access control"
+    depends on APP_HAS_WIFI
+    default APP_LAN_SECURITY_OPEN
+    help
+        Who may write over the REST API; reads stay open to the whole LAN. See docs/SECURITY.md.
+
+    config APP_LAN_SECURITY_OPEN
+        bool "Open (no auth)"
+
+    config APP_LAN_SECURITY_HMAC
+        bool "HMAC-signed writes"
+        help
+            Every write carries a signature against a secret enrolled during the button window,
+            and a counter shared with BLE, so no request replays on either transport. Reads stay
+            open. See docs/LAN.md.
+endchoice
+
+config APP_SETUP_WINDOW_SEC
+    int "Wi-Fi setup window (seconds)"
+    depends on APP_HAS_WIFI
+    default 300
+    range 60 3600
+    help
+        How long the button-opened window stays up while the setup network is raised; on BLE and
+        Wi-Fi builds it's the BLE bonding window too. Joining a phone to it and typing a password
+        doesn't fit the short pairing window.
+
+config APP_WIFI_AUTO_SETUP
+    bool "Raise the setup network at boot while unprovisioned"
+    depends on APP_HAS_WIFI
+    default n
+    help
+        Test hook: an unprovisioned strip keeps its setup network up with no button press, so the
+        integration suite recovers after a factory reset. Anyone nearby can then provision it. On in
+        the debug profile; NEVER enable in release.
+
+config APP_REST_MAX_STREAMS
+    int "Concurrent event streams"
+    depends on APP_HAS_WIFI
+    default 3
+    range 1 4
+    help
+        Open GET /v1/events connections. Each holds one HTTP server socket; the cap keeps room
+        for ordinary requests.
 
 endmenu

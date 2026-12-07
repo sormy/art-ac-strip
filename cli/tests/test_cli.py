@@ -4,7 +4,7 @@ import contextlib
 
 import pytest
 
-from art_ac_strip_cli import ble_client, cli, protocol as proto, tui
+from art_ac_strip_cli import ble_client, cli, lan_client, protocol as proto, tui
 from art_ac_strip_cli.protocol import PortPowerOnPolicy
 
 
@@ -13,6 +13,8 @@ class FakeStrip:
         self.address = "AA:BB:CC:DD:EE:FF"
         self.port_count = 6
         self.name_unsupported = False
+        self.wifi_unsupported = False
+        self.wifi_links = [proto.WifiLink("none", "idle", None, None)]  # read in turn; the last one repeats
         self.mask = 0
         self.policy = proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF)
         self.serial = "art-ac-strip-test"
@@ -24,6 +26,7 @@ class FakeStrip:
         self.ota_fail_times = 0  # raise on this many leading attempts, then succeed
         self.ota_rebooted = True  # what update_firmware reports (link dropped?)
         self.disconnected = asyncio.Event()
+        self.link_error: Exception | None = None
         self.controllable = True  # ensure_controllable() raises NotAuthorized when False
         self.calls: list[tuple] = []
 
@@ -38,6 +41,15 @@ class FakeStrip:
 
     async def read_version(self) -> str:
         return self.version
+
+    async def read_wifi(self) -> proto.WifiLink:
+        if self.wifi_unsupported:
+            raise proto.WifiSetupUnsupported
+        return self.wifi_links.pop(0) if len(self.wifi_links) > 1 else self.wifi_links[0]
+
+    async def join_wifi(self, ssid: str, psk: str) -> None:
+        proto.encode_wifi_join(ssid, psk)
+        self.calls.append(("join_wifi", ssid, psk))
 
     async def read_name(self) -> str | None:
         if self.name_unsupported:
@@ -89,11 +101,8 @@ class FakeStrip:
     async def all_off(self) -> None:
         self.calls.append(("all_off",))
 
-    async def set_policy(self, port: int, value: PortPowerOnPolicy) -> None:
-        self.calls.append(("set_policy", port, value))
-
-    async def set_system_policy(self, value: PortPowerOnPolicy) -> None:
-        self.calls.append(("set_system_policy", value))
+    async def write_policy(self, policy: proto.PowerOnPolicy) -> None:
+        self.policy = policy
 
 
 @pytest.fixture
@@ -108,11 +117,15 @@ def strip(monkeypatch) -> FakeStrip:
     return s
 
 
-def patch_scan(monkeypatch, found: list[ble_client.Found]) -> None:
+def patch_scan(monkeypatch, found: list[ble_client.Found], lan: list[lan_client.LanFound] | None = None) -> None:
     async def fake_scan(timeout: float):
         return found
 
+    async def fake_discover(timeout: float):
+        return lan or []
+
     monkeypatch.setattr(ble_client, "scan", fake_scan)
+    monkeypatch.setattr(lan_client, "discover", fake_discover)
 
 
 # ---- pure renderers --------------------------------------------------------
@@ -157,15 +170,25 @@ def test_render_status_fallback_name() -> None:
 
 
 def test_render_scan_empty() -> None:
-    assert cli.render_scan([]) == "no art-ac-strip devices found"
+    assert cli.render_scan([], []) == "no art-ac-strip devices found"
 
 
 def test_render_scan_with_and_without_status() -> None:
     out = cli.render_scan(
-        [ble_client.Found("art-ac-strip-aa", "AA:BB", 0x05), ble_client.Found("art-ac-strip-bb", "CC:DD", None)]
+        [
+            ble_client.Found("art-ac-strip-aa", "AA:BB", 0x05, False, "open", False),
+            ble_client.Found("art-ac-strip-bb", "CC:DD", None, False, "hmac", False),
+        ],
+        [],
     )
-    assert "art-ac-strip-aa  @AA:BB   2 on (0x05)" in out
-    assert "art-ac-strip-bb  @CC:DD   status not advertised" in out
+    assert "art-ac-strip-aa  ble   @AA:BB   open, 2 on (0x05)" in out
+    assert "art-ac-strip-bb  ble   @CC:DD   hmac, status not advertised" in out
+    assert "window open" not in out
+
+
+def test_render_scan_marks_open_window() -> None:
+    out = cli.render_scan([ble_client.Found("art-ac-strip-aa", "AA:BB", 0x01, True, "open", False)], [])
+    assert out == "art-ac-strip-aa  ble   @AA:BB   open, 1 on (0x01)   window open"
 
 
 def test_parse_mask_accepts_hex_and_decimal() -> None:
@@ -214,9 +237,6 @@ def test_no_subcommand_defaults_to_status(strip) -> None:
         (["all-on"], ("all_on",)),
         (["all-off"], ("all_off",)),
         (["mask", "0x07"], ("set_mask", 7)),
-        (["port-policy", "3", "last"], ("set_policy", 3, PortPowerOnPolicy.LAST)),
-        (["port-policy", "2", "system"], ("set_policy", 2, PortPowerOnPolicy.INHERIT)),
-        (["system-policy", "on"], ("set_system_policy", PortPowerOnPolicy.ON)),
         (["name", "Grow lights"], ("set_name", "Grow lights")),
         (["name", "--clear"], ("set_name", None)),
     ],
@@ -224,6 +244,22 @@ def test_no_subcommand_defaults_to_status(strip) -> None:
 def test_commands_dispatch(strip, argv, expected) -> None:
     assert cli.main(["-a", "AA", *argv]) == 0
     assert expected in strip.calls
+
+
+OFF, LAST, INHERIT, ON = PortPowerOnPolicy.OFF, PortPowerOnPolicy.LAST, PortPowerOnPolicy.INHERIT, PortPowerOnPolicy.ON
+
+
+@pytest.mark.parametrize(
+    "argv,expected",
+    [
+        (["port-policy", "3", "last"], proto.PowerOnPolicy([OFF, OFF, OFF, LAST, OFF, OFF], OFF)),
+        (["port-policy", "2", "inherit"], proto.PowerOnPolicy([OFF, OFF, INHERIT, OFF, OFF, OFF], OFF)),
+        (["system-policy", "on"], proto.PowerOnPolicy([OFF] * 6, ON)),
+    ],
+)
+def test_policy_commands_edit_one_field(strip, argv, expected) -> None:
+    assert cli.main(["-a", "AA", *argv]) == 0
+    assert strip.policy == expected
 
 
 @pytest.mark.parametrize(("name", "out", "err"), [("Grow lights", "Grow lights\n", ""), (None, "", "no name set\n")])
@@ -298,13 +334,13 @@ def test_connect_error_returns_1(monkeypatch, capsys) -> None:
 
 
 def test_scan_command(monkeypatch, capsys) -> None:
-    patch_scan(monkeypatch, [ble_client.Found("art-ac-strip-aa", "AA:BB", 0x01)])
+    patch_scan(monkeypatch, [ble_client.Found("art-ac-strip-aa", "AA:BB", 0x01, False, "open", False)])
     assert cli.main(["scan"]) == 0
     assert "art-ac-strip-aa" in capsys.readouterr().out
 
 
 def test_status_scans_and_picks_single(monkeypatch, strip) -> None:
-    patch_scan(monkeypatch, [ble_client.Found("art-ac-strip-x", "XX", None)])
+    patch_scan(monkeypatch, [ble_client.Found("art-ac-strip-x", "XX", None, False, "open", False)])
     assert cli.main([]) == 0
 
 
@@ -314,13 +350,25 @@ def test_no_devices_returns_2(monkeypatch) -> None:
 
 
 def test_multiple_devices_prompts(monkeypatch, strip) -> None:
-    patch_scan(monkeypatch, [ble_client.Found("a", "AA", None), ble_client.Found("b", "BB", None)])
+    patch_scan(
+        monkeypatch,
+        [
+            ble_client.Found("a", "AA", None, False, "open", False),
+            ble_client.Found("b", "BB", None, False, "open", False),
+        ],
+    )
     monkeypatch.setattr("builtins.input", lambda _: "1")
     assert cli.main([]) == 0
 
 
 def test_multiple_devices_invalid_pick_returns_2(monkeypatch) -> None:
-    patch_scan(monkeypatch, [ble_client.Found("a", "AA", None), ble_client.Found("b", "BB", None)])
+    patch_scan(
+        monkeypatch,
+        [
+            ble_client.Found("a", "AA", None, False, "open", False),
+            ble_client.Found("b", "BB", None, False, "open", False),
+        ],
+    )
     monkeypatch.setattr("builtins.input", lambda _: "nope")
     assert cli.main([]) == 2
 
@@ -461,6 +509,12 @@ def test_resolve_secret_falls_back_to_keystore(monkeypatch) -> None:
     assert cli._resolve_secret(_args(key=None), "AA") == b"\xcc" * 32
 
 
+def test_malformed_key_is_not_echoed(strip, capsys) -> None:
+    assert cli.main(["-a", "AA", "--key", "s3cr3t-not-hex", "status"]) == 1
+    err = capsys.readouterr().err
+    assert "key must be hex" in err and "s3cr3t" not in err
+
+
 def test_resolve_secret_none_when_unknown(monkeypatch) -> None:
     monkeypatch.delenv("ART_AC_STRIP_KEY", raising=False)
     monkeypatch.setattr(cli.keystore, "load", lambda _a: None)
@@ -468,12 +522,12 @@ def test_resolve_secret_none_when_unknown(monkeypatch) -> None:
 
 
 def test_enroll_writes_secret_and_saves(strip, monkeypatch) -> None:
-    saved = {}
-    monkeypatch.setattr(cli.keystore, "save", lambda addr, sec: saved.update(addr=addr, sec=sec))
+    saved: dict[str, bytes] = {}
+    monkeypatch.setattr(cli.keystore, "save", saved.__setitem__)
     key = "ab" * 32
     assert cli.main(["-a", "AA", "--key", key, "enroll"]) == 0
     assert ("enroll", bytes.fromhex(key)) in strip.calls
-    assert saved == {"addr": "AA", "sec": bytes.fromhex(key)}
+    assert saved == {"AA": bytes.fromhex(key), strip.serial: bytes.fromhex(key)}  # BLE and -H find it
 
 
 def test_enroll_generates_when_no_key(strip, monkeypatch) -> None:
@@ -502,3 +556,477 @@ def test_enroll_generic_failure_hints_button(strip, monkeypatch, capsys) -> None
     monkeypatch.setattr(cli.keystore, "save", lambda *a: None)
     assert cli.main(["-a", "AA", "enroll"]) == 1
     assert "hold the button" in capsys.readouterr().err
+
+
+LAN_STRIP = lan_client.LanFound("art-ac-strip-a1b2c3", "192.168.1.10:80", 6, "open", "1.2.3", None)
+CONNECTED = lan_client.WifiStatus("station", "connected", False, False, "home", "192.168.1.10", 0, -55, None)
+
+
+def test_scan_lists_lan_strips(monkeypatch, capsys) -> None:
+    patch_scan(monkeypatch, [], [LAN_STRIP])
+    assert cli.main(["scan"]) == 0
+    assert "art-ac-strip-a1b2c3  wifi  http://192.168.1.10:80   6 ports, open, 1.2.3" in capsys.readouterr().out
+
+
+def test_scan_survives_lan_discovery_failure(monkeypatch, capsys) -> None:
+    patch_scan(monkeypatch, [ble_client.Found("art-ac-strip-aa", "AA:BB", 0x01, False, "open", False)])
+
+    async def broken(timeout: float):
+        raise OSError("no interface")
+
+    monkeypatch.setattr(lan_client, "discover", broken)
+    assert cli.main(["scan"]) == 0
+    out, err = capsys.readouterr()
+    assert "art-ac-strip-aa" in out
+    assert "LAN discovery failed: no interface" in err
+
+
+def test_render_scan_lan_shows_the_name() -> None:
+    out = cli.render_scan([], [lan_client.LanFound("art-ac-strip-x", "10.0.0.2:80", 6, None, None, "Grow lights")])
+    assert out == "Grow lights (art-ac-strip-x)  wifi  http://10.0.0.2:80   6 ports"
+
+
+def test_render_scan_groups_a_strip_seen_both_ways() -> None:
+    out = cli.render_scan(
+        [ble_client.Found("art-ac-strip-x", "AA:BB", 0x01, False, "open", True)],
+        [lan_client.LanFound("art-ac-strip-x", "10.0.0.2:80", 6, "hmac", None, "Desk")],
+    )
+    assert out == (
+        "Desk (art-ac-strip-x)  ble   @AA:BB   open, has wifi, 1 on (0x01)\n"
+        "                       wifi  http://10.0.0.2:80   6 ports, hmac"
+    )
+
+
+def test_render_scan_lan_without_txt() -> None:
+    out = cli.render_scan([], [lan_client.LanFound("art-ac-strip-x", "10.0.0.2:80", None, None, None, None)])
+    assert out == "art-ac-strip-x  wifi  http://10.0.0.2:80"
+
+
+@pytest.mark.parametrize(
+    ("status", "expected"),
+    [
+        (CONNECTED, "station: connected to home  ip 192.168.1.10  -55 dBm"),
+        (
+            lan_client.WifiStatus("none", "joining", True, True, "home", None, 0, None, None),
+            "none: joining · home\nsetup network: up\nbutton window: open",
+        ),
+        (
+            lan_client.WifiStatus("none", "idle", True, False, None, None, 0, None, "auth_failed"),
+            "none: idle  last error: auth_failed\nsetup network: up",
+        ),
+        (
+            lan_client.WifiStatus("ap", "serving", False, False, "barn", "192.168.4.1", 2, None, None),
+            "ap: serving · barn  ip 192.168.4.1  2 joined",
+        ),
+    ],
+)
+def test_render_wifi(status, expected) -> None:
+    assert cli.render_wifi(status) == expected
+
+
+KEY = b"\xcc" * 32
+STRIP_ID = "art-ac-strip-a1b2c3"
+
+
+class WifiStrip:
+    """What `wifi` reads before changing anything: the strip's info and whether its window is open."""
+
+    def __init__(self, monkeypatch) -> None:
+        self.security = "open"
+        self.window = False
+        self.keys: dict[str, bytes] = {}
+        self.hosts: list[str] = []
+        monkeypatch.delenv("ART_AC_STRIP_KEY", raising=False)
+        monkeypatch.setattr(lan_client, "get_info", self._info)
+        monkeypatch.setattr(lan_client, "wifi_status", self._status)
+        monkeypatch.setattr(cli.keystore, "load", lambda device: self.keys.get(device))
+        monkeypatch.setattr(cli.keystore, "save", lambda device, secret: self.keys.__setitem__(device, secret))
+        monkeypatch.setattr(cli.keystore, "generate", lambda: b"\x11" * 32)
+
+    async def _info(self, host: str) -> lan_client.Info:
+        return lan_client.Info(1, 6, STRIP_ID, "1.2.3", self.security, None)
+
+    async def _status(self, host: str) -> lan_client.WifiStatus:
+        self.hosts.append(host)
+        return lan_client.WifiStatus("station", "connected", True, self.window, "home", "10.0.0.2", 0, -50, None)
+
+
+@pytest.fixture
+def wifi_strip(monkeypatch) -> WifiStrip:
+    return WifiStrip(monkeypatch)
+
+
+class Recorded:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    async def __call__(self, host: str, *args: str, signer=None, enroll=None) -> lan_client.WifiStatus:
+        self.calls.append({"host": host, "args": args, "signer": signer, "enroll": enroll})
+        return CONNECTED
+
+
+def test_wifi_set_prompts_for_password(monkeypatch, capsys, wifi_strip) -> None:
+    join = Recorded()
+    monkeypatch.setattr(lan_client, "wifi_station", join)
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: "hunter22")
+    assert cli.main(["wifi", "station", "home"]) == 0
+    assert join.calls == [{"host": lan_client.AP_HOST, "args": ("home", "hunter22"), "signer": None, "enroll": None}]
+    out = capsys.readouterr()
+    assert "hunter22" not in out.out
+    assert "`wifi status` shows when it has a lease" in out.err
+
+
+def test_wifi_set_open_network_skips_prompt(monkeypatch, wifi_strip) -> None:
+    join = Recorded()
+
+    def no_prompt(prompt: str) -> str:
+        raise AssertionError("prompted for an open network")
+
+    monkeypatch.setattr(lan_client, "wifi_station", join)
+    monkeypatch.setattr(cli.getpass, "getpass", no_prompt)
+    assert cli.main(["--host", "10.0.0.2", "wifi", "station", "cafe", "--open"]) == 0
+    assert join.calls[0]["args"] == ("cafe", "")
+
+
+def test_wifi_status_and_forget(monkeypatch, capsys, wifi_strip) -> None:
+    forget = Recorded()
+    monkeypatch.setattr(lan_client, "wifi_forget", forget)
+    assert cli.main(["--host", "10.0.0.2", "wifi", "status"]) == 0
+    assert wifi_strip.hosts == ["10.0.0.2"]
+    assert cli.main(["--host", "10.0.0.2", "wifi", "forget"]) == 0
+    assert forget.calls[0]["host"] == "10.0.0.2"
+    assert "station: connected to home" in capsys.readouterr().out
+
+
+def test_wifi_reports_strip_error(monkeypatch, capsys, wifi_strip) -> None:
+    async def refused(host: str, signer=None):
+        raise lan_client.LanError("storage_failed")
+
+    monkeypatch.setattr(lan_client, "wifi_forget", refused)
+    assert cli.main(["wifi", "forget"]) == 1
+    assert "error: storage_failed" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("argv", "prompted", "expected"),
+    [
+        (["wifi", "ap"], False, ("", "")),
+        (["wifi", "ap", "--ssid", "barn", "--password"], True, ("barn", "hunter22")),
+    ],
+)
+def test_wifi_ap(monkeypatch, capsys, wifi_strip, argv, prompted, expected) -> None:
+    ap = Recorded()
+    prompts: list[str] = []
+
+    def prompt(text: str) -> str:
+        prompts.append(text)
+        return "hunter22"
+
+    monkeypatch.setattr(lan_client, "wifi_ap", ap)
+    monkeypatch.setattr(cli.getpass, "getpass", prompt)
+    assert cli.main(argv) == 0
+    assert ap.calls[0]["args"] == expected
+    assert bool(prompts) == prompted
+
+
+@pytest.mark.parametrize(("known", "sent"), [(None, b"\x11" * 32), (KEY, KEY)])
+def test_wifi_in_the_window_enrolls_our_secret(monkeypatch, capsys, wifi_strip, known, sent) -> None:
+    wifi_strip.security, wifi_strip.window = "hmac", True
+    if known:
+        wifi_strip.keys[STRIP_ID] = known
+    ap = Recorded()
+    monkeypatch.setattr(lan_client, "wifi_ap", ap)
+    assert cli.main(["wifi", "ap"]) == 0
+    assert ap.calls[0]["enroll"] == sent and ap.calls[0]["signer"] is None
+    assert wifi_strip.keys[STRIP_ID] == sent
+    assert f"secret saved for {STRIP_ID}" in capsys.readouterr().err
+
+
+def test_wifi_keeps_a_new_secret_the_strip_may_have_taken(monkeypatch, capsys, wifi_strip) -> None:
+    wifi_strip.security, wifi_strip.window = "hmac", True
+    sent: list[bytes | None] = []
+
+    async def not_in_range(host: str, *args: str, signer=None, enroll=None) -> lan_client.WifiStatus:
+        sent.append(enroll)
+        raise lan_client.LanError("ssid_not_found")
+
+    monkeypatch.setattr(lan_client, "wifi_station", not_in_range)
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: "hunter22")
+    assert cli.main(["wifi", "station", "home"]) == 1
+    monkeypatch.setattr(cli.keystore, "generate", lambda: b"\x22" * 32)
+    assert cli.main(["wifi", "station", "home"]) == 1
+    assert sent == [b"\x11" * 32] * 2
+    assert wifi_strip.keys[STRIP_ID] == b"\x11" * 32
+
+
+def test_wifi_forget_in_the_window_enrolls_nothing(monkeypatch, wifi_strip) -> None:
+    wifi_strip.security, wifi_strip.window = "hmac", True
+    forget = Recorded()
+    monkeypatch.setattr(lan_client, "wifi_forget", forget)
+    assert cli.main(["wifi", "forget"]) == 0
+    assert forget.calls[0]["signer"] is None
+    assert wifi_strip.keys == {}
+
+
+def test_wifi_window_closed_hints_the_button(monkeypatch, capsys, wifi_strip) -> None:
+    async def closed(host: str, *args: str, signer=None, enroll=None) -> lan_client.WifiStatus:
+        raise lan_client.LanError("window_closed")
+
+    monkeypatch.setattr(lan_client, "wifi_ap", closed)
+    assert cli.main(["wifi", "ap"]) == 1
+    assert "hold the button" in capsys.readouterr().err
+
+
+def test_wifi_outside_the_window_signs(monkeypatch, wifi_strip) -> None:
+    wifi_strip.security = "hmac"
+    wifi_strip.keys[STRIP_ID] = KEY
+    forget = Recorded()
+    monkeypatch.setattr(lan_client, "wifi_forget", forget)
+    assert cli.main(["-H", "10.0.0.2", "wifi", "forget"]) == 0
+    assert isinstance(forget.calls[0]["signer"], lan_client.Signer)
+
+
+class FakeLan:
+    """Stands in for lan_client.LanStrip: records calls, serves a fixed state."""
+
+    def __init__(self) -> None:
+        self.info = lan_client.Info(1, 6, "art-ac-strip-a1b2c3", "1.2.3", "open", None)
+        self.port_count = 6
+        self.calls: list[tuple[str, object]] = []
+        self.secret: bytes | None = None
+        self.enroll_error: lan_client.LanError | None = None
+        self.disconnected = asyncio.Event()
+        self.link_error: Exception | None = None
+
+    def use_secret(self, secret: bytes | None) -> None:
+        self.secret = secret
+
+    async def enroll(self, secret: bytes) -> None:
+        if self.enroll_error:
+            raise self.enroll_error
+        self.calls.append(("enroll", secret))
+
+    async def read_serial(self) -> str:
+        return self.info.id
+
+    async def read_name(self) -> str | None:
+        return self.info.name
+
+    async def set_name(self, name: str | None) -> None:
+        self.calls.append(("set_name", name))
+
+    async def read_status(self) -> int:
+        return 0b1
+
+    async def read_policy(self):
+        return proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.LAST)
+
+    async def set_port(self, port: int, on: bool) -> None:
+        self.calls.append(("set_port", (port, on)))
+
+    async def write_policy(self, policy) -> None:
+        self.calls.append(("write_policy", policy))
+
+    async def ensure_controllable(self) -> None:
+        self.calls.append(("ensure_controllable", None))
+
+    async def update_firmware(self, path: str) -> None:
+        self.calls.append(("update_firmware", path))
+
+    async def subscribe_logs(self, callback) -> None:
+        callback("I (1) boot\n")
+        self.disconnected.set()  # the stream ends right after
+
+
+@pytest.fixture
+def fake_lan(monkeypatch, wifi_strip):
+    fake = FakeLan()
+    hosts: list[str] = []
+
+    @contextlib.asynccontextmanager
+    async def connect(host: str):
+        hosts.append(host)
+        yield fake
+
+    monkeypatch.setattr(lan_client, "connect", connect)
+    return fake, hosts
+
+
+def test_host_routes_control_over_lan(fake_lan, capsys) -> None:
+    fake, hosts = fake_lan
+    assert cli.main(["--host", "10.0.0.7", "on", "3"]) == 0
+    assert cli.main(["-H", "10.0.0.7", "system-policy", "on"]) == 0
+    assert hosts == ["10.0.0.7", "10.0.0.7"]
+    assert fake.calls == [("set_port", (3, True)), ("write_policy", proto.PowerOnPolicy([OFF] * 6, ON))]
+    out = capsys.readouterr().out
+    assert "art-ac-strip-a1b2c3" in out
+    assert "system policy: LAST" in out
+
+
+@pytest.mark.parametrize(("security", "used"), [("hmac", KEY), ("open", None)])
+def test_host_signs_with_the_saved_key_on_hmac_strips(fake_lan, wifi_strip, security, used) -> None:
+    fake, _ = fake_lan
+    fake.info = lan_client.Info(1, 6, STRIP_ID, "1.2.3", security, None)
+    wifi_strip.keys[STRIP_ID] = KEY
+    assert cli.main(["--host", "10.0.0.7", "on", "1"]) == 0
+    assert fake.secret == used
+
+
+def test_host_enroll_needs_an_hmac_strip(fake_lan, wifi_strip, capsys) -> None:
+    fake, _ = fake_lan
+    assert cli.main(["--host", "10.0.0.7", "enroll"]) == 1
+    assert "isn't in hmac mode" in capsys.readouterr().err
+    assert fake.calls == []
+    assert wifi_strip.keys == {}
+
+
+def test_host_enroll_saves_the_secret(fake_lan, wifi_strip, capsys) -> None:
+    fake, _ = fake_lan
+    fake.info = lan_client.Info(1, 6, STRIP_ID, "1.2.3", "hmac", None)
+    assert cli.main(["--host", "10.0.0.7", "enroll"]) == 0
+    assert fake.calls == [("enroll", b"\x11" * 32)]
+    assert wifi_strip.keys[STRIP_ID] == b"\x11" * 32
+
+
+@pytest.mark.parametrize(("code", "hint"), [("window_closed", "hold the button"), ("table_full", "factory-reset")])
+def test_host_enroll_refused(fake_lan, wifi_strip, capsys, code, hint) -> None:
+    fake, _ = fake_lan
+    fake.info = lan_client.Info(1, 6, STRIP_ID, "1.2.3", "hmac", None)
+    fake.enroll_error = lan_client.LanError(code)
+    assert cli.main(["--host", "10.0.0.7", "enroll"]) == 1
+    assert hint in capsys.readouterr().err
+    assert STRIP_ID not in wifi_strip.keys
+
+
+def test_host_version(fake_lan, capsys) -> None:
+    assert cli.main(["--host", "10.0.0.7", "version"]) == 0
+    assert capsys.readouterr().out.strip() == "1.2.3"
+
+
+def test_host_ota(fake_lan, capsys, tmp_path) -> None:
+    fake, _ = fake_lan
+    image = tmp_path / "fw.bin"
+    image.write_bytes(b"\0" * 4096)
+    assert cli.main(["--host", "10.0.0.7", "ota", str(image)]) == 0
+    assert fake.calls == [("update_firmware", str(image))]
+    assert "rebooting" in capsys.readouterr().err
+
+
+def test_host_ota_checks_the_file_first(fake_lan, capsys) -> None:
+    _, hosts = fake_lan
+    assert cli.main(["--host", "10.0.0.7", "ota", "/nonexistent/fw.bin"]) == 1
+    assert hosts == []
+
+
+def test_host_streams_logs(fake_lan, capsys) -> None:
+    assert cli.main(["--host", "10.0.0.7", "logs"]) == 0
+    out = capsys.readouterr()
+    assert out.out == "I (1) boot\n"
+    assert "stream closed" in out.err
+
+
+def test_host_refuses_ble_only_commands(fake_lan, capsys) -> None:
+    _, hosts = fake_lan
+    assert cli.main(["--host", "10.0.0.7", "hold"]) == 2
+    assert hosts == []
+    assert "BLE only" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("error", "shown"),
+    [
+        (lan_client.LanError("setup_network", "control is off on the setup network"), "setup_network"),
+        (lan_client.LanError(lan_client.BAD_SIGNATURE), "refused the key — `enroll` (with -H for the LAN)"),
+    ],
+)
+def test_host_reports_strip_errors(monkeypatch, capsys, error, shown) -> None:
+    @contextlib.asynccontextmanager
+    async def connect(host: str):
+        raise error
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(lan_client, "connect", connect)
+    assert cli.main(["--host", "192.168.4.1", "status"]) == 1
+    assert shown in capsys.readouterr().err
+
+
+def test_host_ui_checks_control_first(fake_lan, monkeypatch) -> None:
+    fake, _ = fake_lan
+    ran: list[object] = []
+
+    async def run(strip) -> None:
+        ran.append(strip)
+
+    monkeypatch.setattr(tui, "run", run)
+    assert cli.main(["--host", "10.0.0.7", "ui"]) == 0
+    assert fake.calls == [("ensure_controllable", None)]
+    assert ran == [fake]
+
+
+def test_host_names_the_strip(fake_lan, capsys) -> None:
+    fake, _ = fake_lan
+    assert cli.main(["--host", "10.0.0.7", "name", "Grow lights"]) == 0
+    assert cli.main(["--host", "10.0.0.7", "name", "--clear"]) == 0
+    assert fake.calls == [("set_name", "Grow lights"), ("set_name", None)]
+    fake.info = lan_client.Info(1, 6, STRIP_ID, "1.2.3", "open", "Grow lights")
+    capsys.readouterr()
+    assert cli.main(["--host", "10.0.0.7", "name"]) == 0
+    assert capsys.readouterr().out == "Grow lights\n"
+
+
+JOINING = proto.WifiLink("station", "joining", None, None)
+
+
+def test_ble_wifi_status(strip, capsys) -> None:
+    strip.wifi_links = [proto.WifiLink("station", "connected", None, "192.168.1.208")]
+    assert cli.main(["-a", "AA", "wifi", "status"]) == 0
+    assert capsys.readouterr().out == "station: connected  ip 192.168.1.208\n"
+
+
+@pytest.mark.parametrize(
+    ("links", "rc", "out", "err"),
+    [
+        (
+            [JOINING, proto.WifiLink("station", "connected", None, "10.0.0.7")],
+            0,
+            "connected  ip 10.0.0.7",
+            "reach it with -H 10.0.0.7",
+        ),
+        (
+            [JOINING, proto.WifiLink("none", "idle", "auth_failed", None)],
+            1,
+            "last error: auth_failed",
+            "kept its old setting",
+        ),
+        ([JOINING], 1, "station: joining", "still joining"),
+    ],
+)
+def test_ble_wifi_station_waits_for_the_join(monkeypatch, strip, capsys, links, rc, out, err) -> None:
+    monkeypatch.setattr(cli, "_WIFI_POLL_SEC", 0)
+    monkeypatch.setattr(cli, "_WIFI_JOIN_TIMEOUT_SEC", 0.05)
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: "hunter22")
+    strip.wifi_links = links
+    assert cli.main(["-a", "AA", "wifi", "station", "home"]) == rc
+    assert ("join_wifi", "home", "hunter22") in strip.calls
+    shown = capsys.readouterr()
+    assert out in shown.out
+    assert err in shown.err
+
+
+def test_ble_wifi_open_network_skips_the_prompt(strip) -> None:
+    strip.wifi_links = [proto.WifiLink("station", "connected", None, "10.0.0.7")]
+    assert cli.main(["-a", "AA", "wifi", "station", "cafe", "--open"]) == 0
+    assert ("join_wifi", "cafe", "") in strip.calls
+
+
+@pytest.mark.parametrize("argv", [["wifi", "ap"], ["wifi", "forget"]])
+def test_ble_wifi_leaves_ap_and_forget_to_the_lan(strip, capsys, argv) -> None:
+    assert cli.main(["-a", "AA", *argv]) == 1
+    assert "LAN only" in capsys.readouterr().err
+    assert strip.calls == []
+
+
+def test_ble_wifi_on_a_strip_without_it(strip, capsys) -> None:
+    strip.wifi_unsupported = True
+    assert cli.main(["-a", "AA", "wifi", "status"]) == 1
+    assert "doesn't take Wi-Fi over BLE" in capsys.readouterr().err

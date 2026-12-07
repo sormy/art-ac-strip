@@ -36,6 +36,11 @@ _NAME_REFUSALS = {
     int(BleakGATTProtocolErrorCode.UNLIKELY_ERROR): "the strip couldn't save the name",
 }
 
+ATT_DEFAULT_MTU = 23
+ATT_WRITE_HEADER = 3  # opcode + handle
+OTA_CHUNK_MIN = 20  # the default MTU's payload: a write that always fits
+REBOOT_DROP_TIMEOUT_S = 10.0
+
 _CONTROL_REFUSED = (
     "control refused — this client isn't paired with the strip. "
     "Put it in pairing mode (hold the button) and pair again."
@@ -62,9 +67,12 @@ class Found:
     name: str
     address: str
     status_mask: int | None  # from the advert; None when not advertised
+    window_open: bool
+    security: str  # bonded | hmac | open, per the advert
+    wifi: bool  # a Wi-Fi build, per the advert
 
 
-async def scan(timeout: float = 5.0) -> list[Found]:
+async def scan(timeout: float = proto.SCAN_TIMEOUT_S) -> list[Found]:
     """Discover `art-ac-strip-*` peers and their advertised status byte."""
     results = await BleakScanner.discover(timeout=timeout, return_adv=True)
     found: list[Found] = []
@@ -72,7 +80,17 @@ async def scan(timeout: float = 5.0) -> list[Found]:
         name = adv.local_name or device.name or ""
         if not name.startswith(proto.ADV_NAME_PREFIX):
             continue
-        found.append(Found(name, device.address, proto.decode_adv_status(adv.manufacturer_data)))
+        mfg = adv.manufacturer_data
+        found.append(
+            Found(
+                name,
+                device.address,
+                proto.decode_adv_status(mfg),
+                proto.decode_adv_window_open(mfg),
+                proto.decode_adv_security(mfg),
+                proto.decode_adv_wifi(mfg),
+            )
+        )
     return sorted(found, key=lambda f: f.address)
 
 
@@ -89,6 +107,7 @@ class StripClient:
     ) -> None:
         self._c = client
         self.disconnected = disconnected  # set when the peripheral drops the link
+        self.link_error: Exception | None = None  # a BLE link only ever drops
         self._secret = secret  # set → sign control writes (open+hmac-cmd); None → write bare
         self._counter = counter  # next counter to sign with (read from the strip at connect)
         self.port_count = port_count  # outlets, from the `info` char at connect — sizes the wire codecs
@@ -100,6 +119,37 @@ class StripClient:
     async def read_serial(self) -> str:
         raw = await self._c.read_gatt_char(proto.CHR_DIS_SERIAL)
         return bytes(raw).decode("utf-8", errors="replace")
+
+    async def read_name(self) -> str | None:
+        """None while unset; NameUnsupported on firmware without the characteristic."""
+        if self._c.services.get_characteristic(proto.CHR_NAME) is None:
+            raise proto.NameUnsupported
+        return proto.decode_name(bytes(await self._c.read_gatt_char(proto.CHR_NAME)))
+
+    async def set_name(self, name: str | None) -> None:
+        """Name the strip; None clears it. Invalid text raises ValueError before anything is sent."""
+        payload = proto.encode_name(name)
+        try:
+            await self._write_cmd(proto.CHR_NAME, payload)
+        except BleakGATTProtocolError as e:
+            refusal = _NAME_REFUSALS.get(e.args[0]) if e.args else None
+            if refusal is None:
+                raise
+            raise NameRefused(refusal) from e
+
+    def _check_wifi_setup(self) -> None:
+        if self._c.services.get_characteristic(proto.CHR_WIFI) is None:
+            raise proto.WifiSetupUnsupported
+
+    async def read_wifi(self) -> proto.WifiLink:
+        self._check_wifi_setup()
+        return proto.decode_wifi_link(bytes(await self._c.read_gatt_char(proto.CHR_WIFI)))
+
+    async def join_wifi(self, ssid: str, psk: str) -> None:
+        """Hand the strip a network to join; read_wifi tells how it went. Bad lengths raise before sending."""
+        payload = proto.encode_wifi_join(ssid, psk)
+        self._check_wifi_setup()
+        await self._write_cmd(proto.CHR_WIFI, payload)
 
     async def read_version(self) -> str:
         raw = await self._c.read_gatt_char(proto.CHR_FW_REVISION)
@@ -118,7 +168,7 @@ class StripClient:
         await self._write_cmd(proto.CHR_OTA_CTRL, proto.encode_ota_begin(total))
         # Leave room for the signed envelope (counter + tag) within the MTU when open+hmac-cmd.
         overhead = (proto.COUNTER_LEN + proto.AUTH_TAG_LEN) if self._secret is not None else 0
-        chunk = max(20, (self._c.mtu_size or 23) - 3 - overhead)
+        chunk = max(OTA_CHUNK_MIN, (self._c.mtu_size or ATT_DEFAULT_MTU) - ATT_WRITE_HEADER - overhead)
         sent = 0
         for off in range(0, total, chunk):
             piece = image[off : off + chunk]
@@ -136,7 +186,7 @@ class StripClient:
             await self._write_cmd(proto.CHR_OTA_CTRL, proto.encode_ota_reboot())
         # Confirm the link actually dropped — proof it rebooted rather than just staging the image.
         with contextlib.suppress(Exception):
-            await asyncio.wait_for(self.disconnected.wait(), timeout=10.0)
+            await asyncio.wait_for(self.disconnected.wait(), timeout=REBOOT_DROP_TIMEOUT_S)
         return self.disconnected.is_set()
 
     async def _raw_write(self, char: str, data: bytes) -> None:
@@ -210,38 +260,8 @@ class StripClient:
     async def all_off(self) -> None:
         await self._write_ports(proto.encode_all_off())
 
-    async def read_name(self) -> str | None:
-        """None while unset; NameUnsupported on firmware without the characteristic."""
-        if self._c.services.get_characteristic(proto.CHR_NAME) is None:
-            raise proto.NameUnsupported
-        return proto.decode_name(bytes(await self._c.read_gatt_char(proto.CHR_NAME)))
-
-    async def set_name(self, name: str | None) -> None:
-        """Name the strip; None clears it. Invalid text raises ValueError before anything is sent."""
-        payload = proto.encode_name(name)
-        try:
-            await self._write_cmd(proto.CHR_NAME, payload)
-        except BleakGATTProtocolError as e:
-            refusal = _NAME_REFUSALS.get(e.args[0]) if e.args else None
-            if refusal is None:
-                raise
-            raise NameRefused(refusal) from e
-
     async def write_policy(self, policy: proto.PowerOnPolicy) -> None:
         await self._write_cmd(proto.CHR_POLICY, proto.encode_policy(policy))
-
-    async def set_policy(self, port: int, value: proto.PortPowerOnPolicy) -> None:
-        """Read-modify-write one port's power-on policy (the characteristic is the whole array)."""
-        proto.check_port(port, self.port_count)
-        policy = await self.read_policy()
-        policy.per_port[port] = value
-        await self.write_policy(policy)
-
-    async def set_system_policy(self, value: proto.PortPowerOnPolicy) -> None:
-        """Read-modify-write the system policy that INHERIT ports follow."""
-        policy = await self.read_policy()
-        policy.system = value
-        await self.write_policy(policy)
 
     async def enroll(self, secret: bytes) -> None:
         """Hand the strip a secret to remember — only sticks while its window is open."""

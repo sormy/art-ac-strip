@@ -19,7 +19,16 @@ static void test_equal_ct(void) {
     TT_ASSERT(bytes_equal_ct(a, c, 0));
 }
 
+static void test_from_hex(void) {
+    uint8_t out[3];
+    TT_ASSERT(bytes_from_hex("0aFf10", out, sizeof out));
+    TT_ASSERT(out[0] == 0x0A && out[1] == 0xFF && out[2] == 0x10);
+    const char *bad[] = { "0aff1", "0aff100", "0aff1g", " aff10", "" };   // short, long, non-hex, space, empty
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) TT_ASSERT(!bytes_from_hex(bad[i], out, sizeof out));
+}
+
 TT_MAIN(
     TT_RUN(test_little_endian_round_trip);
     TT_RUN(test_equal_ct);
+    TT_RUN(test_from_hex);
 )

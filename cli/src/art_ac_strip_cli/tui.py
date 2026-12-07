@@ -13,8 +13,9 @@ import termios
 import tty
 from enum import Enum, auto
 
-from . import ble_client, protocol as proto
+from . import protocol as proto
 from .protocol import PortPowerOnPolicy
+from .strip import Strip
 
 
 class Action(Enum):
@@ -52,12 +53,6 @@ _KEYS = {
     b"\x03": Action.QUIT,
 }
 
-_POLICY_LABEL = {
-    PortPowerOnPolicy.OFF: "off",
-    PortPowerOnPolicy.ON: "on",
-    PortPowerOnPolicy.LAST: "last",
-    PortPowerOnPolicy.INHERIT: "system",
-}
 
 # A port cycles through all four policies; the system policy can't itself be INHERIT.
 _PORT_POLICY_CYCLE = (PortPowerOnPolicy.OFF, PortPowerOnPolicy.ON, PortPowerOnPolicy.LAST, PortPowerOnPolicy.INHERIT)
@@ -82,8 +77,8 @@ def next_system_policy(current: PortPowerOnPolicy) -> PortPowerOnPolicy:
 
 def _port_policy_label(policy: PortPowerOnPolicy, system: PortPowerOnPolicy) -> str:
     if policy is PortPowerOnPolicy.INHERIT:
-        return f"system → {_POLICY_LABEL[system]}"  # follows the system policy
-    return _POLICY_LABEL[policy]
+        return f"inherit → {system.name.lower()}"  # follows the system policy
+    return policy.name.lower()
 
 
 def render(serial: str, mask: int, policy: proto.PowerOnPolicy, selected: int, port_count: int) -> str:
@@ -97,13 +92,13 @@ def render(serial: str, mask: int, policy: proto.PowerOnPolicy, selected: int, p
             f"{serial or 'art-ac-strip'}   {sum(states)}/{port_count} on",
             "".join(cells),
             f"port {selected} power-on: {_port_policy_label(policy.per_port[selected], policy.system)}"
-            f"   (system policy: {_POLICY_LABEL[policy.system]})",
+            f"   (system policy: {policy.system.name.lower()})",
             "←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  q quit",
         ]
     )
 
 
-async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
+async def run(strip: Strip) -> None:  # pragma: no cover
     if not sys.stdin.isatty():
         raise RuntimeError("interactive mode needs a terminal")
 
@@ -193,4 +188,4 @@ async def run(strip: ble_client.StripClient) -> None:  # pragma: no cover
     if failure:
         raise failure[0]
     if strip.disconnected.is_set() and not quit_evt.is_set():
-        raise ConnectionError("connection lost")
+        raise ConnectionError(f"connection lost: {strip.link_error}" if strip.link_error else "connection lost")

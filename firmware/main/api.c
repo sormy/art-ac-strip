@@ -15,7 +15,7 @@ static const char *TAG = "api";
 
 static api_subscriber_t s_subscribers[API_MAX_SUBSCRIBERS];
 static size_t           s_subscriber_count;
-static SemaphoreHandle_t s_rename;   // orders whole renames (NVS, RAM, announce); guards no state
+static SemaphoreHandle_t s_rename;   // keeps NVS and RAM agreeing when renames race
 
 static void publish(const api_event_t *event) {
     for (size_t i = 0; i < s_subscriber_count; i++) s_subscribers[i](event);
@@ -66,12 +66,12 @@ api_err_t api_name_set(const char *name, size_t len) {
     z[len] = '\0';
     xSemaphoreTake(s_rename, portMAX_DELAY);
     bool saved = config_set_name(z) == ESP_OK;
-    if (saved) publish(&(api_event_t){ .kind = API_EVENT_NAME });
     xSemaphoreGive(s_rename);
     if (!saved) {
         ESP_LOGE(TAG, "name persist failed");
         return API_ERR_STORAGE;
     }
+    publish(&(api_event_t){ .kind = API_EVENT_NAME });   // subscribers read the name, so a racing rename can't go stale
     ESP_LOGI(TAG, "name %s", len ? "set" : "cleared");
     return API_OK;
 }

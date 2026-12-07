@@ -91,7 +91,7 @@ def test_render_inherit_port_shows_resolved_policy() -> None:
         0,
         6,
     )
-    assert "port 0 power-on: system → on" in out  # INHERIT resolves through the system policy
+    assert "port 0 power-on: inherit → on" in out  # INHERIT resolves through the system policy
 
 
 def test_render_shows_system_policy() -> None:

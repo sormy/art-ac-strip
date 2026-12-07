@@ -1,0 +1,4 @@
+# Wi-Fi only: REST over the LAN, no Bluetooth.
+# Usage: make release flash EXTRA_SDKCFG=sdkconfig.wifi BUILD_DIR=.build/wifi
+CONFIG_APP_TRANSPORT_WIFI=y
+CONFIG_BT_ENABLED=n

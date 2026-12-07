@@ -16,7 +16,7 @@ from tests.helpers import setup_integration
 OUTLET1 = "select.art_ac_strip_f4e5a2_outlet_1_power_on"
 SYSTEM = "select.art_ac_strip_f4e5a2_system_power_on"
 
-# system policy On; per-port = Off, On, Last state, System, System, System → packed [1, 0xE4, 0x0F]
+# system policy On; per-port = Off, On, Last state, Inherit, Inherit, Inherit → packed [1, 0xE4, 0x0F]
 POLICY = bytes([1, 0xE4, 0x0F])
 
 
@@ -32,11 +32,11 @@ async def test_select_outlet_option_writes(hass: HomeAssistant, mock_ble) -> Non
     await hass.services.async_call(
         SELECT_DOMAIN,
         SERVICE_SELECT_OPTION,
-        {ATTR_ENTITY_ID: OUTLET1, ATTR_OPTION: "System"},
+        {ATTR_ENTITY_ID: OUTLET1, ATTR_OPTION: "Inherit"},
         blocking=True,
     )
-    assert (CHR_POLICY, bytes([1, 0xE7, 0x0F])) in mock_ble.written  # port 0 → System (wire 3)
-    assert hass.states.get(OUTLET1).state == "System"
+    assert (CHR_POLICY, bytes([1, 0xE7, 0x0F])) in mock_ble.written  # port 0 → Inherit (wire 3)
+    assert hass.states.get(OUTLET1).state == "Inherit"
 
 
 async def test_select_system_option_writes(hass: HomeAssistant, mock_ble) -> None:

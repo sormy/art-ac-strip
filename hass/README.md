@@ -5,9 +5,11 @@
 > firmware, the BLE protocol, the CLI, wiring, and the security model. This HACS repo is a **generated
 > mirror** of the project's `hass/` folder — open issues and PRs in the main repo.
 
-Exposes the six outlets of an art-ac-strip as Home Assistant **switch** entities over BLE.
+Exposes the six outlets of an art-ac-strip as Home Assistant **switch** entities over BLE, or over
+Wi-Fi for strips built with it.
 
-- Auto-discovered by name (`art-ac-strip-*`).
+- Auto-discovered on the LAN over zeroconf, or — a strip built without Wi-Fi — over BLE by name
+  (`art-ac-strip-*`).
 - Added under the strip's own name when it has one, else its id. The name is read once at setup:
   renaming the strip later doesn't rename the device in HA — rename it there.
 - State comes from the advertised status byte — no connection is needed to read it. Control opens a
@@ -46,7 +48,7 @@ If you add the integration without the key (or with a stale one), control fails 
 > skip this section.)
 
 Adding a `bonded` strip shows a **Bond** dialog. Hold the strip's button ~2 s (LED breathes, opens
-the 60 s pairing window) and submit; the integration registers a Just-Works agent on the host's
+the 30 s pairing window) and submit; the integration registers a Just-Works agent on the host's
 BlueZ and pairs. If the host already holds the bond (e.g. a re-add), setup skips straight to adding
 — no pairing screen. Bonds persist across reboots; a factory reset wipes the strip's bonds.
 
@@ -78,7 +80,7 @@ Fallback if HA can't pair on your host — bond over SSH (needs key-auth SSH and
 
 ```sh
 make bond              # uses HOST=root@homeassistant; auto-detects the strip
-# make bond MAC=40:4C:CA:F4:E5:A2   # if auto-detect can't find it
+# make bond MAC=AA:BB:CC:DD:EE:FF   # if auto-detect can't find it
 ```
 
 ### Private status (optional)
@@ -93,12 +95,29 @@ here):
 CONFIG_APP_ADV_STATUS_BYTE=n
 ```
 
-This integration still tracks state with the advert off — it **subscribes** to `CHR_PORTS` notify
-over the connection instead of reading from the advert, so switches refresh on every change (the
-strip pushes the current value on subscribe, then each change after). The CLI is the same:
-`subscribe` streams the live notifications. No advert, no leak. (Default is on — fast, no connection
-needed; turn it off only when you want the privacy. Notify, not a read: a read of an encrypted char
-on an unbonded link wedges BlueZ, so the integration never reads — it subscribes.)
+This integration still tracks state with the advert off: over the connection it reads `CHR_PORTS`, then
+subscribes to its notify, so switches refresh on every change — no advert, no leak. The CLI's `ui` does
+the same. With the advert on, HA still subscribes while it holds a link after a command: BlueZ reports
+no adverts from a peer it's connected to. (Default is on — fast, no connection needed; turn it off only
+when you want the privacy.)
+
+## Over Wi-Fi
+
+A strip with Wi-Fi on your network
+([LAN.md](https://github.com/sormy/art-ac-strip/blob/main/docs/LAN.md)) is discovered over zeroconf:
+confirm, and it's added. State follows the strip's event stream; while the strip is unreachable its
+entities are `unavailable`, and the integration reconnects on its own. A new DHCP address is picked
+up from the next announcement.
+
+A strip with Wi-Fi is added over the LAN only: its advert says it has Wi-Fi, so HA doesn't offer it
+over Bluetooth — join it to Wi-Fi with the CLI (`art-ac-strip wifi`) and it's discovered there. An
+entry added over BLE before keeps working; delete it to have the strip found on the LAN.
+
+A strip with LAN `hmac` asks for a key at setup: hold its button until the LED breathes and submit
+blank to enroll a new one, or paste a key enrolled with the CLI. After a factory reset, set up its
+Wi-Fi again ([LAN.md](https://github.com/sormy/art-ac-strip/blob/main/docs/LAN.md#setting-it-up)),
+then Reconfigure to enroll a new key; Reconfigure also enrolls one on a strip reflashed to `hmac`. A
+refused key opens a re-authenticate dialog that enrolls a new one the same way. On an `open` strip anyone on the network can switch the outlets.
 
 ## Install (manual)
 
@@ -189,11 +208,12 @@ logger:
 What you'll see (all `debug`, except failures which are `warning`):
 
 - **Setup** — `detected mode <m>`, `already bonded, skipping pairing`, `bonded`, `key enrolled`,
-  `reconfigure detected mode …` / `re-bonded` / `re-enrolled key`.
+  `reconfigure detected mode …` / `re-bonded` / `re-enrolled key`. A host bond left from an earlier
+  flash or a reset is dropped: `clearing the stale host bond` / `the host's bond doesn't open the strip`.
 - **Runtime** — `connecting` → `connected [open+hmac-cmd signing | open+hmac-cmd (no key) | open/bonded]`,
   `writing ports …`, `disconnected`, `op timed out (n/3)`.
-- **Background state** — `power-on defaults loaded` (selects populate, logged once), and
-  `status poll failing (no advert)` (logged once per outage, not every tick).
+- **Background state** — `power-on policy loaded` (selects populate, logged once), and
+  `status subscribe failing` (logged once per outage, not every tick).
 
 Watch it over SSH:
 
@@ -220,13 +240,12 @@ Common failures:
 ## Entities
 
 - **Switch** `Outlet 1`…`Outlet N` — one per relay. `unavailable` until the first status advert
-  arrives; changes from the button or another client show up too.
+  (over Wi-Fi, the first event) arrives; changes from the button or another client show up too.
 - **Select** `Outlet N power-on` — per-outlet power-on policy: _Off / On / Last state / Inherit_
   (Inherit follows the system default).
-- **Select** `System power-on default` — _Off / On / Last state_; the policy that "Inherit" outlets
-  follow.
+- **Select** `System power-on` — _Off / On / Last state_; the policy that "Inherit" outlets follow.
 
-The outlet count is read from the strip (its `info` characteristic) once during setup and remembered
-on the config entry — no rebuild per strip, whatever the count. Select values are read from the
-`defaults` characteristic on first connect; power-on policy changes take effect on the next
-power-up, not immediately.
+The outlet count is read from the strip (`info`, or `GET /v1/info`) once during setup and remembered
+on the config entry — no rebuild per strip, whatever the count. Select values come from
+`power_on_policy` on first connect (over Wi-Fi, the first `policy` event); power-on policy changes
+take effect on the next power-up, not immediately.

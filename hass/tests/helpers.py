@@ -19,7 +19,6 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 ADDRESS = "40:4C:CA:F4:E5:A2"
 NAME = f"{const.NAME_PREFIX}f4e5a2"
-SLUG = "art_ac_strip_f4e5a2"  # device name slugified, prefixes every entity_id
 
 
 def ble_device(address: str = ADDRESS, name: str = NAME) -> BLEDevice:
@@ -27,10 +26,20 @@ def ble_device(address: str = ADDRESS, name: str = NAME) -> BLEDevice:
 
 
 def service_info(
-    address: str = ADDRESS, name: str = NAME, mask: int | None = None, bonding: bool = False
+    address: str = ADDRESS,
+    name: str = NAME,
+    mask: int | None = None,
+    bonding: bool = False,
+    hmac: bool = False,
+    wifi: bool = False,
 ) -> BluetoothServiceInfoBleak:
-    # mfg payload: byte 0 = security mode (1 = bonding), bytes 1-2 = 16-bit LE status (omitted if no mask)
-    payload = bytes([int(bonding)]) if mask is None else bytes([int(bonding), mask & 0xFF, (mask >> 8) & 0xFF])
+    # mfg payload: byte 0 = settings (security mode bits), bytes 1-2 = 16-bit LE status (omitted if no mask)
+    settings = (
+        (const.ADV_SETTINGS_BONDED if bonding else 0)
+        | (const.ADV_SETTINGS_HMAC if hmac else 0)
+        | (const.ADV_SETTINGS_WIFI if wifi else 0)
+    )
+    payload = bytes([settings]) if mask is None else bytes([settings, mask & 0xFF, (mask >> 8) & 0xFF])
     mfr = {const.ADV_COMPANY_ID: payload}
     adv = AdvertisementData(
         local_name=name,

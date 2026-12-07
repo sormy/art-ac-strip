@@ -6,7 +6,9 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
+    "aiohttp>=3.9",
     "bleak>=0.22",
+    "zeroconf>=0.132",
 ]
 
 [project.scripts]

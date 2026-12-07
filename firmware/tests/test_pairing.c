@@ -27,6 +27,20 @@ static void reset(void) {
     TT_ASSERT_EQ(pairing_init(), ESP_OK);
 }
 
+static void test_one_credential_per_window(void) {
+    reset();
+    TT_ASSERT(!pairing_claim());    // closed
+    pairing_open();
+    TT_ASSERT(pairing_claim());
+    TT_ASSERT(!pairing_claim());    // one per window
+    TT_ASSERT(pairing_is_open());   // claimed, yet still open (a Wi-Fi join finishing)
+    pairing_unclaim();              // the enroll failed
+    TT_ASSERT(pairing_claim());
+    pairing_close("test");
+    pairing_open();
+    TT_ASSERT(pairing_claim());     // a new window admits again
+}
+
 static void test_starts_closed(void) {
     reset();
     TT_ASSERT(!pairing_is_open());
@@ -104,6 +118,7 @@ static void test_init_drops_observers(void) {
 }
 
 TT_MAIN({
+    TT_RUN(test_one_credential_per_window);
     TT_RUN(test_starts_closed);
     TT_RUN(test_open_breathes_and_arms_timeout);
     TT_RUN(test_timeout_closes);

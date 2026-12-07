@@ -7,7 +7,9 @@
 
 #include "api.h"
 #include "auth.h"
+#if CONFIG_APP_HAS_BLE
 #include "ble.h"
+#endif
 #include "button.h"
 #include "button_sm.h"
 #include "config.h"
@@ -20,6 +22,10 @@
 #include "pm.h"
 #include "ports.h"
 #include "relay.h"
+#if CONFIG_APP_HAS_WIFI
+#include "rest.h"
+#include "wifi.h"
+#endif
 
 static const char *TAG = "app";
 
@@ -31,6 +37,16 @@ static void nvs_bootstrap(void) {
     }
     ESP_ERROR_CHECK(err);
 }
+
+#if CONFIG_APP_HAS_WIFI
+static void announce_name(const api_event_t *event) {
+    if (event->kind != API_EVENT_NAME) return;
+    char name[API_NAME_MAX + 1];
+    api_name_get(name);
+    esp_err_t err = wifi_set_name(name);
+    if (err != ESP_OK) ESP_LOGE(TAG, "mdns name update failed: %s", esp_err_to_name(err));
+}
+#endif
 
 static void on_button_gesture(button_gesture_t gesture) {
     switch (gesture) {
@@ -64,8 +80,16 @@ static void on_button_gesture(button_gesture_t gesture) {
     }
 }
 
+#if CONFIG_APP_HAS_WIFI
+static const char *const HTTPD_TAGS[] = { "httpd", "httpd_uri", "httpd_txrx", "httpd_sess", "httpd_parse" };
+#endif
+
 void app_main(void) {
     esp_log_level_set("nvs", ESP_LOG_INFO);   // ESP-IDF nvs_flash; NIMBLE_NVS stays on to watch bond-store churn
+#if CONFIG_APP_HAS_WIFI
+    for (size_t i = 0; i < sizeof HTTPD_TAGS / sizeof HTTPD_TAGS[0]; i++)
+        esp_log_level_set(HTTPD_TAGS[i], ESP_LOG_INFO);   // per-request internals would flush the boot backlog
+#endif
     // ledc's duty_config spam is ESP_EARLY_LOGD (skips this runtime filter); it's muted at compile time in
     // main/CMakeLists.txt instead.
 #if CONFIG_APP_DEBUG_LOGS
@@ -81,8 +105,8 @@ void app_main(void) {
     ESP_LOGI(TAG, "boot");
 
     ESP_ERROR_CHECK(config_init());
-#if CONFIG_APP_BLE_HMAC_AUTH
-    ESP_ERROR_CHECK(auth_init());    // load enrolled secrets before BLE comes up
+#if CONFIG_APP_AUTH
+    ESP_ERROR_CHECK(auth_init());    // load enrolled secrets before any transport comes up
 #endif
     ESP_ERROR_CHECK(ports_init());   // resolve power-on policy / last state, then drive relays to it
     ESP_ERROR_CHECK(api_init());     // transports subscribe to its events
@@ -93,8 +117,18 @@ void app_main(void) {
 
     ESP_ERROR_CHECK(ota_init());     // confirm a pending image; cache version for the BLE char
     ESP_ERROR_CHECK(device_id_init());
+    bool firmware_changed = config_firmware_changed();
+#if CONFIG_APP_HAS_BLE
     ESP_ERROR_CHECK(ble_init(device_id_get()));
-    if (config_firmware_changed()) ble_announce_gatt_change();   // firmware updated → re-discover GATT
+    if (firmware_changed) ble_announce_gatt_change();   // firmware updated → re-discover GATT
+#endif
+    (void)firmware_changed;
+#if CONFIG_APP_HAS_WIFI
+    ESP_ERROR_CHECK(wifi_init(device_id_get()));
+    ESP_ERROR_CHECK(rest_init(device_id_get()));
+    if (!api_subscribe(announce_name)) ESP_ERROR_CHECK(ESP_ERR_NO_MEM);
+    announce_name(&(api_event_t){ .kind = API_EVENT_NAME });   // after subscribing: a rename can't slip between
+#endif
 
     button_set_gesture_cb(on_button_gesture);
     ESP_ERROR_CHECK(button_init());

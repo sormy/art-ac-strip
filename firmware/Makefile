@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .NOTPARALLEL:                # serialise goals on cmdline — no -j2 race on .build/
-.PHONY: help bootstrap debug release build flash monitor openocd erase clean test test-coverage-check coverage coverage-open ota
+.PHONY: help bootstrap debug release build flash boot monitor openocd erase clean test test-coverage-check coverage coverage-open ota
 
 # Run from firmware/. VS Code tasks set cwd; from a shell use `cd firmware && make ...`.
 
@@ -61,6 +61,9 @@ build: ## build firmware (`release build` for release)
 flash: ## flash to XIAO over USB-Serial-JTAG (builds if stale)
 	@echo ">>> flash $(PROFILE) → $(BUILD_DIR)"
 	$(call idf,idf.py -B $(BUILD_DIR) -D SDKCONFIG=$(BUILD_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(SDKCFG)" flash)
+
+boot: ## leave download mode after a USB flash: a watchdog reset into the app
+	$(call idf,python -m esptool --chip esp32c3 --after watchdog-reset read-mac >/dev/null)
 
 monitor: ## open serial monitor (Ctrl-] to exit)
 	@echo ">>> monitor $(PROFILE) → $(BUILD_DIR)"

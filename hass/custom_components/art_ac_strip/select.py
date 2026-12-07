@@ -1,7 +1,7 @@
 """Power-on policy selects for art-ac-strip.
 
-One select per outlet (Off/On/Last state/System) plus the system policy that
-outlets set to "System" follow. Changes affect the next power-up only.
+One select per outlet (Off/On/Last state/Inherit) plus the system policy that
+outlets set to "Inherit" follow. Changes affect the next power-up only.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import StripConfigEntry
 from .const import PORT_POLICY_OPTIONS, SYSTEM_POLICY_OPTIONS
-from .device import StripDevice
+from .strip import Strip
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ class _PolicySelect(SelectEntity):
     _attr_has_entity_name = True
     _attr_icon = "mdi:power"  # power-on policy
 
-    def __init__(self, device: StripDevice, options: dict[str, int]) -> None:
+    def __init__(self, device: Strip, options: dict[str, int]) -> None:
         self._device = device
         self._options = options
         self._labels = {value: label for label, value in options.items()}
@@ -63,7 +63,7 @@ class _PolicySelect(SelectEntity):
 class PortPolicySelect(_PolicySelect):
     """Power-on policy for one outlet."""
 
-    def __init__(self, device: StripDevice, port: int) -> None:
+    def __init__(self, device: Strip, port: int) -> None:
         super().__init__(device, PORT_POLICY_OPTIONS)
         self._port = port
         self._attr_unique_id = f"{device.address}-{port}-port-policy"
@@ -81,9 +81,9 @@ class PortPolicySelect(_PolicySelect):
 
 
 class SystemPolicySelect(_PolicySelect):
-    """Strip-level power-on policy that "System" outlets follow."""
+    """Strip-level power-on policy that "Inherit" outlets follow."""
 
-    def __init__(self, device: StripDevice) -> None:
+    def __init__(self, device: Strip) -> None:
         super().__init__(device, SYSTEM_POLICY_OPTIONS)
         self._attr_unique_id = f"{device.address}-system-policy"
         self._attr_name = "System power-on"

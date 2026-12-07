@@ -162,6 +162,6 @@ async def remove_bond(address: str) -> None:
                 await a.call_remove_device(path)
                 _LOGGER.info("removed BlueZ bond for %s on %s", target, adapter)
     except Exception as e:  # noqa: BLE001 — best-effort; never block device removal
-        _LOGGER.debug("remove_bond(%s) failed: %r", target, e)
+        _LOGGER.warning("%s: bond removal failed: %r", target, e)
     finally:
         bus.disconnect()
