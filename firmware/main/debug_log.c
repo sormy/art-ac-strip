@@ -2,7 +2,7 @@
 
 #include <sdkconfig.h>
 
-#if CONFIG_APP_BLE_LOGS
+#if CONFIG_APP_DEBUG_LOGS
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -11,17 +11,23 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-#define RING_SZ    ((size_t)CONFIG_APP_BLE_LOGS_BUFFER_BYTES)
-#define CHUNK_MAX  180u   // ~smallest negotiated ATT MTU payload; longer lines split across notifies
+#define RING_SZ    ((size_t)CONFIG_APP_DEBUG_LOGS_BUFFER_BYTES)
+#define CHUNK_MAX  180u   // ~smallest negotiated ATT MTU payload; longer lines split across deliveries
 
-static debug_log_notify_fn s_notify;
-static vprintf_like_t      s_serial;
-static TaskHandle_t        s_drain;
-static volatile bool       s_active;
+typedef struct {
+    debug_log_sink_t deliver;
+    volatile bool    active;
+    size_t           r;        // total bytes this sink has consumed (monotonic, like s_w)
+    bool             resync;   // cursor was force-moved (overrun / replay) and may sit mid-line
+} sink_t;
+
+static vprintf_like_t s_serial;
+static TaskHandle_t   s_drain;
+static sink_t         s_sinks[DEBUG_LOG_MAX_SINKS];
+static int            s_sink_count;
 
 static uint8_t      s_ring[RING_SZ];
 static size_t       s_w;   // total bytes ever written (monotonic; indexes the ring mod RING_SZ)
-static size_t       s_r;   // total bytes ever drained
 static portMUX_TYPE s_mux = portMUX_INITIALIZER_UNLOCKED;
 
 static void ring_put(const uint8_t *p, size_t n) {
@@ -40,8 +46,8 @@ static int log_hook(const char *fmt, va_list ap) {
         n = s_serial(fmt, copy);
         va_end(copy);
     }
-    // Capture always (even with no subscriber) for the backlog — except from an ISR (critical section
-    // unsafe there) or the drain task itself (the notify path's own logs would feed back).
+    // Capture always (even with no sink active) for the backlog — except from an ISR (critical section
+    // unsafe there) or the drain task itself (a sink's own logs would feed back).
     if (xPortInIsrContext() || xTaskGetCurrentTaskHandle() == s_drain) return n;
     char line[CHUNK_MAX];
     int m = vsnprintf(line, sizeof line, fmt, ap);
@@ -55,18 +61,15 @@ static int log_hook(const char *fmt, va_list ap) {
     return n;
 }
 
-static bool s_resync;   // cursor was force-moved (overrun / backlog rewind) and may sit mid-line
-
-bool debug_log_drain_step(void) {
-    if (!s_active || !s_notify) return false;
+static bool drain_sink(sink_t *sink) {
     uint8_t buf[CHUNK_MAX];
     size_t r, chunk;
     bool resync;
     portENTER_CRITICAL(&s_mux);
-    if (s_w - s_r > RING_SZ) { s_r = s_w - RING_SZ; s_resync = true; }   // fell behind: landed mid-line
-    r = s_r;
-    resync = s_resync;
-    s_resync = false;   // best-effort: one skip attempt per force-move
+    if (s_w - sink->r > RING_SZ) { sink->r = s_w - RING_SZ; sink->resync = true; }   // fell behind: landed mid-line
+    r = sink->r;
+    resync = sink->resync;
+    sink->resync = false;   // best-effort: one skip attempt per force-move
     chunk = s_w - r;
     if (chunk > CHUNK_MAX) chunk = CHUNK_MAX;
     for (size_t i = 0; i < chunk; i++) buf[i] = s_ring[(r + i) % RING_SZ];
@@ -83,14 +86,21 @@ bool debug_log_drain_step(void) {
         while (end > start && buf[end - 1] != '\n') end--;
         if (end == start) end = chunk;   // one over-long unbroken run → forward as-is
     }
-    if (end > start && !s_notify(buf + start, end - start)) {   // backpressure: retry the same bytes
-        if (resync) { portENTER_CRITICAL(&s_mux); s_resync = true; portEXIT_CRITICAL(&s_mux); }
+    if (end > start && !sink->deliver(buf + start, end - start)) {   // backpressure: retry the same bytes
+        if (resync) { portENTER_CRITICAL(&s_mux); sink->resync = true; portEXIT_CRITICAL(&s_mux); }
         return false;
     }
     portENTER_CRITICAL(&s_mux);
-    if (s_r == r) s_r = r + end;   // consumed the skipped prefix + the sent lines
+    if (sink->r == r) sink->r = r + end;   // consumed the skipped prefix + the sent lines
     portEXIT_CRITICAL(&s_mux);
     return true;
+}
+
+bool debug_log_drain_step(void) {
+    bool delivered = false;
+    for (int i = 0; i < s_sink_count; i++)
+        if (s_sinks[i].active && drain_sink(&s_sinks[i])) delivered = true;
+    return delivered;
 }
 
 static void drain_task(void *arg) {
@@ -102,33 +112,29 @@ static void drain_task(void *arg) {
 
 void debug_log_init(void) {
     s_w = 0;
-    s_r = 0;
-    s_resync = false;
-    xTaskCreate(drain_task, "dbglog", 4096, NULL, 1, &s_drain);   // low prio; idle until a sink + subscriber exist
+    s_sink_count = 0;
+    xTaskCreate(drain_task, "dbglog", 4096, NULL, 1, &s_drain);   // low prio; idle until a sink is active
     s_serial = esp_log_set_vprintf(log_hook);
 }
 
-void debug_log_set_sink(debug_log_notify_fn notify) { s_notify = notify; }
+esp_err_t debug_log_add_sink(debug_log_sink_t deliver, int *id) {
+    if (s_sink_count == DEBUG_LOG_MAX_SINKS) return ESP_ERR_NO_MEM;
+    s_sinks[s_sink_count] = (sink_t){ .deliver = deliver };
+    *id = s_sink_count++;
+    return ESP_OK;
+}
 
-void debug_log_set_active(bool active) { s_active = active; }
+void debug_log_set_active(int id, bool active) { s_sinks[id].active = active; }
 
-void debug_log_flush_backlog(void) {
+void debug_log_replay(int id) {
     portENTER_CRITICAL(&s_mux);
     if (s_w > RING_SZ) {   // replay the whole retained ring; the rewind lands mid-line → resync
-        s_r = s_w - RING_SZ;
-        s_resync = true;
+        s_sinks[id].r = s_w - RING_SZ;
+        s_sinks[id].resync = true;
     } else {
-        s_r = 0;
+        s_sinks[id].r = 0;
     }
     portEXIT_CRITICAL(&s_mux);
 }
-
-#else
-
-void debug_log_init(void)                            {}
-void debug_log_set_sink(debug_log_notify_fn notify)  { (void)notify; }
-void debug_log_set_active(bool active)               { (void)active; }
-void debug_log_flush_backlog(void)                   {}
-bool debug_log_drain_step(void)                      { return false; }
 
 #endif

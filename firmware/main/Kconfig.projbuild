@@ -114,7 +114,7 @@ config APP_BLE_HMAC_EVICT_OLDEST
         to reject a full-table enroll instead, dropping no client without a factory
         reset.
 
-config APP_BLE_PAIRING_WINDOW_SEC
+config APP_PAIRING_WINDOW_SEC
     int "Pairing window (seconds)"
     default 30
     range 10 3600
@@ -124,7 +124,7 @@ config APP_BLE_PAIRING_WINDOW_SEC
         lasting control — a shorter window is a smaller opening. Bonded clients
         reconnect anytime.
 
-config APP_BLE_CANCEL_PAIRING_ON_PRESS
+config APP_CANCEL_PAIRING_ON_PRESS
     bool "Cancel pairing mode on a short button press"
     default y
     help
@@ -164,7 +164,7 @@ config APP_BTN_FACTORY_HOLD_MS
     int "Button hold for factory reset (ms)"
     default 10000
 
-config APP_BLE_LOGS
+config APP_DEBUG_LOGS
     bool "Stream the firmware log over a BLE notify characteristic"
     default n
     help
@@ -173,7 +173,7 @@ config APP_BLE_LOGS
         only enqueues; a low-priority task does the notify (calling NimBLE from the hook would
         deadlock). Idle with no subscriber. On in the debug profile, off in release.
 
-config APP_BLE_DEBUG
+config APP_DEBUG_HOOKS
     bool "Expose the debug test characteristic"
     default n
     help
@@ -191,9 +191,9 @@ config APP_BLE_OTA
         rollback self-test and the reported firmware version are unaffected — they don't go through
         these characteristics.
 
-config APP_BLE_LOGS_BUFFER_BYTES
+config APP_DEBUG_LOGS_BUFFER_BYTES
     int "BLE log backlog buffer (bytes)"
-    depends on APP_BLE_LOGS
+    depends on APP_DEBUG_LOGS
     default 32768
     range 4096 65536
     help

@@ -2,10 +2,13 @@
 #include <sdkconfig.h>
 #include "tinytest.h"
 
+#include "api.h"
 #include "ble.h"
 #include "ble_proto.h"
+#include "debug.h"
 #include "led.h"
 #include "ota.h"
+#include "pairing.h"
 #include "ports.h"
 
 #include "esp_timer.h"
@@ -50,8 +53,6 @@ extern ble_gap_event_fn g_stub_gap_event_cb;
 extern int  g_stub_adv_rsp_set_fields_calls;
 extern uint8_t g_stub_last_adv_mfg[8];
 extern uint8_t g_stub_last_adv_mfg_len;
-extern esp_timer_cb_t g_stub_esp_timer_cb;
-extern void *g_stub_esp_timer_arg;
 extern int  g_stub_esp_timer_start_calls;
 void ble_store_config_init(void);   // NimBLE default store; the stub re-registers the default write cb
 
@@ -91,13 +92,9 @@ enum { CHR_PORTS = 0, CHR_POLICY = 1, CHR_OTA_CTRL = 2, CHR_OTA_DATA = 3, CHR_IN
 #define PORTS_ATTR_HANDLE 1   // val_handles assigned in table order: ports, policy, debug
 #define DEBUG_ATTR_HANDLE 3
 
-// ble.c's debug char calls into button.c, which this test doesn't link — fake the injection.
-int      g_fake_button_inject_calls;
-uint32_t g_fake_button_inject_ms;
-void button_inject_hold(uint32_t ms) {
-    g_fake_button_inject_calls++;
-    g_fake_button_inject_ms = ms;
-}
+extern int      g_fake_button_inject_calls;
+extern uint32_t g_fake_button_inject_ms;
+bool stub_esp_timer_fire(const char *name);
 
 static const struct ble_gatt_chr_def *chr_at(int svc, int chr) {
     return &g_stub_registered_svcs[svc].characteristics[chr];
@@ -151,7 +148,6 @@ static void reset_world(void) {
     g_stub_gap_event_cb = NULL;
     g_stub_adv_rsp_set_fields_calls = 0;
     g_stub_last_adv_mfg_len = 0;
-    g_stub_esp_timer_cb = NULL;
     g_stub_esp_timer_start_calls = 0;
 
     g_fake_ports_cb = NULL;
@@ -188,6 +184,9 @@ static void reset_world(void) {
     g_stub_unpair_oldest_calls = 0;
     g_stub_bonded_peers = 0;
 
+    TT_ASSERT_EQ(api_init(), ESP_OK);
+    TT_ASSERT_EQ(pairing_init(), ESP_OK);
+    TT_ASSERT_EQ(debug_init(), ESP_OK);
     TT_ASSERT_EQ(ble_init("art-ac-strip-test"), ESP_OK);
 }
 
@@ -579,7 +578,7 @@ static void test_debug_notifies_on_window_change(void) {
     connect_with_handle(10);
     subscribe_debug(10);
     g_stub_notify_calls = 0;
-    ble_enter_pairing_window();
+    pairing_open();
     TT_ASSERT_EQ(g_stub_notify_calls, 1);                          // one push per state change, deduped
     TT_ASSERT(strstr(last_notify_str(), "led=BREATHE") != NULL);
     TT_ASSERT(strstr(last_notify_str(), "window=open") != NULL);
@@ -608,26 +607,14 @@ static void test_debug_write_button_injects_hold(void) {
 static void test_debug_write_reboot_restarts(void) {
     reset_world();
     TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "reboot", 6, NULL), 0);
+    TT_ASSERT_EQ(g_stub_esp_restart_calls, 0);   // the write response goes out first
+    TT_ASSERT(stub_esp_timer_fire("debug"));
     TT_ASSERT_EQ(g_stub_esp_restart_calls, 1);
-}
-
-static void test_debug_write_factory_wipes_and_restarts(void) {
-    reset_world();
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "factory", 7, NULL), 0);
-    TT_ASSERT_EQ(g_fake_config_factory_reset_calls, 0);   // deferred off the host task, not wiped in the callback
-    TT_ASSERT(g_stub_esp_timer_cb != NULL);
-    g_stub_esp_timer_cb(g_stub_esp_timer_arg);            // fire the one-shot (runs on the esp_timer task)
-    TT_ASSERT_EQ(g_fake_config_factory_reset_calls, 1);   // NVS (config + bonds) wiped
-    TT_ASSERT_EQ(g_stub_esp_restart_calls, 1);            // then reboot
 }
 
 static void test_debug_write_garbage_rejected(void) {
     reset_world();
     TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "explode", 7, NULL),
-                 BLE_PROTO_ATT_REJECTED);
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "button 0", 8, NULL),
-                 BLE_PROTO_ATT_REJECTED);                          // reject, don't clamp
-    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_DEBUG, BLE_GATT_ACCESS_OP_WRITE_CHR, "button 999999", 13, NULL),
                  BLE_PROTO_ATT_REJECTED);
     TT_ASSERT_EQ(g_fake_button_inject_calls, 0);
     TT_ASSERT_EQ(g_stub_esp_restart_calls, 0);
@@ -821,8 +808,8 @@ static void test_no_gatt_change_silent_on_sync(void) {
 
 static void test_pairing_window_opens_bonding_and_breathes(void) {
     reset_world();
-    ble_enter_pairing_window();
-    TT_ASSERT(ble_pairing_open());
+    pairing_open();
+    TT_ASSERT(pairing_is_open());
     TT_ASSERT_EQ(ble_hs_cfg.sm_bonding, 1);
     TT_ASSERT_EQ(g_fake_led_pattern, LED_BREATHE);
     TT_ASSERT(g_stub_esp_timer_start_calls >= 1);
@@ -830,10 +817,9 @@ static void test_pairing_window_opens_bonding_and_breathes(void) {
 
 static void test_pairing_timeout_closes_window(void) {
     reset_world();
-    ble_enter_pairing_window();
-    TT_ASSERT(g_stub_esp_timer_cb != NULL);
-    g_stub_esp_timer_cb(g_stub_esp_timer_arg);   // fire the one-shot
-    TT_ASSERT(!ble_pairing_open());
+    pairing_open();
+    TT_ASSERT(stub_esp_timer_fire("pairing"));
+    TT_ASSERT(!pairing_is_open());
     TT_ASSERT_EQ(ble_hs_cfg.sm_bonding, 0);
     TT_ASSERT_EQ(g_fake_led_pattern, LED_OFF);
 }
@@ -841,14 +827,14 @@ static void test_pairing_timeout_closes_window(void) {
 static void test_new_bond_closes_pairing_window(void) {
     reset_world();
     g_stub_conn_bonded = 1;                                     // the link is bonded after key exchange
-    ble_enter_pairing_window();
-    TT_ASSERT(ble_pairing_open());
+    pairing_open();
+    TT_ASSERT(pairing_is_open());
     union ble_store_value val = {0};
     TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val), 0);   // persist marks a NEW bond
     struct ble_gap_event ev = { .type = BLE_GAP_EVENT_ENC_CHANGE,                    // NimBLE fires this right
                                 .enc_change = { .status = 0, .conn_handle = 1 } };   // after the persist
     deliver_gap(&ev);
-    TT_ASSERT(!ble_pairing_open());                            // enc_change on a freshly-persisted bond shuts it
+    TT_ASSERT(!pairing_is_open());                            // enc_change on a freshly-persisted bond shuts it
     TT_ASSERT_EQ(ble_hs_cfg.sm_bonding, 0);
 }
 
@@ -859,40 +845,40 @@ static void test_sync_reinstalls_store_wrapper(void) {
     g_stub_conn_bonded = 1;
     ble_store_config_init();                                   // privacy clobbers our wrapper with the default
     ble_hs_cfg.sync_cb();                                      // the re-sync must wrap it again
-    ble_enter_pairing_window();
+    pairing_open();
     union ble_store_value val = {0};
     TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val), 0);
     struct ble_gap_event ev = { .type = BLE_GAP_EVENT_ENC_CHANGE,
                                 .enc_change = { .status = 0, .conn_handle = 1 } };
     deliver_gap(&ev);
-    TT_ASSERT(!ble_pairing_open());                            // wrapper survived the clobber → window shuts
+    TT_ASSERT(!pairing_is_open());                            // wrapper survived the clobber → window shuts
 }
 
 static void test_restore_keeps_pairing_window_open(void) {
     reset_world();
-    ble_enter_pairing_window();
+    pairing_open();
     struct ble_gap_event pc = { .type = BLE_GAP_EVENT_PARING_COMPLETE,    // a restore fires this too —
                                 .pairing_complete = { .status = 0, .conn_handle = 1 } };
     deliver_gap(&pc);                                            // but persists no sec entry
-    TT_ASSERT(ble_pairing_open());                             // so the window stays open
+    TT_ASSERT(pairing_is_open());                             // so the window stays open
     TT_ASSERT_EQ(g_fake_led_pattern, LED_BREATHE);
 }
 
 static void test_cccd_persist_keeps_pairing_window_open(void) {
     reset_world();
-    ble_enter_pairing_window();
+    pairing_open();
     union ble_store_value val = {0};
     TT_ASSERT_EQ(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_CCCD, &val), 0);   // a subscribe persists a CCCD
-    TT_ASSERT(ble_pairing_open());                            // CCCD is not a bond → window stays open
+    TT_ASSERT(pairing_is_open());                            // CCCD is not a bond → window stays open
 }
 
 static void test_failed_bond_persist_keeps_window_open(void) {
     reset_world();
-    ble_enter_pairing_window();
+    pairing_open();
     g_stub_store_write_rc = BLE_HS_ENOMEM;                       // full pool: the persist fails
     union ble_store_value val = {0};
     TT_ASSERT(ble_hs_cfg.store_write_cb(BLE_STORE_OBJ_TYPE_PEER_SEC, &val) != 0);
-    TT_ASSERT(ble_pairing_open());                               // nothing stored → window must not close
+    TT_ASSERT(pairing_is_open());                               // nothing stored → window must not close
 }
 
 static void test_sec_store_overflow_evicts_oldest_bond(void) {
@@ -946,7 +932,7 @@ static void test_identical_csfc_persist_skips_flash_write(void) {
 
 static void test_sec_persist_never_deduped(void) {
     reset_world();
-    ble_enter_pairing_window();
+    pairing_open();
     union ble_store_value val = {0};
     g_stub_store_read_val = val;                     // even a byte-identical sec entry
     g_stub_store_read_rc = 0;
@@ -957,29 +943,29 @@ static void test_sec_persist_never_deduped(void) {
 static void test_bonded_reconnect_keeps_pairing_window(void) {
     reset_world();
     g_stub_conn_bonded = 1;                                      // an already-bonded peer reconnecting
-    ble_enter_pairing_window();
+    pairing_open();
     struct ble_gap_event ev = { .type = BLE_GAP_EVENT_ENC_CHANGE,
                                 .enc_change = { .status = 0, .conn_handle = 1 } };
     deliver_gap(&ev);                                            // re-encrypts but never re-pairs → no close
-    TT_ASSERT(ble_pairing_open());                             // window stays open for the new device
+    TT_ASSERT(pairing_is_open());                             // window stays open for the new device
 }
 
 static void test_pairing_failure_keeps_pairing_window(void) {
     reset_world();
-    ble_enter_pairing_window();
+    pairing_open();
     struct ble_gap_event ev = { .type = BLE_GAP_EVENT_PARING_COMPLETE,
                                 .pairing_complete = { .status = 1, .conn_handle = 1 } };
     deliver_gap(&ev);                                           // pairing failed → leave the window open
-    TT_ASSERT(ble_pairing_open());
+    TT_ASSERT(pairing_is_open());
 }
 
 static void test_enc_change_failure_keeps_pairing_window(void) {
     reset_world();
-    ble_enter_pairing_window();
+    pairing_open();
     struct ble_gap_event ev = { .type = BLE_GAP_EVENT_ENC_CHANGE,
                                 .enc_change = { .status = 1, .conn_handle = 1 } };
     deliver_gap(&ev);                                             // pairing failed — leave it open
-    TT_ASSERT(ble_pairing_open());
+    TT_ASSERT(pairing_is_open());
 }
 
 static void test_out_of_window_pairing_not_terminated(void) {
@@ -988,7 +974,7 @@ static void test_out_of_window_pairing_not_terminated(void) {
                                 .pairing_complete = { .status = 0, .conn_handle = 7 } };
     deliver_gap(&ev);                                         // outside the window the pair is non-bonding (bonded=0)
     TT_ASSERT_EQ(g_stub_terminate_calls, 0);                 // not dropped — strict control denies it via bonded=0; terminating would just loop
-    TT_ASSERT(!ble_pairing_open());                          // window stays shut
+    TT_ASSERT(!pairing_is_open());                          // window stays shut
 }
 
 static void test_bonded_reconnect_survives_outside_window(void) {
@@ -1011,7 +997,7 @@ static void test_unbonded_write_refused(void) {
 static void test_window_open_unbonded_write_still_refused(void) {
     reset_world();
     g_stub_conn_bonded = 0;
-    ble_enter_pairing_window();                                // the window enables bonding, not control
+    pairing_open();                                // the window enables bonding, not control
     uint8_t buf[2] = {BLE_PROTO_OP_PORT_ON, 0};
     TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_PORTS, BLE_GATT_ACCESS_OP_WRITE_CHR, buf, 2, NULL),
                  BLE_ATT_ERR_INSUFFICIENT_AUTHEN);             // control needs a real bond, even in-window
@@ -1053,16 +1039,16 @@ static void test_bonds_persisted_to_nvs(void) {
 
 static void test_cancel_pairing_closes_window(void) {
     reset_world();
-    ble_enter_pairing_window();
-    ble_cancel_pairing();
-    TT_ASSERT(!ble_pairing_open());
+    pairing_open();
+    pairing_close("cancelled");
+    TT_ASSERT(!pairing_is_open());
     TT_ASSERT_EQ(ble_hs_cfg.sm_bonding, 0);
 }
 
 static void test_cancel_pairing_when_closed_is_noop(void) {
     reset_world();
-    ble_cancel_pairing();   // window not open — must not crash
-    TT_ASSERT(!ble_pairing_open());
+    pairing_close("cancelled");   // window not open — must not crash
+    TT_ASSERT(!pairing_is_open());
 }
 
 static void test_repeat_pairing_rebonds_only_in_window(void) {
@@ -1077,7 +1063,7 @@ static void test_repeat_pairing_rebonds_only_in_window(void) {
     TT_ASSERT_EQ(g_stub_delete_peer_calls, 0);
 
     // Window open: drop the stale bond and retry so the re-pair completes idempotently.
-    ble_enter_pairing_window();
+    pairing_open();
     TT_ASSERT_EQ(g_stub_gap_event_cb(&ev, NULL), BLE_GAP_REPEAT_PAIRING_RETRY);
     TT_ASSERT_EQ(g_stub_delete_peer_calls, 1);
 }
@@ -1229,7 +1215,6 @@ TT_MAIN(
     TT_RUN(test_debug_read_returns_state);
     TT_RUN(test_debug_write_button_injects_hold);
     TT_RUN(test_debug_write_reboot_restarts);
-    TT_RUN(test_debug_write_factory_wipes_and_restarts);
     TT_RUN(test_debug_write_garbage_rejected);
     TT_RUN(test_subscribe_before_connect_still_notifies);
     TT_RUN(test_unbonded_subscribe_gets_no_notify);

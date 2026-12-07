@@ -5,15 +5,18 @@
 #include <nvs_flash.h>
 #include <sdkconfig.h>
 
+#include "api.h"
 #include "auth.h"
 #include "ble.h"
 #include "button.h"
 #include "button_sm.h"
 #include "config.h"
+#include "debug.h"
 #include "debug_log.h"
 #include "device_id.h"
 #include "led.h"
 #include "ota.h"
+#include "pairing.h"
 #include "pm.h"
 #include "ports.h"
 #include "relay.h"
@@ -31,10 +34,10 @@ static void nvs_bootstrap(void) {
 
 static void on_button_gesture(button_gesture_t gesture) {
     switch (gesture) {
-#if APP_BLE_ENROLLMENT_WINDOW
+#if PAIRING_ENABLED
     case BTN_SHORT:
-#if CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS
-        if (ble_pairing_open()) ble_cancel_pairing();   // otherwise a short press does nothing
+#if CONFIG_APP_CANCEL_PAIRING_ON_PRESS
+        pairing_close("cancelled");   // a no-op when closed: a short press otherwise does nothing
 #endif
         break;
     case BTN_ARMED_PAIRING:
@@ -42,7 +45,7 @@ static void on_button_gesture(button_gesture_t gesture) {
         break;
     case BTN_PAIRING:
         led_set_armed(LED_ARM_NONE);       // hold ended; the open window now drives the breathe
-        ble_enter_pairing_window();
+        pairing_open();
         break;
 #endif
     case BTN_PRESS_START:
@@ -65,7 +68,7 @@ void app_main(void) {
     esp_log_level_set("nvs", ESP_LOG_INFO);   // ESP-IDF nvs_flash; NIMBLE_NVS stays on to watch bond-store churn
     // ledc's duty_config spam is ESP_EARLY_LOGD (skips this runtime filter); it's muted at compile time in
     // main/CMakeLists.txt instead.
-#if CONFIG_APP_BLE_LOGS
+#if CONFIG_APP_DEBUG_LOGS
     debug_log_init();        // install the capture ring first so the backlog spans the whole boot
 #endif
     nvs_bootstrap();
@@ -82,6 +85,11 @@ void app_main(void) {
     ESP_ERROR_CHECK(auth_init());    // load enrolled secrets before BLE comes up
 #endif
     ESP_ERROR_CHECK(ports_init());   // resolve power-on policy / last state, then drive relays to it
+    ESP_ERROR_CHECK(api_init());     // transports subscribe to its events
+    ESP_ERROR_CHECK(pairing_init());
+#if CONFIG_APP_DEBUG_HOOKS
+    ESP_ERROR_CHECK(debug_init());   // before the transports that observe it
+#endif
 
     ESP_ERROR_CHECK(ota_init());     // confirm a pending image; cache version for the BLE char
     ESP_ERROR_CHECK(device_id_init());

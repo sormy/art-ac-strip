@@ -29,7 +29,7 @@ Firmware-specific notes:
 
 - Hold thresholds (2 s / 10 s), the pairing window, and the LED enable are Kconfig knobs.
 - Pairing ends on the first of: a new bond, a short press
-  (`CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS`), or the `CONFIG_APP_BLE_PAIRING_WINDOW_SEC` timeout.
+  (`CONFIG_APP_CANCEL_PAIRING_ON_PRESS`), or the `CONFIG_APP_PAIRING_WINDOW_SEC` timeout.
 - A hard crash halts the LED task — the strip just reboots rather than lying with a stale pattern.
 
 ## Power

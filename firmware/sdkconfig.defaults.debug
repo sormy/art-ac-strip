@@ -7,10 +7,10 @@ CONFIG_LOG_DEFAULT_LEVEL_DEBUG=y
 CONFIG_LOG_MAXIMUM_LEVEL_DEBUG=y
 
 # Mirror the console over BLE notify (the `logs` char) — USB serial is sealed inside the strip.
-CONFIG_APP_BLE_LOGS=y
+CONFIG_APP_DEBUG_LOGS=y
 
 # Test backdoor char (state notify + button/reboot injection) — debug only, never release.
-CONFIG_APP_BLE_DEBUG=y
+CONFIG_APP_DEBUG_HOOKS=y
 
 # Boot delay off: the e2e suite reboots ~14x per run and would pay it each time. Raise it (e.g. 5000) so
 # `idf.py monitor` opened after `flash` catches boot logs when debugging boot — then keep the WDT off below.

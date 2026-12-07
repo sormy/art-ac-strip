@@ -45,7 +45,7 @@ async def test_factory_arm_blinks_slow_while_connected(strip):
 @pytest.mark.window
 async def test_window_closes_on_short_press(strip):
     await strip.debug.open_window()
-    await strip.debug.button(200)   # a short press cancels the window (CONFIG_APP_BLE_CANCEL_PAIRING_ON_PRESS)
+    await strip.debug.button(200)   # a short press cancels the window (CONFIG_APP_CANCEL_PAIRING_ON_PRESS)
     st = await strip.debug.wait(lambda s: not s.window_open, timeout=5.0)
     assert st.window == "closed"
 
@@ -53,7 +53,7 @@ async def test_window_closes_on_short_press(strip):
 @pytest.mark.window
 @pytest.mark.slow
 async def test_window_times_out(strip):
-    """Left alone, the window auto-closes at CONFIG_APP_BLE_PAIRING_WINDOW_SEC (30 s default)."""
+    """Left alone, the window auto-closes at CONFIG_APP_PAIRING_WINDOW_SEC (30 s default)."""
     await strip.debug.open_window()
     st = await strip.debug.wait(lambda s: not s.window_open, timeout=45.0)
     assert st.window == "closed"

@@ -245,27 +245,3 @@ void nimble_port_freertos_init(nimble_host_task_t fn) {
     (void)fn;
     if (ble_hs_cfg.sync_cb) ble_hs_cfg.sync_cb();
 }
-
-// ---- esp_timer one-shot (pairing window); g_stub_esp_timer_us lives in stubs.c ----
-#include "esp_timer.h"
-esp_timer_cb_t g_stub_esp_timer_cb          = NULL;
-void          *g_stub_esp_timer_arg         = NULL;
-int            g_stub_esp_timer_start_calls  = 0;
-int            g_stub_esp_timer_stop_calls   = 0;
-
-esp_err_t esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle_t *out) {
-    g_stub_esp_timer_cb  = args->callback;
-    g_stub_esp_timer_arg = args->arg;
-    *out = (esp_timer_handle_t)1;
-    return 0;
-}
-esp_err_t esp_timer_start_once(esp_timer_handle_t h, uint64_t timeout_us) {
-    (void)h; (void)timeout_us;
-    g_stub_esp_timer_start_calls++;
-    return 0;
-}
-esp_err_t esp_timer_stop(esp_timer_handle_t h) {
-    (void)h;
-    g_stub_esp_timer_stop_calls++;
-    return 0;
-}

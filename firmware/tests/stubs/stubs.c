@@ -6,6 +6,7 @@
 
 #include "esp_err.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -82,3 +83,58 @@ int64_t g_stub_esp_timer_us = 0;
 
 int g_stub_esp_restart_calls = 0;
 void esp_restart(void) { g_stub_esp_restart_calls++; }
+
+// esp_timer one-shot: captures the callback so tests can fire it.
+esp_timer_cb_t g_stub_esp_timer_cb          = NULL;
+void          *g_stub_esp_timer_arg         = NULL;
+int            g_stub_esp_timer_start_calls  = 0;
+int            g_stub_esp_timer_stop_calls   = 0;
+
+#define STUB_TIMERS_MAX 8
+static esp_timer_create_args_t s_timers[STUB_TIMERS_MAX];
+static int                     s_timer_count;
+
+esp_err_t g_stub_esp_timer_create_err;
+esp_err_t g_stub_esp_timer_periodic_err;
+esp_err_t g_stub_esp_timer_once_err;
+
+esp_err_t esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle_t *out) {
+    if (g_stub_esp_timer_create_err) return g_stub_esp_timer_create_err;
+    g_stub_esp_timer_cb  = args->callback;
+    g_stub_esp_timer_arg = args->arg;
+    for (int i = 0; i < s_timer_count; i++) {
+        if (args->name && s_timers[i].name && strcmp(s_timers[i].name, args->name) == 0) {
+            s_timers[i] = *args;   // re-created by a module re-init
+            *out = (esp_timer_handle_t)1;
+            return 0;
+        }
+    }
+    if (s_timer_count < STUB_TIMERS_MAX) s_timers[s_timer_count++] = *args;
+    *out = (esp_timer_handle_t)1;
+    return 0;
+}
+
+bool stub_esp_timer_fire(const char *name) {
+    for (int i = 0; i < s_timer_count; i++) {
+        if (s_timers[i].name && strcmp(s_timers[i].name, name) == 0) {
+            s_timers[i].callback(s_timers[i].arg);
+            return true;
+        }
+    }
+    return false;
+}
+esp_err_t esp_timer_start_once(esp_timer_handle_t h, uint64_t timeout_us) {
+    (void)h; (void)timeout_us;
+    g_stub_esp_timer_start_calls++;
+    return g_stub_esp_timer_once_err;
+}
+esp_err_t esp_timer_start_periodic(esp_timer_handle_t h, uint64_t period_us) {
+    (void)h; (void)period_us;
+    g_stub_esp_timer_start_calls++;
+    return g_stub_esp_timer_periodic_err;
+}
+esp_err_t esp_timer_stop(esp_timer_handle_t h) {
+    (void)h;
+    g_stub_esp_timer_stop_calls++;
+    return 0;
+}

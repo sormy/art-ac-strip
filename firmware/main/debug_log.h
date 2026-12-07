@@ -4,17 +4,21 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Stream esp_log over a BLE notify char (debug builds; see docs/BLE.md). Lines are captured into a RAM
-// ring continuously — even with no subscriber — so boot/connect logs survive; a drain task notifies
-// them and replays the whole ring when a client subscribes. The hook never calls NimBLE (the host task
-// logs, and the notify path's own error logs would recurse).
+#include <esp_err.h>
 
-// Deliver one chunk. Return false to signal backpressure (e.g. NimBLE mbufs exhausted): the drain holds
-// the cursor and retries the same bytes rather than dropping them.
-typedef bool (*debug_log_notify_fn)(const uint8_t *data, size_t len);
+// Stream esp_log to transport sinks (debug builds; BLE.md `logs`). Lines are captured into
+// a RAM ring continuously — even with no sink active — so boot logs survive; a drain task delivers them to
+// each active sink from its own cursor. The hook never calls a sink: a transport's send path logs, and
+// that would recurse.
 
-void debug_log_init(void);                  // install the capture hook + ring; call first in app_main so the backlog spans boot
-void debug_log_set_sink(debug_log_notify_fn notify);   // wire the BLE notify path once it exists
-void debug_log_set_active(bool active);     // false → serial + ring only, no notify draining
-void debug_log_flush_backlog(void);         // rewind the drain cursor to the oldest retained byte
-bool debug_log_drain_step(void);             // notify one chunk; true if one was sent (the drain task loops on this)
+#define DEBUG_LOG_MAX_SINKS 2   // one per transport
+
+// Deliver one chunk of whole lines. Return false for backpressure (e.g. NimBLE mbufs exhausted): the
+// drain holds that sink's cursor and retries the same bytes rather than dropping them.
+typedef bool (*debug_log_sink_t)(const uint8_t *data, size_t len);
+
+void      debug_log_init(void);   // install the capture hook + ring, no sinks; first in app_main so the backlog spans boot
+esp_err_t debug_log_add_sink(debug_log_sink_t deliver, int *id);   // inactive, at the oldest byte; ESP_ERR_NO_MEM when full
+void      debug_log_set_active(int id, bool active);   // inactive → the sink's cursor waits
+void      debug_log_replay(int id);                    // rewind the sink's cursor to the oldest retained byte
+bool      debug_log_drain_step(void);                  // one chunk to each active sink; true if any was delivered

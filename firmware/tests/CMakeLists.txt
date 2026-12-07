@@ -33,7 +33,7 @@ add_tt_test_stubbed(test_pm        ../main/pm.c)
 target_compile_definitions(test_pm PRIVATE CONFIG_PM_ENABLE=1)
 
 add_tt_test_stubbed(test_debug_log ../main/debug_log.c)
-target_compile_definitions(test_debug_log PRIVATE CONFIG_APP_BLE_LOGS=1 CONFIG_APP_BLE_LOGS_BUFFER_BYTES=256)
+target_compile_definitions(test_debug_log PRIVATE CONFIG_APP_DEBUG_LOGS=1 CONFIG_APP_DEBUG_LOGS_BUFFER_BYTES=256)
 
 add_tt_test_stubbed(test_config    ../main/config.c stubs/nvs_stub.c stubs/ota_stubs.c)
 add_tt_test_stubbed(test_auth       ../main/auth.c stubs/nvs_stub.c stubs/psa_stub.c)
@@ -44,7 +44,12 @@ add_tt_test_stubbed(test_ota       ../main/ota.c ../main/ota_sm.c stubs/ota_stub
 add_tt_test_stubbed(test_ports     ../main/ports.c ../main/ports_sm.c
                                    fakes/fake_relay.c fakes/fake_config.c)
 
-add_tt_test_stubbed(test_ble       ../main/ble.c ../main/ble_proto.c
-                                   stubs/ble_stubs.c
+add_tt_test_stubbed(test_api     ../main/api.c fakes/fake_ports.c fakes/fake_config.c)
+add_tt_test_stubbed(test_pairing ../main/pairing.c fakes/fake_led.c)
+add_tt_test_stubbed(test_debug   ../main/debug.c ../main/pairing.c
+                                 fakes/fake_led.c fakes/fake_button.c fakes/fake_config.c)
+
+add_tt_test_stubbed(test_ble       ../main/ble.c ../main/ble_proto.c ../main/api.c ../main/pairing.c
+                                   ../main/debug.c fakes/fake_button.c stubs/ble_stubs.c
                                    fakes/fake_ports.c fakes/fake_led.c fakes/fake_ota.c
                                    fakes/fake_config.c)

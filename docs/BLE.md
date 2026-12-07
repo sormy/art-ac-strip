@@ -38,8 +38,8 @@ the characteristics apart):
 | DIS serial #      | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                     |
 | DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
-`counter`/`enroll` exist only in the `open+hmac-cmd` build; `logs` (`CONFIG_APP_BLE_LOGS`) and `debug`
-(`CONFIG_APP_BLE_DEBUG`) only in the debug profile — both compiled out of release.
+`counter`/`enroll` exist only in the `open+hmac-cmd` build; `logs` (`CONFIG_APP_DEBUG_LOGS`) and `debug`
+(`CONFIG_APP_DEBUG_HOOKS`) only in the debug profile — both compiled out of release.
 
 `logs` streams live output; **a write replays the buffered since-boot backlog**. The firmware can't push it
 on subscribe — that notify lands before the central arms its handler and is lost — so the client
@@ -212,7 +212,7 @@ persist in NVS, so a paired client comes home without knocking twice.
   two DIS reads (and, in debug builds, the `logs` notify) stay open. An unbonded access returns
   `INSUFFICIENT_AUTHEN` (0x05) on purpose — that's the code that makes the central pair, so first
   contact bonds and then gets in. (The mirror of `open+hmac-cmd`'s `AUTH_FAILED`, which must *not*.)
-- **Pairing window** — a medium button-hold cracks it open (`CONFIG_APP_BLE_PAIRING_WINDOW_SEC`,
+- **Pairing window** — a medium button-hold cracks it open (`CONFIG_APP_PAIRING_WINDOW_SEC`,
   default 30 s, LED breathing). New bonds are accepted only while it's open. It shuts on the first
   of: a new bond completing (a _returning_ bonded client doesn't count), an accepted `enroll` write
   (one credential per window), a short button press, or the timeout.
@@ -286,7 +286,7 @@ is at DIS Firmware Revision (`0x2A26`).
 
 ## `logs` (debug builds)
 
-Present only when built with `CONFIG_APP_BLE_LOGS` (on in debug, off in release). Subscribe and each
+Present only when built with `CONFIG_APP_DEBUG_LOGS` (on in debug, off in release). Subscribe and each
 `esp_log` line arrives as a UTF-8 notification; idle with no subscriber, best-effort under a burst
 (lines drop, never queue forever). An over-the-air mirror of the serial console — debugging without
 cracking the enclosure open. Diagnostic only, not part of the control contract.
@@ -302,7 +302,7 @@ press, force a reboot) and **watch** it (LED + bond state) without a finger on t
 switch. It's a focused twin of `logs`: the same **free-text UTF-8, notify-only** observe path — but
 carrying a structured state line instead of log text — plus a **write** to drive the strip. No read:
 a subscriber gets the current snapshot on subscribe (like `logs` flushes its backlog), then one per
-change. Present only with `CONFIG_APP_BLE_DEBUG` (debug profile); **compiled out of release entirely**,
+change. Present only with `CONFIG_APP_DEBUG_HOOKS` (debug profile); **compiled out of release entirely**,
 never advertised.
 
 > **This is a backdoor, on purpose.** Open + unencrypted, and its writes can open the pairing window

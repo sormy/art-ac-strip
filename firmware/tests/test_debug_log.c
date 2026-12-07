@@ -15,13 +15,14 @@ extern int            g_stub_in_isr;
 extern int            g_stub_task_obj;
 extern TaskHandle_t   g_stub_current_task;
 
-#define RING_SZ   256   // mirrors CONFIG_APP_BLE_LOGS_BUFFER_BYTES for this target
+#define RING_SZ   256   // mirrors CONFIG_APP_DEBUG_LOGS_BUFFER_BYTES for this target
 #define CHUNK_MAX 180   // mirrors CHUNK_MAX in debug_log.c
 
 static uint8_t g_rx[1024];
 static size_t  g_rx_len;
 static int     g_notify_calls;
 static bool    g_notify_fail;   // simulate mbuf backpressure
+static int     g_sink;
 
 static bool notify_cb(const uint8_t *data, size_t len) {
     if (g_notify_fail) return false;
@@ -38,8 +39,8 @@ static void setup(bool active) {
     g_notify_calls = 0;
     g_notify_fail = false;
     debug_log_init();            // installs the hook, spawns the drain task, resets the ring
-    debug_log_set_sink(notify_cb);
-    debug_log_set_active(active);
+    TT_ASSERT_EQ(debug_log_add_sink(notify_cb, &g_sink), ESP_OK);
+    debug_log_set_active(g_sink, active);
 }
 
 static void emit(const char *fmt, ...) {
@@ -72,7 +73,7 @@ static void test_captures_backlog_when_inactive(void) {
     emit("boot");                       // logged before any subscriber — must still be captured
     drain_all();
     TT_ASSERT_EQ(g_rx_len, 0u);         // nothing drained while inactive
-    debug_log_set_active(true);
+    debug_log_set_active(g_sink, true);
     drain_all();
     TT_ASSERT_EQ(g_rx_len, 4u);         // the backlog flushes once a subscriber attaches
     TT_ASSERT(memcmp(g_rx, "boot", 4) == 0);
@@ -124,7 +125,7 @@ static void test_backlog_replay_starts_on_line_start(void) {
     for (int i = 0; i < 30; i++) emit("0123456789\n");   // 330 B through the 256 B ring
     drain_all();
     g_rx_len = 0;
-    debug_log_flush_backlog();                           // rewind lands mid-line
+    debug_log_replay(g_sink);                            // rewind lands mid-line
     drain_all();
     TT_ASSERT(g_rx_len > 0);
     TT_ASSERT_EQ(g_rx_len % 11, 0u);                     // whole lines only
@@ -163,14 +164,44 @@ static void test_backpressure_retries(void) {
     TT_ASSERT(memcmp(g_rx, "keep", 4) == 0);
 }
 
-static void test_flush_backlog_replays(void) {
+static void test_replay_resends_the_ring(void) {
     setup(true);
     emit("once");
     drain_all();                  // cursor advances past "once"
     TT_ASSERT_EQ(g_rx_len, 4u);
-    debug_log_flush_backlog();    // rewind to oldest retained
+    debug_log_replay(g_sink);     // rewind to oldest retained
     drain_all();
     TT_ASSERT_EQ(g_rx_len, 8u);   // "once" replayed to the fresh subscriber
+}
+
+static size_t g_other_len;
+static bool other_cb(const uint8_t *data, size_t len) {
+    (void)data;
+    g_other_len += len;
+    return true;
+}
+
+static void test_sinks_keep_their_own_cursor(void) {
+    setup(true);
+    int other;
+    TT_ASSERT_EQ(debug_log_add_sink(other_cb, &other), ESP_OK);
+    g_other_len = 0;
+    emit("one\n");
+    drain_all();
+    TT_ASSERT_EQ(g_rx_len, 4u);
+    TT_ASSERT_EQ(g_other_len, 0u);   // inactive: its cursor waits at the oldest byte
+    debug_log_set_active(other, true);
+    emit("two\n");
+    drain_all();
+    TT_ASSERT_EQ(g_rx_len, 8u);      // the first sink got only the new line
+    TT_ASSERT_EQ(g_other_len, 8u);   // the second caught up from the start
+}
+
+static void test_sink_table_full(void) {
+    setup(true);
+    int id;
+    for (int i = 1; i < DEBUG_LOG_MAX_SINKS; i++) TT_ASSERT_EQ(debug_log_add_sink(other_cb, &id), ESP_OK);
+    TT_ASSERT_EQ(debug_log_add_sink(other_cb, &id), ESP_ERR_NO_MEM);
 }
 
 TT_MAIN({
@@ -184,5 +215,7 @@ TT_MAIN({
     TT_RUN(test_overrun_drops_oldest);
     TT_RUN(test_drain_delivers_to_notify);
     TT_RUN(test_backpressure_retries);
-    TT_RUN(test_flush_backlog_replays);
+    TT_RUN(test_replay_resends_the_ring);
+    TT_RUN(test_sinks_keep_their_own_cursor);
+    TT_RUN(test_sink_table_full);
 })

@@ -54,7 +54,7 @@ static const char *gesture_name(button_gesture_t g) {
     }
 }
 
-#if CONFIG_APP_BLE_DEBUG
+#if CONFIG_APP_DEBUG_HOOKS
 static volatile int64_t s_inject_until_us;
 
 void button_inject_hold(uint32_t ms) {

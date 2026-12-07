@@ -30,6 +30,7 @@ static inline BaseType_t xTaskCreate(TaskFunction_t fn, const char *name,
 }
 
 static inline TaskHandle_t xTaskGetCurrentTaskHandle(void) { return g_stub_current_task; }
+static inline void         vTaskDelete(TaskHandle_t t)     { (void)t; }
 
 static inline void vTaskDelay(uint32_t ticks) {
     (void)ticks;

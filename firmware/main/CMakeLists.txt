@@ -6,11 +6,12 @@ idf_component_register(
         "relay.c"
         "config.c"
         "ports_sm.c" "ports.c"
+        "api.c" "pairing.c"
         "button_sm.c" "button.c"
         "ota_sm.c" "ota.c"
         "ble_proto.c" "ble.c"
         "auth.c"
-        "debug_log.c"
+        "debug.c" "debug_log.c"
         "pm.c"
     INCLUDE_DIRS "."
     PRIV_REQUIRES

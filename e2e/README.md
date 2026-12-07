@@ -7,7 +7,7 @@ so the suite opens the pairing window and power-cycles with no finger on the but
 
 ## Prerequisites
 
-- Strip flashed with the **debug profile** (`CONFIG_APP_BLE_DEBUG=y`; `make flash`).
+- Strip flashed with the **debug profile** (`CONFIG_APP_DEBUG_HOOKS=y`; `make flash`).
 - A host with a working BLE adapter. On a bonded build the suite pairs a fresh client — see
   [Unattended pairing](#unattended-pairing) for the one-time setup (`brew install blueutil` on macOS).
 - `uv` installed. `uv run` (via `make`) creates the `.venv` on demand — no manual setup.

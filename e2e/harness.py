@@ -1,6 +1,6 @@
 """Hardware-in-the-loop harness: drive a real strip over BLE, observe it via the debug char.
 
-Runs against a live strip flashed with the debug profile (`CONFIG_APP_BLE_DEBUG=y`). The `debug`
+Runs against a live strip flashed with the debug profile (`CONFIG_APP_DEBUG_HOOKS=y`). The `debug`
 characteristic (slot 0A) is the oracle — it notifies a state line on every change and takes
 `button <ms>` / `reboot` writes, so the suite can open the pairing window and power-cycle with no
 finger on the button. Wire format lives in `wire.py`; connection handling here stays minimal and
