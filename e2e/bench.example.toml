@@ -1,0 +1,15 @@
+# The bench for `make integ`: copy to bench.toml (git-ignored; keep it `chmod 600`, it holds secrets) and
+# fill in. E2E_* environment variables override any value here.
+
+strip = "AA:BB:CC:DD:EE:FF"        # BLE address; on macOS the CoreBluetooth UUID (`make list`)
+extra_sdkconfig = ["sdkconfig.bare-board"]   # firmware/ fragments on every variant; drop on a real strip
+flash = "auto"                      # auto: USB when a port is attached, else BLE OTA · usb · ble
+
+[wifi]                              # Wi-Fi builds join it over BLE; unset → the LAN tests skip
+ssid = "My Network"
+psk = "hunter22"
+
+[hass]                              # a live Home Assistant; unset → the HA tests skip
+url = "http://homeassistant.local:8123"
+token = "eyJ…"                      # a long-lived access token (Profile → Security)
+ssh = "homeassistant"               # deploys this checkout's integration and restarts HA core first

@@ -25,8 +25,9 @@ CLICK_TIMEOUT_S = 2.5     # the Return keystroke returns at once; this only caps
 ACCEPT_POLL_S = 0.4       # gap between polls while waiting for the dialog to appear
 ACCEPT_RETRY_S = 1.0      # back off after pressing Return so the bond confirms before a redundant re-press
 RUN_TIMEOUT_S = 20.0      # default subprocess cap
-FORGET_TIMEOUT_S = 30.0   # osascript drives System Settings — reveal + navigate + confirm (~5s typical)
-FORGET_ATTEMPTS = 4       # System Settings' SwiftUI tree races us mid-navigation → transient guard errors
+TIMED_OUT_RC = 124        # what timeout(1) exits with
+SETTINGS_TIMEOUT_S = 30.0   # osascript drives System Settings — reveal + navigate + confirm (~5s typical)
+SETTINGS_ATTEMPTS = 4       # System Settings' SwiftUI tree races us mid-navigation → transient guard errors
 FORGET_RETRY_S = 1.5      # let System Settings settle before re-driving it
 CAN_UNPAIR = sys.platform.startswith("linux") or sys.platform == "darwin"
 _FORGET_SCRIPT = Path(__file__).with_name("forget-strip.applescript")
@@ -114,8 +115,8 @@ async def _run(*argv: str, timeout: float = RUN_TIMEOUT_S) -> tuple[int, str]:
         return p.returncode, p.stdout
     try:
         return await asyncio.to_thread(_blocking)
-    except subprocess.TimeoutExpired as e:
-        raise TimeoutError from e
+    except subprocess.TimeoutExpired:   # a failed attempt, so callers' retries (a hung System Settings) apply
+        return TIMED_OUT_RC, f"{argv[0]} timed out after {timeout:.0f}s"
 
 
 def _require(tool: str) -> str:
@@ -136,18 +137,23 @@ async def forget(address: str) -> None:
         await _run(_require("bluetoothctl"), "remove", address.upper())
         return
     if sys.platform == "darwin":
-        # The forget drives System Settings, whose SwiftUI tree races us mid-navigation (a row found before
-        # its ⓘ button renders, a stale info sheet) → a transient guard error. Re-running from scratch clears
-        # it, and "no strip listed" already returns success (nothing to forget), so retries are idempotent.
-        last = ""
-        for attempt in range(FORGET_ATTEMPTS):
-            rc, out = await _run(_require("osascript"), str(_FORGET_SCRIPT), timeout=FORGET_TIMEOUT_S)
-            if rc == 0:
-                return
-            last = out.strip()
-            await asyncio.sleep(FORGET_RETRY_S)
-        raise HostBtError(f"macOS forget failed after {FORGET_ATTEMPTS} tries: {last}")
+        await _settings_script("forget")
+        return
     raise HostBtError(f"no scriptable BLE unpair on {sys.platform}")
+
+
+async def _settings_script(what: str, *args: str) -> str:
+    """Run the System Settings script; its output. Its SwiftUI tree races us mid-navigation (a row found
+    before its ⓘ button renders, a stale sheet) or hangs → a transient failure. Re-running from scratch
+    clears it, and every action is idempotent ("no strip listed" is success), so retries are safe."""
+    last = ""
+    for _ in range(SETTINGS_ATTEMPTS):
+        rc, out = await _run(_require("osascript"), str(_FORGET_SCRIPT), *args, timeout=SETTINGS_TIMEOUT_S)
+        if rc == 0:
+            return out.strip()
+        last = out.strip()
+        await asyncio.sleep(FORGET_RETRY_S)
+    raise HostBtError(f"macOS {what} failed after {SETTINGS_ATTEMPTS} tries: {last}")
 
 
 async def has_bond(address: str) -> bool:
@@ -160,10 +166,7 @@ async def has_bond(address: str) -> bool:
         low = out.lower()
         return "bonded: yes" in low or "paired: yes" in low
     if sys.platform == "darwin":
-        rc, out = await _run(_require("osascript"), str(_FORGET_SCRIPT), "check", timeout=FORGET_TIMEOUT_S)
-        if rc != 0:
-            raise HostBtError(f"macOS bond check failed: {out.strip()}")
-        return out.strip() == "bonded"
+        return await _settings_script("bond check", "check") == "bonded"
     raise HostBtError(f"no bond check on {sys.platform}")
 
 
@@ -184,7 +187,7 @@ async def pair_in_window(strip, timeout: float = PAIR_TIMEOUT_S) -> None:
                 await asyncio.sleep(0.5)
 
     last = "no attempt"
-    for attempt in range(PAIR_IN_WINDOW_ATTEMPTS):
+    for _ in range(PAIR_IN_WINDOW_ATTEMPTS):
         st = await strip.debug.open_window()
         if not st.window_open:
             raise HostBtError("window did not open")

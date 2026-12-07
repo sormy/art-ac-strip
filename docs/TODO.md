@@ -653,6 +653,7 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
 
 - [ ] **Tag releases from the monorepo** — CLI to PyPI (from `cli/`), OTA images (from `firmware/`), and
   HACS via the mirror + a GitHub Release at `manifest.json`'s version. No per-repo split needed.
+  Firmware side (CI, weekly releases, browser flasher) planned in [RELEASE_PLAN.md](RELEASE_PLAN.md).
 - [x] **(CANCELLED — keeping the monorepo) Split into `art-ac-strip` / `-cli` / `-hass`.** HACS is served
   instead by a generated mirror — `hass/scripts/publish-mirror.sh` subtree-splits `hass/` to
   [`sormy/art-ac-strip-hass`](https://github.com/sormy/art-ac-strip-hass) root (pure git, no `gh`); its HACS

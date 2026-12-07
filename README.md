@@ -2,10 +2,11 @@
 
 <img src="logo.png" alt="art-ac-strip" width="256px" align="left" style="padding: 1em">
 
-**A power strip that does exactly one thing and refuses to phone home about it.** No Wi-Fi, no
-cloud, no Thread, no Matter, no monthly "smart home" newsletter — just Bluetooth and a relay that
-clicks when you tell it to. The best part is no part: nothing to subscribe to, nothing to go down at
-2 a.m., no server in another country deciding whether your grow lights come on tonight.
+**A power strip that does exactly one thing and refuses to phone home about it.** No cloud, no
+Thread, no Matter, no monthly "smart home" newsletter — just Bluetooth (or local Wi-Fi, when you need
+the range) and a relay that clicks when you tell it to. The best part is no part: nothing to
+subscribe to, nothing to go down at 2 a.m., no server in another country deciding whether your grow
+lights come on tonight.
 
 Under the hood it's ESP-IDF firmware that turns a Seeed **XIAO ESP32-C3** into a relay controller
 behind an **open, documented GATT API** any BLE central can drive — your phone, your home-automation
@@ -30,7 +31,7 @@ module's.
 pads. Done. (Meter the pads first, unless you enjoy surprises —
 [`docs/HARDWARE.md`](docs/HARDWARE.md).)
 
-## Why Bluetooth
+## Why Bluetooth first
 
 This strip isn't built for a bedside lamp — it's built to run a **smart farm**: grow lights on a
 photoperiod, irrigation and nutrient pumps on a schedule, exhaust fans that have to kick in before
@@ -43,9 +44,9 @@ that wire: your phone, your Mac, or your Home Assistant hub talks **straight to 
 nothing in between that can be the thing that's down. Count the moving parts between "the timer
 fired" and "the pump ran":
 
-- **Wi-Fi (and cloud):** join the AP, hold a DHCP lease, cross the router — and for the stock
-  firmware, out to a vendor server on another continent and back. Any one down at 2 a.m. and the
-  lights never came on. Four or five single points of failure between a schedule and a relay.
+- **Cloud Wi-Fi (the stock firmware):** join the AP, hold a DHCP lease, cross the router, out to a
+  vendor server on another continent and back. Any one down at 2 a.m. and the lights never came on.
+  Four or five single points of failure between a schedule and a relay.
 - **Thread / Matter:** nicer mesh, but the **border router** bridges Thread onto your IP LAN — so
   you're right back on the same router and Wi-Fi you thought you'd left behind, now with a hub and a
   fabric controller stacked on top. Every always-on box in that chain is one more thing to reboot,
@@ -53,6 +54,11 @@ fired" and "the pump ran":
 - **BLE:** two endpoints — the controller and the strip in the wall. No LAN, no network to join,
   nothing to provision, no third box to keep alive. The only parts that can fail are the two you
   already have.
+- **Local Wi-Fi (this firmware, optional):** for when the strip lives past Bluetooth range — the far
+  end of the greenhouse, the barn. In **AP mode** the strip runs its own network and the controller
+  joins it directly: still two endpoints, no router, just Wi-Fi range. **Station mode** joins your
+  network instead — convenient, but the router is back in the chain. Either way, nothing leaves the
+  building.
 
 And the radio is already everywhere: every phone, laptop, and hub built this decade speaks BLE, so
 there's **no dongle, no custom radio, no bridge** to buy — Home Assistant, a Mac, or a spare ESP32
@@ -120,13 +126,17 @@ Boxed strip → couch-controlled outlets, five steps:
 
 ## Features
 
-- **Aggressively minimal** — no Wi-Fi, cloud, Matter, Thread, or border router. Just BLE and a
-  single button that handles pairing and factory reset (not the outlets — the outlets are BLE's
-  job). Reuses the strip's own hardware — swap the brain, keep the body.
+- **Aggressively minimal** — no cloud, Matter, Thread, or border router. BLE by default; local
+  Wi-Fi as a build option for range ([LAN.md](docs/LAN.md)), set up over BLE without leaving your
+  network. One button handles pairing,
+  Wi-Fi setup, and factory reset (not the outlets — the outlets are the radio's job). Reuses the
+  strip's own hardware — swap the brain, keep the body.
 - **Per-outlet control** — read, write, and notify each of the 6 outlets; flip one over BLE and
   every subscribed client hears about it before the relay's done clicking.
 - **Power-on policy** — per outlet: ON, OFF, or "whatever you were doing before the power blinked,"
   with an inheritable global default for the indecisive.
+- **A name** — "Grow lights" instead of `art-ac-strip-a1b2c3`, set once and shared by BLE, the LAN,
+  and mDNS. Discovery keys on the fixed id, so renaming never orphans a client.
 - **Open BLE protocol** — fully documented GATT, no reverse-engineering required. Any BLE central
   can drive it; see [`docs/BLE.md`](docs/BLE.md).
 - **Three security modes** — `bonded` (the default: encrypted link, strongest), `open+hmac-cmd`
@@ -160,28 +170,28 @@ The entire user interface is one button and one green LED. There is no app to in
 scan, no account — just a button that does three things depending on how long you can commit to
 pressing it:
 
-| Gesture     | Hold   | Action                                                 |
-| ----------- | ------ | ------------------------------------------------------ |
-| Short press | < 2 s  | cancel pairing if it's open; otherwise does nothing    |
-| Medium hold | 2–10 s | open pairing mode (60 s, or until one client bonds)    |
-| Long hold   | ≥ 10 s | factory reset — wipe config + credentials, then reboot |
+| Gesture     | Hold   | Action                                                                                 |
+| ----------- | ------ | -------------------------------------------------------------------------------------- |
+| Short press | < 2 s  | cancel pairing if it's open; otherwise does nothing                                    |
+| Medium hold | 2–10 s | open the pairing window (30 s, or until one client enrolls); Wi-Fi builds: 5 min, with the setup network up |
+| Long hold   | ≥ 10 s | factory reset — wipe config + credentials, then reboot                                 |
 
-The button changes outlets for exactly nobody — that's BLE's job. It only handles pairing and the
-nuclear option.
+The button changes outlets for exactly nobody — that's the radio's job. It only handles pairing,
+Wi-Fi setup, and the nuclear option.
 
 The LED tells you what the button is _about_ to do, so you can let go in time. At 2 s it starts
 breathing (release now → pairing); keep holding to 10 s and it drops to a slow blink (release now →
 factory reset). The action fires on release, matching whatever the LED was just doing — so the strip
 always warns you before it forgets your life.
 
-| LED pattern  | What it means                             |
-| ------------ | ----------------------------------------- |
-| Off          | idle / advertising                        |
-| Solid        | a client is connected                     |
-| Breathe      | pairing armed (held to 2 s, window open)  |
-| Double-blink | OTA flash in progress                     |
-| Fast blink   | fault — latched until a client reconnects |
-| Slow blink   | factory-reset armed (held to 10 s)        |
+| LED pattern  | What it means                                                                  |
+| ------------ | ------------------------------------------------------------------------------ |
+| Off          | idle (advertising, on BLE builds)                                              |
+| Solid        | connected: a BLE client, a Wi-Fi lease, or a device on the strip's own network |
+| Breathe      | pairing armed (held to 2 s, window open)                                       |
+| Double-blink | OTA flash in progress                                                          |
+| Fast blink   | fault — latched until a BLE client reconnects                                  |
+| Slow blink   | factory-reset armed (held to 10 s)                                             |
 
 That green status LED is the only light the firmware drives; the outlet and power/surge LEDs are
 pure hardware (wiring details in [`docs/HARDWARE.md`](docs/HARDWARE.md)).
@@ -200,6 +210,8 @@ pure hardware (wiring details in [`docs/HARDWARE.md`](docs/HARDWARE.md)).
 - [`hass/`](hass/) — Home Assistant integration (HACS custom component), BLE auto-discovery + live
   push.
 - [`docs/BLE.md`](docs/BLE.md) — the BLE protocol: GATT services, payload formats, validation, OTA.
+- [`docs/TESTING.md`](docs/TESTING.md) — unit and hardware-in-the-loop testing: one command per layer.
+- [`docs/LAN.md`](docs/LAN.md) — the Wi-Fi side (in progress): modes, setup, discovery, REST API.
 - [`docs/SECURITY.md`](docs/SECURITY.md) — the three security modes and an honest, wrench-aware
   threat model.
 - [`docs/HARDWARE.md`](docs/HARDWARE.md) — teardown, CB2S rework, GPIO map, relay drive, and the

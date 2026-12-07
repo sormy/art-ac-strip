@@ -24,6 +24,9 @@ for free.
 Credentials are admitted only during a **button-gated enrollment window**: no button, no new
 clients. What gets in persists across reboots; a factory reset is the great forgetting.
 
+Everything above is the Bluetooth side. Wi-Fi builds add a LAN API with its own, weaker story for
+now: [LAN](#lan-wi-fi-builds).
+
 ## `bonded` (default)
 
 > The textbook answer. The textbook ends where the fun begins: keys that look saved tonight and
@@ -98,3 +101,41 @@ command, not _what_ it was, which for an outlet is fine.
 
 So: `bonded` is strongest and the only confidential mode, but it rides one controller; `open+hmac-cmd`
 signs every command and roams freely; `open` trusts the whole room. Pick your trade.
+
+## LAN (Wi-Fi builds)
+
+> Not yet verified on hardware ([plan](WIFI_PLAN.md)).
+
+The LAN API ([LAN.md](LAN.md)) is plain HTTP, built in one of two modes (`CONFIG_APP_LAN_SECURITY`):
+
+- **`open`** (default) — no authentication: **whoever can reach the strip can switch outlets, change
+  policy, and repoint or switch off its Wi-Fi.** On your home network that's every device on it, a
+  compromised smart bulb included. The BLE mode doesn't help here — a `bonded` strip on the LAN is
+  as open as any.
+- **`hmac`** — every write is signed with an enrolled secret, as in BLE `open+hmac-cmd`, and the two
+  share one secret table and **one replay counter**, so a request captured on either radio can't be
+  replayed on the other. Reads stay open, and nothing is encrypted: anyone on the network can watch
+  outlet states and commands. Enrolling needs the button window; the secret crosses the link once.
+  OTA signs the image's SHA-256, checked before the new image can boot.
+
+What still holds:
+
+- **BLE setup skips the setup network.** On BLE + Wi-Fi builds the BLE `wifi` characteristic takes
+  the network's password under the same gate as outlet control: the bond's encryption in `bonded`,
+  a signature in `open+hmac-cmd` — which authenticates but doesn't hide it, so a sniffer in range
+  reads the password as it would on the setup network. `CONFIG_APP_BLE_WIFI_SETUP=n` removes it.
+- **The setup network is button-only.** It comes up for 5 minutes on a 2 s hold and serves just
+  `info`, `wifi`, and (`hmac`) enrollment — no outlet control. Its password is the device id, which
+  anyone nearby can read off the air — and with it, decrypt a session whose join they caught,
+  including the Wi-Fi password and any secret sent. The button and the short window are the guard.
+- **No fallback network.** A station strip that loses its router keeps retrying and never raises a
+  network of its own: jamming the Wi-Fi can't open a door.
+- **AP mode with a password** (WPA2/WPA3) limits the LAN to devices you joined. An AP without one is
+  open to anyone in radio range, which reaches further than BLE.
+- **Nothing leaves the network** — no cloud, no outbound connections; just DHCP and mDNS on the LAN.
+- **A factory reset forgets the Wi-Fi** along with everything else.
+
+Wi-Fi builds stretch the BLE pairing window to the same 5 minutes: one button opens both.
+
+An `open` strip belongs on a network you trust, or running as a password-protected AP.
+

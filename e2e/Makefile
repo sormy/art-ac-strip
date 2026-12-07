@@ -1,5 +1,5 @@
 # art-ac-strip hardware E2E — BLE tests against a real strip (debug build).
-# Find the strip:  make list   →   set it once:  export STRIP_ADDR=40:4C:CA:F4:E5:A2
+# Find the strip:  make list   →   set it once:  export STRIP_ADDR=AA:BB:CC:DD:EE:FF
 # `uv run` auto-creates/syncs .venv, so `make smoke` just works.
 
 # Quiet dots by default; `make <target> V=1` prints each test name as it runs. Either way a live
@@ -7,7 +7,7 @@
 PYTEST := uv run pytest $(if $(V),-v,-q)
 ADDR   := $(if $(STRIP_ADDR),--strip-addr $(STRIP_ADDR),)
 
-.PHONY: help setup list bond unbond smoke main extended regression bonded hmac test all clean
+.PHONY: help setup list bond unbond smoke main extended regression bonded hmac lan test all integ integ-quick clean
 
 help: ## list targets
 	@grep -hE '^[a-z_-]+:.*## ' $(MAKEFILE_LIST) | sort | awk 'BEGIN{FS=":.*## "}{printf "  \033[36m%-12s\033[0m %s\n",$$1,$$2}'
@@ -42,11 +42,20 @@ bonded: ## bonded-only (pairs and factory-resets)
 hmac: ## open+hmac-cmd only
 	$(PYTEST) -m hmac $(ADDR)
 
+lan: ## Wi-Fi builds: the REST API over the LAN (needs E2E_WIFI_SSID + E2E_WIFI_PSK)
+	$(PYTEST) -m lan $(ADDR)
+
 test: ## every applicable test (each run starts from a factory-reset, host-forgotten clean slate)
 	$(PYTEST) $(ADDR)
 
 all: ## alias for `test` — every applicable test
 	$(PYTEST) $(ADDR)
+
+integ: ## the whole matrix: build, flash, and test every firmware variant (bench.toml)
+	uv run python matrix.py $(VARIANTS)
+
+integ-quick: ## the matrix, smoke + LAN + CLI + Home Assistant only
+	uv run python matrix.py --quick $(VARIANTS)
 
 clean: ## drop the venv and caches (keeps uv.lock)
 	rm -rf .venv .pytest_cache __pycache__

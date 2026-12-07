@@ -17,6 +17,8 @@ PORTS_MASK_ALL = (1 << PORTS_COUNT) - 1
 CONTRACT_VERSION = 1
 
 _BASE = "d05e{:04x}-d055-4d05-e000-d055e6d055e6"
+UUID_VENDOR_PREFIX = "d05e"   # every strip characteristic's UUID starts so
+SVC        = _BASE.format(0x0001)
 CHR_PORTS  = _BASE.format(0x0002)
 CHR_POLICY = _BASE.format(0x0003)
 CHR_OTA_CTRL = _BASE.format(0x0004)
@@ -27,13 +29,22 @@ CHR_INFO   = _BASE.format(0x0008)
 CHR_LOGS   = _BASE.format(0x0009)
 CHR_DEBUG  = _BASE.format(0x000A)
 CHR_NAME   = _BASE.format(0x000B)
+CHR_WIFI   = _BASE.format(0x000C)
+ATT_REJECTED = 0xFC                          # WRITE_REQ_REJECTED: also a replayed counter
+WIFI_STATION, WIFI_CONNECTED = 1, 2          # `wifi` read: mode and state codes (BLE.md#wifi)
+WIFI_ERR_NO_AP = 2
+WIFI_IP = slice(3, 7)                          # `wifi` read: [mode][state][error][ipv4]
+NAME_MAX   = 32   # bytes of UTF-8
 
 ADV_COMPANY_ID = 0xFFFF
+ADV_SETTINGS_BONDED = 0x01
+ADV_SETTINGS_WINDOW_OPEN = 0x02
+ADV_SETTINGS_HMAC = 0x04
+ADV_SETTINGS_WIFI = 0x08
 NAME_PREFIX = "art-ac-strip"   # advertised local name is art-ac-strip-<id>
 INFO_LEN   = 2
 STATUS_LEN = (PORTS_COUNT + 7) // 8   # ceil(N/8) LE status bytes — the firmware vends exactly this many
 POLICY_LEN = 1 + (PORTS_COUNT + 3) // 4
-NAME_MAX   = 32   # bytes of UTF-8
 
 # open+hmac-cmd signed writes: command ‖ counter(8 B LE) ‖ HMAC-SHA256(secret, command‖counter)[:16].
 AUTH_SECRET_LEN = 32
@@ -120,6 +131,11 @@ def decode_adv_status(manufacturer_data: dict[int, bytes]) -> int | None:
     if not data or len(data) < 1 + STATUS_LEN:
         return None
     return int.from_bytes(data[1:1 + STATUS_LEN], "little") & PORTS_MASK_ALL
+
+
+def decode_adv_settings(manufacturer_data: dict[int, bytes]) -> int | None:
+    data = manufacturer_data.get(ADV_COMPANY_ID)
+    return data[0] if data else None
 
 
 def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:

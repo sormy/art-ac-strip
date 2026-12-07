@@ -9,7 +9,8 @@ import asyncio
 
 import pytest
 
-from harness import FACTORY_HOLD_MS, PAIRING_HOLD_MS, REBOOT_SETTLE_S
+import wire as proto
+from harness import FACTORY_HOLD_MS, PAIRING_HOLD_MS, REBOOT_SETTLE_S, scan_adv_settings
 
 pytestmark = pytest.mark.extended
 
@@ -19,6 +20,16 @@ async def test_button_opens_window_and_breathes(strip):
     st = await strip.debug.open_window()
     assert st.window_open
     assert st.led == "BREATHE"
+
+
+@pytest.mark.window
+async def test_open_window_shows_in_advert(strip, strip_addr):
+    """A client finds the strip whose button was just held by the advert's window bit."""
+    await strip.debug.open_window()
+    settings = await scan_adv_settings(strip_addr)
+    if settings is None:
+        pytest.skip("advert not observed while connected")
+    assert settings & proto.ADV_SETTINGS_WINDOW_OPEN
 
 
 @pytest.mark.window

@@ -1,1 +1,4 @@
 .DS_Store
+.ha-token
+e2e/bench.toml
+e2e/.matrix/

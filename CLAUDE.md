@@ -60,10 +60,10 @@ ruleset, everywhere.
 
 ## Contract
 
-`docs/BLE.md` is the wire spec. Firmware is the source of truth; `cli/`, `hass/`, and `e2e/` mirror it —
+`docs/BLE.md` and `docs/LAN.md` (Wi-Fi builds) are the wire specs. Firmware is the source of truth; `cli/`, `hass/`, and `e2e/` mirror it —
 a wire change touches all together, `cli/` and `hass/` stay in step, and it lands in the `e2e/` suite
 wherever it can. Keep code, comments, and every Markdown doc consistent with the change — no drift.
-Everything is little-endian and sized to the outlet count N (read from the `info` char at connect, never
+BLE is little-endian; both are sized to the outlet count N (read from `info` at connect, never
 hardcoded).
 
 ## When unsure

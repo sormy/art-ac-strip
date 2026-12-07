@@ -12,11 +12,15 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import re
+import time
+from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from typing import TypeVar
 
 from bleak import BleakClient, BleakScanner
 from bleak.backends.device import BLEDevice
+from bleak.exc import BleakGATTProtocolError
 
 import wire as proto
 
@@ -25,8 +29,8 @@ CHR_DEBUG = proto.CHR_DEBUG
 PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (10000)
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)
 REFUSED_READ_S = 5.0   # a read the strip must refuse: macOS turns the refusal into a re-pair hang, so bound it
-REBOOT_SETTLE_S = 0.5   # pause before the reconnect: it only has to outlast the fast `factory` reboot's
-                        # 50 ms defer (a 0 could grab the still-up pre-reboot strip); connect() then blocks
+REBOOT_SETTLE_S = 1.0   # pause before the reconnect: it only has to outlast the debug reboot's 500 ms
+                        # defer (sooner could grab the still-up pre-reboot strip); connect() then blocks
                         # until the strip is reachable again (~1 s boot floor)
 
 # Connection tuning for a marginal bench link.
@@ -36,6 +40,9 @@ CONNECT_BACKOFF_S = 0.5       # linear backoff base between attempts (× attempt
 DEBUG_PRIME_TIMEOUT_S = 2.0   # best-effort wait for the on-subscribe push when the debug char isn't readable
 DEBUG_POLL_S = 1.0            # debug.wait() re-reads this often — a state-change notify can be dropped under load
 LIST_SCAN_S = 6.0             # passive-scan window for `make list`
+POLL_S = 1.0                  # eventually()'s default re-probe interval
+
+T = TypeVar("T")
 
 SECRET = bytes(range(1, 33))          # the suite's known 32-byte hmac key
 SECRET_B = bytes(range(100, 132))     # a second distinct key
@@ -126,7 +133,7 @@ class DebugChannel:
             await self._c.write_gatt_char(CHR_DEBUG, b"reboot", response=True)
 
     async def factory(self) -> None:
-        """Wipe bonds + config and reboot at once — same result as a factory button hold, no 10.5 s wait."""
+        """Wipe bonds + config and reboot — same result as a factory button hold, no 10.5 s wait."""
         with contextlib.suppress(Exception):  # the disconnect races the ACK; that IS the reset+reboot
             await self._c.write_gatt_char(CHR_DEBUG, b"factory", response=True)
 
@@ -197,8 +204,6 @@ class Strip:
     def client(self) -> BleakClient:
         return self._c
 
-    # ---- reads / control -----------------------------------------------------
-
     async def read_info(self) -> tuple[int, int]:
         return proto.decode_info(bytes(await self._c.read_gatt_char(proto.CHR_INFO)))
 
@@ -207,6 +212,17 @@ class Strip:
 
     async def read_policy(self) -> proto.PowerOnPolicy:
         return proto.decode_policy(bytes(await self._c.read_gatt_char(proto.CHR_POLICY)))
+
+    async def _write_signed(self, char: str, command: bytes) -> None:
+        """Write, signed when a secret is enrolled. A replay refusal while signing means another client (the
+        LAN, the CLI) spent counters on the shared table: resync and send once more, as real clients do."""
+        try:
+            await self._c.write_gatt_char(char, self._wrap(command), response=True)
+        except BleakGATTProtocolError as e:
+            if self.secret is None or e.args[0] != proto.ATT_REJECTED:
+                raise
+            await self.sync_counter()
+            await self._c.write_gatt_char(char, self._wrap(command), response=True)
 
     def _wrap(self, command: bytes) -> bytes:
         """Sign a control command when a secret is enrolled (hmac mode); pass it through otherwise. So the
@@ -218,7 +234,7 @@ class Strip:
         return payload
 
     async def write_ports(self, command: bytes) -> None:
-        await self._c.write_gatt_char(proto.CHR_PORTS, self._wrap(command), response=True)
+        await self._write_signed(proto.CHR_PORTS, command)
 
     async def set_port(self, port: int, on: bool) -> None:
         await self.write_ports(proto.encode_set_port(port, on))
@@ -227,7 +243,7 @@ class Strip:
         await self.write_ports(proto.encode_set_mask(mask))
 
     async def write_policy(self, policy: proto.PowerOnPolicy) -> None:
-        await self._c.write_gatt_char(proto.CHR_POLICY, self._wrap(proto.encode_policy(policy)), response=True)
+        await self._write_signed(proto.CHR_POLICY, proto.encode_policy(policy))
 
     async def read_name(self) -> str | None:
         raw = bytes(await self._c.read_gatt_char(proto.CHR_NAME))
@@ -235,15 +251,29 @@ class Strip:
 
     async def write_name(self, name: str | None) -> None:
         raw = name.encode() if name else b""
-        await self._c.write_gatt_char(proto.CHR_NAME, self._wrap(raw), response=True)
+        await self._write_signed(proto.CHR_NAME, raw)
+
+    @property
+    def has_wifi_setup(self) -> bool:
+        return self._c.services.get_characteristic(proto.CHR_WIFI) is not None
+
+    async def join_wifi(self, ssid: str, psk: str) -> None:
+        await self.write_wifi(bytes([len(ssid.encode())]) + ssid.encode() + psk.encode())
+
+    async def write_wifi(self, raw: bytes) -> None:
+        await self._write_signed(proto.CHR_WIFI, raw)
+
+    async def read_wifi(self) -> tuple[int, int, int, str | None]:
+        """(mode, state, error, ip) as the strip encodes them; ip None while it has none."""
+        raw = bytes(await self._c.read_gatt_char(proto.CHR_WIFI))
+        ip = raw[proto.WIFI_IP]
+        return raw[0], raw[1], raw[2], ".".join(map(str, ip)) if any(ip) else None
 
     async def subscribe_status(self, cb) -> None:
         def on(_s: object, data: bytearray) -> None:
             cb(proto.decode_status(bytes(data)))
 
         await self._c.start_notify(proto.CHR_PORTS, on)
-
-    # ---- open+hmac-cmd -----------------------------------------------------------
 
     async def read_counter(self) -> int:
         return proto.decode_counter(bytes(await self._c.read_gatt_char(proto.CHR_COUNTER)))
@@ -301,7 +331,7 @@ async def reboot_and_read_status(strip: Strip, address: str, settle: float = REB
 
 
 async def factory_reset(strip: Strip, settle: float = REBOOT_SETTLE_S) -> None:
-    """Wipe all bonds + config via the debug `factory` command (immediate, no button hold), then wait out
+    """Wipe all bonds + config via the debug `factory` command (no button hold), then wait out
     the reboot. The old link dies on reboot — the caller reconnects. Guarantees a bonds=0 slate for count
     assertions (a stale strip-side bond turns a re-pair into delete+re-add, not an increment)."""
     await strip.debug.factory()
@@ -334,18 +364,24 @@ async def scan_adv_status(address: str, timeout: float = 10.0) -> int | None:
     return proto.decode_adv_status(adv.manufacturer_data) if adv else None
 
 
+async def scan_adv_settings(address: str, timeout: float = 10.0) -> int | None:
+    """The advert's settings byte without connecting (None if no advert was heard)."""
+    adv = await _advert(address, timeout)
+    return proto.decode_adv_settings(adv.manufacturer_data) if adv else None
+
+
 async def detect_mode(address: str) -> str:
     """'bonded' | 'hmac' | 'open', so the suite gates on the *actual* firmware, not a flag.
 
-    Bonded firmware sets the advert mode byte to 1 (no connection needed). Otherwise connect (open
-    link) and look for the `counter` char that only the open+hmac-cmd build exposes. Run before any test
-    connection is held, so the adapter is free to hear the advert.
+    The advert's settings byte says bonded or hmac (no connection needed). Firmware from before the hmac
+    bit is probed instead: connect (open link) and look for the `counter` char only open+hmac-cmd
+    exposes. Run before any test connection is held, so the adapter is free to hear the advert.
     """
-    adv = await _advert(address)
-    if adv is not None:
-        data = adv.manufacturer_data.get(proto.ADV_COMPANY_ID)
-        if data and data[0] == 1:
-            return "bonded"
+    settings = await scan_adv_settings(address)
+    if settings is not None and settings & proto.ADV_SETTINGS_BONDED:
+        return "bonded"
+    if settings is not None and settings & proto.ADV_SETTINGS_HMAC:
+        return "hmac"
     async with connect(address) as s:
         return "hmac" if s.client.services.get_characteristic(proto.CHR_COUNTER) else "open"
 
@@ -401,3 +437,13 @@ async def _print_strips() -> None:
 
 if __name__ == "__main__":
     asyncio.run(_print_strips())
+
+
+async def eventually(probe: Callable[[], Awaitable[T]], what: str, timeout_s: float, interval_s: float = POLL_S) -> T:
+    """probe()'s first truthy result, re-probed every interval_s; TimeoutError once timeout_s passes."""
+    deadline = time.monotonic() + timeout_s
+    while not (value := await probe()):
+        if time.monotonic() > deadline:
+            raise TimeoutError(f"no {what} after {timeout_s}s (last probe: {value!r})")
+        await asyncio.sleep(interval_s)
+    return value
