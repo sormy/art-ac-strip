@@ -181,3 +181,48 @@ def test_decode_counter_roundtrip() -> None:
     assert p.decode_counter((1234).to_bytes(8, "little")) == 1234
     with pytest.raises(p.ProtocolError):
         p.decode_counter(bytes(7))
+
+
+@pytest.mark.parametrize(
+    ("name", "wire"),
+    [
+        (None, b""),
+        ("Grow lights", b"Grow lights"),
+        ("Сад", "Сад".encode()),
+        ("x" * p.NAME_MAX_LEN, b"x" * p.NAME_MAX_LEN),
+        ("é" * (p.NAME_MAX_LEN // 2), "é".encode() * (p.NAME_MAX_LEN // 2)),
+    ],
+)
+def test_encode_name(name: str | None, wire: bytes) -> None:
+    assert p.encode_name(name) == wire
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "",
+        "x" * (p.NAME_MAX_LEN + 1),
+        "é" * (p.NAME_MAX_LEN // 2 + 1),
+        "a\nb",
+        "\x00",
+        "del\x7f",
+        "c1\x9f",
+        "soft\u00adhyphen",
+        "zero\u200bwidth",
+        "bom\ufeff",
+        "tag\U000e007f",
+    ],
+)
+def test_encode_name_rejects_what_the_strip_rejects(name: str) -> None:
+    with pytest.raises(ValueError, match="name"):
+        p.encode_name(name)
+
+
+@pytest.mark.parametrize(("wire", "name"), [(b"", None), (b"Grow lights", "Grow lights"), ("Сад".encode(), "Сад")])
+def test_decode_name(wire: bytes, name: str | None) -> None:
+    assert p.decode_name(wire) == name
+
+
+def test_decode_name_rejects_invalid_utf8() -> None:
+    with pytest.raises(p.ProtocolError):
+        p.decode_name(b"\xff")

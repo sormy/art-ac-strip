@@ -73,6 +73,7 @@ static const ble_uuid128_t UUID_OTA_CTRL = BLE_UUID128_INIT(UUID_BYTES(0x04, 0x0
 static const ble_uuid128_t UUID_OTA_DATA = BLE_UUID128_INIT(UUID_BYTES(0x05, 0x00));
 #endif
 static const ble_uuid128_t UUID_INFO     = BLE_UUID128_INIT(UUID_BYTES(0x08, 0x00));   // version + port_count
+static const ble_uuid128_t UUID_NAME     = BLE_UUID128_INIT(UUID_BYTES(0x0B, 0x00));   // the user's label
 #if CONFIG_APP_DEBUG_LOGS
 static const ble_uuid128_t UUID_LOGS    = BLE_UUID128_INIT(UUID_BYTES(0x09, 0x00));   // notify: log stream
 #endif
@@ -544,6 +545,28 @@ static int info_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ct
     return os_mbuf_append(ctxt->om, buf, n) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
 }
 
+static int name_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
+    (void)ah; (void)arg;
+    REQUIRE_BONDED(ch);
+    if (ctxt->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        char name[API_NAME_MAX + 1];
+        api_name_get(name);
+        return os_mbuf_append(ctxt->om, name, strlen(name)) == 0 ? 0 : BLE_ATT_ERR_INSUFFICIENT_RES;
+    }
+    if (ctxt->op != BLE_GATT_ACCESS_OP_WRITE_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
+    uint8_t buf[API_NAME_MAX + SIGNED_OVERHEAD];
+    uint16_t len = 0;
+    if (ble_hs_mbuf_to_flat(ctxt->om, buf, sizeof buf, &len) != 0) return BLE_PROTO_ATT_INVALID_LEN;
+    size_t name_len;
+    UNWRAP(buf, len, &name_len);
+    api_err_t r = api_name_set((const char *)buf, name_len);
+    if (r == API_ERR_BAD_ARG) {
+        ESP_LOGW(TAG, "name rejected len=%u", (unsigned)name_len);
+        return BLE_PROTO_ATT_REJECTED;
+    }
+    return r == API_OK ? 0 : BLE_PROTO_ATT_UNLIKELY;
+}
+
 static int serial_number_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ctxt, void *arg) {
     (void)ch; (void)ah; (void)arg;
     if (ctxt->op != BLE_GATT_ACCESS_OP_READ_CHR) return BLE_ATT_ERR_REQ_NOT_SUPPORTED;
@@ -650,6 +673,7 @@ static const struct ble_gatt_chr_def s_custom_chrs[] = {
     { .uuid = &UUID_OTA_DATA.u, .access_cb = ota_data_access, .flags = CTRL_WRITE },
 #endif
     { .uuid = &UUID_INFO.u,     .access_cb = info_access,     .flags = CTRL_READ },
+    { .uuid = &UUID_NAME.u,     .access_cb = name_access,     .flags = CTRL_READ | CTRL_WRITE },
 #if CONFIG_APP_DEBUG_LOGS
     { .uuid = &UUID_LOGS.u, .access_cb = logs_access,
       .flags = BLE_GATT_CHR_F_NOTIFY | BLE_GATT_CHR_F_WRITE, .val_handle = &s_h_chr[SUB_LOGS] },

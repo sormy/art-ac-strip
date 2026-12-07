@@ -61,6 +61,10 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sp.add_argument("policy", choices=list(PORT_POLICY), help="power-on behaviour ('system' follows the system policy)")
     sp = sub.add_parser("system-policy", help="set the system policy that 'system' outlets follow")
     sp.add_argument("policy", choices=list(SYSTEM_POLICY), help="system power-on behaviour")
+    sp = sub.add_parser("name", help="show the strip's name, or set or clear it")
+    group = sp.add_mutually_exclusive_group()
+    group.add_argument("name", nargs="?", help=f"new name: 1-{proto.NAME_MAX_LEN} bytes of UTF-8")
+    group.add_argument("--clear", action="store_true", help="drop the name")
     sub.add_parser("enroll", help="enroll an open+hmac-cmd secret (hold the button first); saves it locally")
     sub.add_parser("version", help="print the running firmware version")
     sub.add_parser("hold", help="connect and keep the link open (Ctrl-C to release); no reads/writes")
@@ -70,9 +74,14 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     return p.parse_args(argv)
 
 
-def render_status(serial: str, mask: int, policy: proto.PowerOnPolicy, port_count: int) -> str:
+def label(device_id: str, name: str | None) -> str:
+    """How a strip is shown: its name beside the fixed id, or the id alone."""
+    return f"{name} ({device_id})" if name else device_id
+
+
+def render_status(serial: str, name: str | None, mask: int, policy: proto.PowerOnPolicy, port_count: int) -> str:
     states = proto.port_states(mask, port_count)
-    header = f"{serial or 'art-ac-strip'}   {sum(states)}/{port_count} outlets on"
+    header = f"{label(serial or 'art-ac-strip', name)}   {sum(states)}/{port_count} outlets on"
     rows = ["port  state  policy", "----  -----  ------"]
     for i in range(port_count):
         rows.append(f"{i:>4}  {'ON ' if states[i] else 'off'}    {policy.per_port[i].name}")
@@ -117,12 +126,14 @@ async def _dispatch(args: argparse.Namespace) -> int:
         if cmd == "ota":
             return await _ota(address, args.file, secret)  # owns its own connect + retry loop
         # control commands require auth on an open+hmac-cmd strip; reads don't.
-        async with ble_client.connect(address, secret, require_auth=cmd not in _READONLY) as strip:
+        async with ble_client.connect(address, secret, require_auth=not _reads_only(cmd, args)) as strip:
             if cmd == "version":
                 print(await strip.read_version())
                 with contextlib.suppress(Exception):
                     version, port_count = await strip.read_info()
                     print(f"contract v{version}, {port_count} ports", file=sys.stderr)
+            elif _reads_name(cmd, args):
+                await _print_name(strip)
             elif cmd == "hold":
                 await _hold(strip)
             elif cmd == "logs":
@@ -137,6 +148,22 @@ async def _dispatch(args: argparse.Namespace) -> int:
         print(f"error: {describe_error(e)}", file=sys.stderr)
         return 1
     return 0
+
+
+def _reads_name(cmd: str, args: argparse.Namespace) -> bool:
+    return cmd == "name" and args.name is None and not args.clear
+
+
+def _reads_only(cmd: str, args: argparse.Namespace) -> bool:
+    return cmd in _READONLY or _reads_name(cmd, args)
+
+
+async def _print_name(strip: ble_client.StripClient) -> None:
+    name = await strip.read_name()
+    if name is None:
+        print("no name set", file=sys.stderr)
+    else:
+        print(name)
 
 
 def _key_bytes(hexed: str) -> bytes:
@@ -272,6 +299,8 @@ async def _apply(cmd: str, args: argparse.Namespace, strip: ble_client.StripClie
         await strip.set_policy(args.port, PORT_POLICY[args.policy])
     elif cmd == "system-policy":
         await strip.set_system_policy(SYSTEM_POLICY[args.policy])
+    elif cmd == "name":
+        await strip.set_name(args.name)  # None with --clear
 
 
 async def _show_status(strip: ble_client.StripClient) -> None:
@@ -279,7 +308,11 @@ async def _show_status(strip: ble_client.StripClient) -> None:
         serial = await strip.read_serial()
     except Exception:  # noqa: BLE001 — DIS optional
         serial = ""
-    print(render_status(serial, await strip.read_status(), await strip.read_policy(), strip.port_count))
+    try:
+        name = await strip.read_name()
+    except proto.NameUnsupported:
+        name = None  # nothing to show beside the id
+    print(render_status(serial, name, await strip.read_status(), await strip.read_policy(), strip.port_count))
 
 
 async def _pick_address(scan_timeout: float) -> str | None:

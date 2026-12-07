@@ -29,6 +29,9 @@ uv run art-ac-strip all-on              # / all-off
 uv run art-ac-strip mask 0x05           # set every outlet from a 6-bit mask
 uv run art-ac-strip default 3 last      # outlet 3 power-on policy: off | on | last | default
 uv run art-ac-strip default-policy on   # what "default" outlets inherit: off | on | last
+uv run art-ac-strip name                # print the strip's name
+uv run art-ac-strip name "Grow lights"  # name it: 1–32 bytes of UTF-8, no control or format characters
+uv run art-ac-strip name --clear        # back to just the id
 
 uv run art-ac-strip version             # print the running firmware version
 uv run art-ac-strip ota fw.bin          # push a firmware image over BLE, then reboot
@@ -71,6 +74,8 @@ port  state  default
   5   off    OFF
 system default: OFF
 ```
+
+A named strip heads it with `Grow lights (art-ac-strip-f4dc42)`; the id never changes.
 
 A `SYSTEM` outlet follows the `system default` policy on power-up; set it with `default <port> default`
 and change the system policy with `default-policy <off|on|last>`.

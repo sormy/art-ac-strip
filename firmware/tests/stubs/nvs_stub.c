@@ -18,6 +18,7 @@ static entry_t s_store[MAX_ENTRIES];
 
 int g_stub_nvs_open_err          = 0;
 int g_stub_nvs_erase_all_calls   = 0;
+int g_stub_nvs_set_str_err       = 0;
 int g_stub_nvs_flash_init_err    = 0;
 int g_stub_nvs_flash_erase_calls = 0;
 
@@ -25,6 +26,7 @@ void nvs_stub_reset(void) {
     memset(s_store, 0, sizeof s_store);
     g_stub_nvs_open_err          = 0;
     g_stub_nvs_erase_all_calls   = 0;
+    g_stub_nvs_set_str_err       = 0;
     g_stub_nvs_flash_init_err    = 0;
     g_stub_nvs_flash_erase_calls = 0;
 }
@@ -125,6 +127,23 @@ esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *val, size_t 
     if (!e) return ESP_FAIL;
     memcpy(e->val, val, len);
     e->len = len;
+    return ESP_OK;
+}
+
+esp_err_t nvs_get_str(nvs_handle_t h, const char *key, char *out, size_t *len) {
+    return nvs_get_blob(h, key, out, len);   // stored with its terminator
+}
+
+esp_err_t nvs_set_str(nvs_handle_t h, const char *key, const char *val) {
+    if (g_stub_nvs_set_str_err) return g_stub_nvs_set_str_err;
+    return nvs_set_blob(h, key, val, strlen(val) + 1);
+}
+
+esp_err_t nvs_erase_key(nvs_handle_t h, const char *key) {
+    (void)h;
+    entry_t *e = find(key);
+    if (!e) return ESP_ERR_NVS_NOT_FOUND;
+    memset(e, 0, sizeof *e);
     return ESP_OK;
 }
 

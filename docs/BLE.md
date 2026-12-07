@@ -35,6 +35,7 @@ the characteristics apart):
 | `info`            | 08   | read                | contract version + outlet count           |
 | `logs`            | 09   | notify, write       | log stream; a write replays the backlog   |
 | `debug`           | 0A   | read, write, notify | test hooks: state (read/notify) + drive   |
+| `name`            | 0B   | read, write         | the strip's name (UTF-8; empty = unset)   |
 | DIS serial #      | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                     |
 | DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
@@ -54,6 +55,7 @@ subscribes, then writes once (payload ignored).
 | -------------------------- | ---- | ----- | ------ |
 | `ports`, `power_on_policy` | bond | bond  | bond   |
 | `info`                     | bond | —     | —      |
+| `name`                     | bond | bond  | —      |
 | `ota_ctrl`, `ota_data`     | —    | bond  | —      |
 | `logs` (debug)             | —    | open  | open   |
 | `debug` (debug)            | open | open  | open   |
@@ -66,6 +68,7 @@ but writes are unsigned (bench-only):
 | -------------------------- | ---- | ------- | ------ |
 | `ports`, `power_on_policy` | open | signed¹ | open   |
 | `info`                     | open | —       | —      |
+| `name`                     | open | signed¹ | —      |
 | `ota_ctrl`, `ota_data`     | —    | signed¹ | —      |
 | `counter`                  | open | —       | —      |
 | `enroll`                   | —    | window² | —      |
@@ -87,6 +90,14 @@ Two bytes, read-only: `version | port_count` — `01 06` on a stock 6-outlet str
 `uint8` (1..255). Read it first: N sizes the `status` and `power_on_policy` payloads. The version byte
 is `1`; centrals can ignore it until a v2 contract diverges. Read post-connect (post-bond in `bonded`);
 it never changes, so there's no notify.
+
+## `name`
+
+The strip's name — a label for people, beside the fixed `art-ac-strip-XXXXXX` id. The advert and the
+GAP device name stay the id, so discovery never depends on it. A read returns the UTF-8 bytes (none
+while unset); a write of 1–32 bytes sets it, an empty write clears it. Control or format (Unicode Cf) characters or
+invalid UTF-8 → `WRITE_REQ_REJECTED`; over 32 bytes → `INVALID_ATTR_VALUE_LEN`; a name that can't be saved
+→ `UNLIKELY_ERROR`. Signed like a control write in `open+hmac-cmd`.
 
 ## `ports`
 
@@ -229,7 +240,7 @@ bonded mode would mean carrying the strip to each Home Assistant adapter to pair
 proxies may not persist bonds at all. So open+hmac-cmd drops bonding for a plaintext link that roams
 anywhere, signing each _write_ with an HMAC (replay counter, secret table, a tag per command). Each
 write stands alone — no handshake, no session state — so it survives HA's pooling and proxy hops.
-Reads stay open; only `ports` / `power_on_policy` / `ota_*` writes are signed:
+Reads stay open; only `ports` / `power_on_policy` / `name` / `ota_*` writes are signed:
 
 ```
 command ‖ counter (8 B LE) ‖ HMAC-SHA256(secret, command ‖ counter)[:16]

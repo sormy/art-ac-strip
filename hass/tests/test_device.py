@@ -8,7 +8,7 @@ from bleak.exc import BleakError
 from homeassistant.exceptions import ConfigEntryAuthFailed
 
 from custom_components.art_ac_strip import const, device
-from custom_components.art_ac_strip.device import StripDevice
+from custom_components.art_ac_strip.device import StripDevice, StripInfo
 
 
 class FakeBLEDevice:
@@ -25,7 +25,9 @@ class FakeClient:
         policy: bytes = bytes(3),
         counter: int | None = None,  # set → strip exposes CHR_COUNTER (open+hmac-cmd), at this value
         has_ports: bool = True,  # cleared → simulate incomplete GATT discovery
+        name: bytes | None = None,  # set → strip exposes CHR_NAME with this value
     ) -> None:
+        self._name = name
         self._status = status
         self._policy = bytes(policy)
         self._counter = counter
@@ -38,18 +40,21 @@ class FakeClient:
         return True
 
     class _Services:
-        def __init__(self, has_counter: bool, has_ports: bool) -> None:
+        def __init__(self, has_counter: bool, has_ports: bool, has_name: bool) -> None:
             self._has_counter = has_counter
             self._has_ports = has_ports
+            self._has_name = has_name
 
         def get_characteristic(self, uuid: str):
             if uuid == const.CHR_PORTS:
                 return object() if self._has_ports else None
+            if uuid == const.CHR_NAME:
+                return object() if self._has_name else None
             return object() if (self._has_counter and uuid == const.CHR_COUNTER) else None
 
     @property
     def services(self) -> "FakeClient._Services":
-        return FakeClient._Services(self._counter is not None, self._has_ports)
+        return FakeClient._Services(self._counter is not None, self._has_ports, self._name is not None)
 
     async def write_gatt_char(self, uuid: str, payload: bytes, response: bool) -> None:
         self.written.append((uuid, bytes(payload)))
@@ -61,6 +66,8 @@ class FakeClient:
             return self._counter.to_bytes(const.COUNTER_LEN, "little")
         if uuid == const.CHR_INFO:
             return bytes([1, 6])  # [version][port_count]
+        if uuid == const.CHR_NAME and self._name is not None:
+            return self._name
         if uuid == const.CHR_POLICY:
             return self._policy
         return bytes([self._status])
@@ -212,11 +219,20 @@ def test_port_count_unknown_until_set() -> None:
     assert dev.policy is None
 
 
-async def test_read_info_returns_outlet_count(monkeypatch) -> None:
-    client = FakeClient(0)
+@pytest.mark.parametrize(
+    ("name", "expected"),
+    [
+        (None, None),  # firmware from before names: no characteristic
+        (b"", None),  # unset
+        ("Grow lights ☀".encode(), "Grow lights ☀"),
+        (b"bad \xff", "bad \ufffd"),
+    ],
+)
+async def test_read_info_returns_outlet_count_and_name(monkeypatch, name, expected) -> None:
+    client = FakeClient(0, name=name)
     patch_connect(monkeypatch, client)
     dev = StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")
-    assert await dev.async_read_info() == 6
+    assert await dev.async_read_info() == StripInfo(port_count=6, name=expected)
     assert dev.port_count == 6
 
 

@@ -85,10 +85,12 @@ extern size_t   g_fake_ota_last_write_len;
 extern ota_result_t g_fake_ota_begin_ret, g_fake_ota_write_ret, g_fake_ota_end_ret;
 extern int g_stub_esp_restart_calls;
 extern int g_fake_config_factory_reset_calls;
+extern char      g_fake_config_name[];
+extern esp_err_t g_fake_config_set_name_err;
 
 enum { SVC_DIS = 0, SVC_CUSTOM = 1 };
 enum { CHR_DIS_SERIAL = 0, CHR_DIS_FW_REV = 1 };
-enum { CHR_PORTS = 0, CHR_POLICY = 1, CHR_OTA_CTRL = 2, CHR_OTA_DATA = 3, CHR_INFO = 4, CHR_DEBUG = 5 };
+enum { CHR_PORTS = 0, CHR_POLICY = 1, CHR_OTA_CTRL = 2, CHR_OTA_DATA = 3, CHR_INFO = 4, CHR_NAME = 5, CHR_DEBUG = 6 };
 #define PORTS_ATTR_HANDLE 1   // val_handles assigned in table order: ports, policy, debug
 #define DEBUG_ATTR_HANDLE 3
 
@@ -172,6 +174,8 @@ static void reset_world(void) {
     g_fake_ota_last_write_len = 0;
     g_stub_esp_restart_calls = 0;
     g_fake_config_factory_reset_calls = 0;
+    g_fake_config_name[0] = '\0';
+    g_fake_config_set_name_err = 0;
     g_fake_button_inject_calls = 0;
     g_fake_button_inject_ms = 0;
     ble_hs_cfg.store_write_cb = NULL;   // so ble_init re-inits the bond store each test
@@ -318,6 +322,31 @@ static void test_info_write_rejected(void) {
 }
 
 // ---- power-on policy characteristic ----
+
+static void test_name_round_trip(void) {
+    reset_world();
+    struct os_mbuf out = {0};
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_NAME, BLE_GATT_ACCESS_OP_READ_CHR, NULL, 0, &out), 0);
+    TT_ASSERT_EQ(out.len, 0);                                   // unset reads empty
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_NAME, BLE_GATT_ACCESS_OP_WRITE_CHR, "Grow lights", 11, NULL), 0);
+    struct os_mbuf again = {0};
+    access(SVC_CUSTOM, CHR_NAME, BLE_GATT_ACCESS_OP_READ_CHR, NULL, 0, &again);
+    TT_ASSERT(again.len == 11 && memcmp(again.data, "Grow lights", 11) == 0);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_NAME, BLE_GATT_ACCESS_OP_WRITE_CHR, "", 0, NULL), 0);
+    TT_ASSERT_EQ(g_fake_config_name[0], '\0');                 // an empty write clears
+}
+
+static void test_name_write_errors(void) {
+    reset_world();
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_NAME, BLE_GATT_ACCESS_OP_WRITE_CHR, "a\tb", 3, NULL), BLE_PROTO_ATT_REJECTED);
+    char long_name[API_NAME_MAX + 1];
+    memset(long_name, 'x', sizeof long_name);
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_NAME, BLE_GATT_ACCESS_OP_WRITE_CHR, long_name, sizeof long_name, NULL),
+                 BLE_PROTO_ATT_INVALID_LEN);
+    g_fake_config_set_name_err = ESP_FAIL;
+    TT_ASSERT_EQ(access(SVC_CUSTOM, CHR_NAME, BLE_GATT_ACCESS_OP_WRITE_CHR, "ok", 2, NULL), BLE_PROTO_ATT_UNLIKELY);
+    TT_ASSERT_EQ(g_fake_config_name[0], '\0');
+}
 
 static void test_policy_read_encodes(void) {
     reset_world();
@@ -1183,6 +1212,8 @@ TT_MAIN(
     TT_RUN(test_ports_write_propagates_rejection);
     TT_RUN(test_info_read_encodes);
     TT_RUN(test_info_write_rejected);
+    TT_RUN(test_name_round_trip);
+    TT_RUN(test_name_write_errors);
     TT_RUN(test_policy_read_encodes);
     TT_RUN(test_policy_write_dispatches);
     TT_RUN(test_policy_write_bad_length);

@@ -26,6 +26,29 @@ static void seed_u8(const char *key, uint8_t v) {
     nvs_set_u8(h, key, v);
 }
 
+static void test_name_persists_and_clears(void) {
+    nvs_stub_reset();
+    TT_ASSERT_EQ(config_init(), ESP_OK);
+    char name[CONFIG_NAME_MAX + 1];
+    config_get_name(name);
+    TT_ASSERT_EQ(name[0], '\0');                                    // unset until set
+    TT_ASSERT_EQ(config_set_name(""), ESP_OK);                      // clearing an unset name
+    TT_ASSERT_EQ(config_set_name("Desk"), ESP_OK);
+    TT_ASSERT_EQ(config_init(), ESP_OK);                            // survives a reboot
+    config_get_name(name);
+    TT_ASSERT(strcmp(name, "Desk") == 0);
+    TT_ASSERT_EQ(config_set_name("123456789012345678901234567890123"), ESP_ERR_INVALID_ARG);
+    g_stub_nvs_set_str_err = ESP_FAIL;
+    TT_ASSERT_EQ(config_set_name("Other"), ESP_FAIL);
+    g_stub_nvs_set_str_err = 0;
+    config_get_name(name);
+    TT_ASSERT(strcmp(name, "Desk") == 0);                           // a failed save changes nothing
+    TT_ASSERT_EQ(config_set_name(""), ESP_OK);
+    TT_ASSERT_EQ(config_init(), ESP_OK);
+    config_get_name(name);
+    TT_ASSERT_EQ(name[0], '\0');
+}
+
 static void test_first_boot_policies_inherit_system(void) {
     nvs_stub_reset();
     TT_ASSERT_EQ(config_init(), ESP_OK);
@@ -137,6 +160,7 @@ static void test_firmware_changed_tracks_build_id(void) {
 }
 
 TT_MAIN(
+    TT_RUN(test_name_persists_and_clears);
     TT_RUN(test_first_boot_policies_inherit_system);
     TT_RUN(test_system_policy_roundtrip_and_persist);
     TT_RUN(test_system_policy_rejects_inherit_value);

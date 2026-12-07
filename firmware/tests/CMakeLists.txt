@@ -23,6 +23,7 @@ endfunction()
 add_tt_test(test_ports_sm   ../main/ports_sm.c)
 add_tt_test(test_ble_proto  ../main/ble_proto.c)
 add_tt_test(test_ota_sm     ../main/ota_sm.c)
+add_tt_test(test_utf8       ../main/utf8.c)
 
 add_tt_test_stubbed(test_button_sm ../main/button_sm.c)
 add_tt_test_stubbed(test_button    ../main/button.c ../main/button_sm.c)
@@ -44,12 +45,12 @@ add_tt_test_stubbed(test_ota       ../main/ota.c ../main/ota_sm.c stubs/ota_stub
 add_tt_test_stubbed(test_ports     ../main/ports.c ../main/ports_sm.c
                                    fakes/fake_relay.c fakes/fake_config.c)
 
-add_tt_test_stubbed(test_api     ../main/api.c fakes/fake_ports.c fakes/fake_config.c)
+add_tt_test_stubbed(test_api     ../main/api.c ../main/utf8.c fakes/fake_ports.c fakes/fake_config.c)
 add_tt_test_stubbed(test_pairing ../main/pairing.c fakes/fake_led.c)
 add_tt_test_stubbed(test_debug   ../main/debug.c ../main/pairing.c
                                  fakes/fake_led.c fakes/fake_button.c fakes/fake_config.c)
 
-add_tt_test_stubbed(test_ble       ../main/ble.c ../main/ble_proto.c ../main/api.c ../main/pairing.c
+add_tt_test_stubbed(test_ble       ../main/ble.c ../main/ble_proto.c ../main/api.c ../main/utf8.c ../main/pairing.c
                                    ../main/debug.c fakes/fake_button.c stubs/ble_stubs.c
                                    fakes/fake_ports.c fakes/fake_led.c fakes/fake_ota.c
                                    fakes/fake_config.c)

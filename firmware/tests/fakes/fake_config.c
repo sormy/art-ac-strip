@@ -11,6 +11,17 @@ esp_err_t      g_fake_config_set_last_state_err   = 0;
 
 esp_err_t config_init(void) { return 0; }
 
+char      g_fake_config_name[CONFIG_NAME_MAX + 1];
+esp_err_t g_fake_config_set_name_err;
+
+void config_get_name(char out[CONFIG_NAME_MAX + 1]) { memcpy(out, g_fake_config_name, sizeof g_fake_config_name); }
+
+esp_err_t config_set_name(const char *name) {
+    if (g_fake_config_set_name_err) return g_fake_config_set_name_err;
+    strcpy(g_fake_config_name, name);
+    return 0;
+}
+
 void config_get_policies(port_power_on_policy_t out[PORTS_COUNT]) {
     memcpy(out, g_fake_config_policies, sizeof g_fake_config_policies);
 }

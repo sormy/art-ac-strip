@@ -6,7 +6,7 @@ idf_component_register(
         "relay.c"
         "config.c"
         "ports_sm.c" "ports.c"
-        "api.c" "pairing.c"
+        "api.c" "pairing.c" "utf8.c"
         "button_sm.c" "button.c"
         "ota_sm.c" "ota.c"
         "ble_proto.c" "ble.c"

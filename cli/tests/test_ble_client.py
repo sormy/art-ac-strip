@@ -27,20 +27,22 @@ class FakeClient:
         self.disconnect_raises = False
         self.fail_reboot_write = False
         self.has_counter_char = False  # open+hmac-cmd strips expose CHR_COUNTER
+        self.has_name_char = True  # firmware before names has no CHR_NAME
         self.refuse_writes = False  # strip rejects control with refuse_code
         self.refuse_code = BleakGATTProtocolErrorCode.INSUFFICIENT_AUTHENTICATION  # bonded: unbonded link
         self.refuse_reads = False  # bonded strip rejects unbonded reads too
 
     class _Services:
-        def __init__(self, present: bool) -> None:
+        def __init__(self, present: set[str]) -> None:
             self._present = present
 
         def get_characteristic(self, uuid: str):
-            return object() if (self._present and uuid == proto.CHR_COUNTER) else None
+            return object() if uuid in self._present else None
 
     @property
     def services(self) -> "FakeClient._Services":
-        return FakeClient._Services(self.has_counter_char)
+        present = {proto.CHR_COUNTER} if self.has_counter_char else set()
+        return FakeClient._Services(present | ({proto.CHR_NAME} if self.has_name_char else set()))
 
     async def connect(self) -> None:
         self.connect_calls += 1
@@ -430,3 +432,69 @@ async def test_connect_no_secret_read_only_is_allowed(monkeypatch) -> None:
     async with ble_client.connect("AA", None, require_auth=False):  # a read signs nothing
         pass
     assert not any(w[0] == proto.CHR_PORTS for w in created["client"].writes)
+
+
+async def test_read_name(strip, fake) -> None:
+    fake.reads[proto.CHR_NAME] = b""
+    assert await strip.read_name() is None
+    fake.reads[proto.CHR_NAME] = "Grow lights".encode()
+    assert await strip.read_name() == "Grow lights"
+    fake.has_name_char = False  # firmware that predates names
+    with pytest.raises(proto.NameUnsupported):
+        await strip.read_name()
+
+
+@pytest.mark.parametrize(("name", "wire"), [("Grow lights", b"Grow lights"), (None, b"")])
+async def test_set_name_writes_utf8_or_clears(strip, fake, name, wire) -> None:
+    await strip.set_name(name)
+    assert fake.writes == [(proto.CHR_NAME, wire, True)]
+
+
+async def test_set_name_rejects_bad_text_before_io(strip, fake) -> None:
+    with pytest.raises(ValueError, match="control"):
+        await strip.set_name("a\tb")
+    assert fake.writes == []
+
+
+@pytest.mark.parametrize(
+    ("code", "message"),
+    [
+        (BleakGATTProtocolErrorCode.WRITE_REQUEST_REJECTED, "rejected the name"),
+        (BleakGATTProtocolErrorCode.INVALID_ATTRIBUTE_VALUE_LENGTH, "too long"),
+        (BleakGATTProtocolErrorCode.UNLIKELY_ERROR, "couldn't save"),
+    ],
+)
+async def test_set_name_refusal_is_named(strip, fake, code, message) -> None:
+    fake.refuse_writes, fake.refuse_code = True, code
+    with pytest.raises(ble_client.NameRefused, match=message):
+        await strip.set_name("Grow lights")
+
+
+async def test_set_name_passes_other_errors_through(strip, fake) -> None:
+    fake.refuse_writes, fake.refuse_code = True, BleakGATTProtocolErrorCode.INSUFFICIENT_RESOURCE
+    with pytest.raises(BleakGATTProtocolError):
+        await strip.set_name("Grow lights")
+
+
+def _patch_hmac_client(monkeypatch, created: dict, counter: int, **client_attrs) -> None:
+    reads = {proto.CHR_INFO: bytes([1, 6]), proto.CHR_COUNTER: counter.to_bytes(proto.COUNTER_LEN, "little")}
+    _patch_client(monkeypatch, created, has_counter_char=True, reads=reads, **client_attrs)
+
+
+async def test_set_name_is_signed_on_hmac_strips(monkeypatch) -> None:
+    created: dict = {}
+    secret = bytes(range(32))
+    _patch_hmac_client(monkeypatch, created, 9)
+    async with ble_client.connect("AA", secret, require_auth=True) as strip:
+        await strip.set_name("Grow lights")
+        await strip.set_name(None)
+    writes = [w[1] for w in created["client"].writes if w[0] == proto.CHR_NAME]
+    assert writes == [proto.sign_command(secret, 10, b"Grow lights"), proto.sign_command(secret, 11, b"")]
+
+
+async def test_set_name_refusal_on_hmac_strips_survives_the_counter_resync(monkeypatch) -> None:
+    code = BleakGATTProtocolErrorCode.WRITE_REQUEST_REJECTED
+    _patch_hmac_client(monkeypatch, {}, 0, refuse_writes=True, refuse_code=code)
+    async with ble_client.connect("AA", bytes(32)) as strip:
+        with pytest.raises(ble_client.NameRefused):
+            await strip.set_name("Grow lights")

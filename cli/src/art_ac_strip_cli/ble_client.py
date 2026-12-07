@@ -29,6 +29,13 @@ _AUTH_ERROR_CODES = frozenset(
     }
 )
 
+# Why the strip refuses a `name` write (docs/BLE.md#name).
+_NAME_REFUSALS = {
+    int(BleakGATTProtocolErrorCode.WRITE_REQUEST_REJECTED): "the strip rejected the name",
+    int(BleakGATTProtocolErrorCode.INVALID_ATTRIBUTE_VALUE_LENGTH): "the strip rejected the name as too long",
+    int(BleakGATTProtocolErrorCode.UNLIKELY_ERROR): "the strip couldn't save the name",
+}
+
 _CONTROL_REFUSED = (
     "control refused — this client isn't paired with the strip. "
     "Put it in pairing mode (hold the button) and pair again."
@@ -37,6 +44,10 @@ _CONTROL_REFUSED = (
 
 class NotAuthorized(RuntimeError):
     """The strip refused access — not a cryptic ATT code. Re-pair (bonded) or fix the key (hmac)."""
+
+
+class NameRefused(RuntimeError):
+    """The strip refused a `name` write: bad text, too long, or it couldn't save it."""
 
 
 def _is_auth_refusal(e: BaseException) -> bool:
@@ -198,6 +209,23 @@ class StripClient:
 
     async def all_off(self) -> None:
         await self._write_ports(proto.encode_all_off())
+
+    async def read_name(self) -> str | None:
+        """None while unset; NameUnsupported on firmware without the characteristic."""
+        if self._c.services.get_characteristic(proto.CHR_NAME) is None:
+            raise proto.NameUnsupported
+        return proto.decode_name(bytes(await self._c.read_gatt_char(proto.CHR_NAME)))
+
+    async def set_name(self, name: str | None) -> None:
+        """Name the strip; None clears it. Invalid text raises ValueError before anything is sent."""
+        payload = proto.encode_name(name)
+        try:
+            await self._write_cmd(proto.CHR_NAME, payload)
+        except BleakGATTProtocolError as e:
+            refusal = _NAME_REFUSALS.get(e.args[0]) if e.args else None
+            if refusal is None:
+                raise
+            raise NameRefused(refusal) from e
 
     async def write_policy(self, policy: proto.PowerOnPolicy) -> None:
         await self._write_cmd(proto.CHR_POLICY, proto.encode_policy(policy))

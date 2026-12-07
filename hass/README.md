@@ -8,6 +8,8 @@
 Exposes the six outlets of an art-ac-strip as Home Assistant **switch** entities over BLE.
 
 - Auto-discovered by name (`art-ac-strip-*`).
+- Added under the strip's own name when it has one, else its id. The name is read once at setup:
+  renaming the strip later doesn't rename the device in HA — rename it there.
 - State comes from the advertised status byte — no connection is needed to read it. Control opens a
   connection and reuses it for follow-up commands, dropping it after ~30 s idle and retrying
   transient drops.

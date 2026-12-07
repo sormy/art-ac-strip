@@ -229,6 +229,14 @@ class Strip:
     async def write_policy(self, policy: proto.PowerOnPolicy) -> None:
         await self._c.write_gatt_char(proto.CHR_POLICY, self._wrap(proto.encode_policy(policy)), response=True)
 
+    async def read_name(self) -> str | None:
+        raw = bytes(await self._c.read_gatt_char(proto.CHR_NAME))
+        return raw.decode() if raw else None
+
+    async def write_name(self, name: str | None) -> None:
+        raw = name.encode() if name else b""
+        await self._c.write_gatt_char(proto.CHR_NAME, self._wrap(raw), response=True)
+
     async def subscribe_status(self, cb) -> None:
         def on(_s: object, data: bytearray) -> None:
             cb(proto.decode_status(bytes(data)))

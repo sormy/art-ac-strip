@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import unicodedata
 from dataclasses import dataclass
 from enum import IntEnum
 
@@ -25,6 +26,7 @@ CHR_COUNTER = "d05e0006-d055-4d05-e000-d055e6d055e6"  # open+hmac-cmd: read repl
 CHR_ENROLL = "d05e0007-d055-4d05-e000-d055e6d055e6"  # open+hmac-cmd: write secret (window only)
 CHR_INFO = "d05e0008-d055-4d05-e000-d055e6d055e6"  # read: [version][port_count]
 CHR_LOGS = "d05e0009-d055-4d05-e000-d055e6d055e6"  # notify: log stream (CONFIG_APP_DEBUG_LOGS)
+CHR_NAME = "d05e000b-d055-4d05-e000-d055e6d055e6"  # read/write: UTF-8 name, empty = unset
 CHR_DIS_SERIAL = "00002a25-0000-1000-8000-00805f9b34fb"
 CHR_FW_REVISION = "00002a26-0000-1000-8000-00805f9b34fb"
 
@@ -57,6 +59,8 @@ ADV_COMPANY_ID = 0xFFFF  # "no registered company" test ID used by the status-by
 
 CONTRACT_VERSION = 1
 INFO_LEN = 2  # [version][port_count]
+NAME_MAX_LEN = 32  # bytes of UTF-8
+INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf"})  # control (C0, DEL, C1) and format characters
 
 
 def status_len(port_count: int) -> int:
@@ -118,6 +122,38 @@ def decode_info(buf: bytes) -> tuple[int, int]:
     if len(buf) < INFO_LEN:
         raise ProtocolError(f"info expected >= {INFO_LEN} B, got {len(buf)}")
     return buf[0], buf[1]
+
+
+def check_name(name: str) -> None:
+    """Reject what the strip rejects: a name is 1..NAME_MAX_LEN bytes of UTF-8 without control or format characters."""
+    size = len(name.encode())
+    if not 0 < size <= NAME_MAX_LEN:
+        raise ValueError(f"name must be 1..{NAME_MAX_LEN} bytes of UTF-8, got {size}")
+    if any(unicodedata.category(c) in INVISIBLE_CATEGORIES for c in name):
+        raise ValueError(f"name {name!r} contains control or format characters")
+
+
+def encode_name(name: str | None) -> bytes:
+    """The `name` write: the UTF-8 bytes, or none to clear."""
+    if name is None:
+        return b""
+    check_name(name)
+    return name.encode()
+
+
+class NameUnsupported(RuntimeError):
+    """The strip's firmware predates names: there's no name to read or set."""
+
+    def __init__(self) -> None:
+        super().__init__("the strip's firmware predates names")
+
+
+def decode_name(buf: bytes) -> str | None:
+    """The `name` read: None while unset."""
+    try:
+        return buf.decode() or None
+    except UnicodeDecodeError as e:
+        raise ProtocolError(f"name is not UTF-8: {buf!r}") from e
 
 
 def encode_set_port(port: int, on: bool, port_count: int) -> bytes:

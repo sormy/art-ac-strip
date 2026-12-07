@@ -7,6 +7,7 @@
 
 // Mirrored from NimBLE so this module stays NimBLE-free (host-testable).
 #define BLE_PROTO_ATT_INVALID_LEN  0x0D
+#define BLE_PROTO_ATT_UNLIKELY     0x0E
 #define BLE_PROTO_ATT_REJECTED     0xFC
 // A bad hmac tag is an application-layer refusal, not a link-security one: the ATT application-error
 // range (0x80-0x9F) says "no" without the 0x05 INSUFFICIENT_AUTHEN that makes a central start pairing.

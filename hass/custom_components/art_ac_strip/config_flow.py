@@ -20,7 +20,7 @@ from .const import (
     DOMAIN,
     NAME_PREFIX,
 )
-from .device import StripDevice, advert_requires_bonding
+from .device import StripDevice, StripInfo, advert_requires_bonding
 from .pairing_agent import is_bonded, remove_bond
 
 _LOGGER = logging.getLogger(__name__)
@@ -302,20 +302,20 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def _create_entry(self, key: str) -> ConfigFlowResult:
         assert self._info is not None
-        count = await self._read_port_count()  # any bonding is done by now, so the info read is authorised
-        if count is None:
+        info = await self._read_info()  # any bonding is done by now, so the info read is authorised
+        if info is None:
             return self.async_abort(reason="cannot_read_info")  # never guess the outlet count
         return self.async_create_entry(
-            title=self._info.name,
+            title=info.name or self._info.name,
             data={
                 CONF_ADDRESS: self._info.address,
-                CONF_PORT_COUNT: count,
+                CONF_PORT_COUNT: info.port_count,
                 CONF_KEY: key,
             },
         )
 
-    async def _read_port_count(self) -> int | None:
-        """Discover the outlet count once, after any bonding. None (caller aborts) if unreadable."""
+    async def _read_info(self) -> StripInfo | None:
+        """Discover the outlet count and name once, after any bonding. None (caller aborts) if unreadable."""
         assert self._info is not None
         device = self._device()
         if device is None:
@@ -323,7 +323,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         try:
             return await device.async_read_info()
         except Exception as err:  # noqa: BLE001 — out of range / busy adapter / can't read
-            _LOGGER.warning("%s: outlet-count read failed: %r", self._info.address, err)
+            _LOGGER.warning("%s: info read failed: %r", self._info.address, err)
             return None
 
     def _device(self) -> StripDevice | None:

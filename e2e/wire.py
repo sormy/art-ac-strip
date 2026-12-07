@@ -26,12 +26,14 @@ CHR_ENROLL = _BASE.format(0x0007)
 CHR_INFO   = _BASE.format(0x0008)
 CHR_LOGS   = _BASE.format(0x0009)
 CHR_DEBUG  = _BASE.format(0x000A)
+CHR_NAME   = _BASE.format(0x000B)
 
 ADV_COMPANY_ID = 0xFFFF
 NAME_PREFIX = "art-ac-strip"   # advertised local name is art-ac-strip-<id>
 INFO_LEN   = 2
 STATUS_LEN = (PORTS_COUNT + 7) // 8   # ceil(N/8) LE status bytes — the firmware vends exactly this many
 POLICY_LEN = 1 + (PORTS_COUNT + 3) // 4
+NAME_MAX   = 32   # bytes of UTF-8
 
 # open+hmac-cmd signed writes: command ‖ counter(8 B LE) ‖ HMAC-SHA256(secret, command‖counter)[:16].
 AUTH_SECRET_LEN = 32

@@ -24,6 +24,7 @@ CHR_POLICY: Final = "d05e0003-d055-4d05-e000-d055e6d055e6"
 CHR_COUNTER: Final = "d05e0006-d055-4d05-e000-d055e6d055e6"  # open+hmac-cmd: read replay counter
 CHR_ENROLL: Final = "d05e0007-d055-4d05-e000-d055e6d055e6"  # open+hmac-cmd: write secret (window only)
 CHR_INFO: Final = "d05e0008-d055-4d05-e000-d055e6d055e6"  # read: [version][port_count]
+CHR_NAME: Final = "d05e000b-d055-4d05-e000-d055e6d055e6"  # read: UTF-8, empty = unset
 CHR_DIS_SERIAL: Final = "00002a25-0000-1000-8000-00805f9b34fb"
 CHR_FW_REVISION: Final = "00002a26-0000-1000-8000-00805f9b34fb"
 

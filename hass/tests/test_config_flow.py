@@ -19,6 +19,7 @@ from custom_components.art_ac_strip.const import (
     CONF_PORT_COUNT,
     DOMAIN,
 )
+from custom_components.art_ac_strip.device import StripInfo
 from tests.helpers import ADDRESS, NAME, service_info
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
@@ -27,7 +28,9 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 @pytest.fixture(autouse=True)
 def _mock_read_info():
     """Every add discovers the outlet count after bonding — mock the device read to a 6-outlet strip."""
-    with patch.object(config_flow.StripDevice, "async_read_info", AsyncMock(return_value=6)):
+    with patch.object(
+        config_flow.StripDevice, "async_read_info", AsyncMock(return_value=StripInfo(port_count=6, name=None))
+    ):
         yield
 
 
@@ -93,6 +96,15 @@ async def test_discovery_open_adds_on_confirm(hass: HomeAssistant, enable_blueto
     assert result["data"] == {CONF_ADDRESS: ADDRESS, CONF_PORT_COUNT: 6, CONF_KEY: ""}
 
 
+async def test_named_strip_is_titled_by_its_name(hass: HomeAssistant, enable_bluetooth) -> None:
+    named = StripInfo(port_count=6, name="Grow lights")
+    with patch.object(config_flow.StripDevice, "async_read_info", AsyncMock(return_value=named)):
+        result = await _discover(hass, mode="open")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Grow lights"
+    assert result["result"].unique_id == ADDRESS
+
+
 async def test_add_aborts_when_outlet_count_unreadable(hass: HomeAssistant, enable_bluetooth) -> None:
     # The count is never guessed: an unreadable info char aborts the add rather than fabricate a default.
     with patch.object(config_flow.StripDevice, "async_read_info", AsyncMock(side_effect=Exception("no info"))):
@@ -101,12 +113,12 @@ async def test_add_aborts_when_outlet_count_unreadable(hass: HomeAssistant, enab
     assert result["reason"] == "cannot_read_info"
 
 
-async def test_read_port_count_none_without_device(hass: HomeAssistant, enable_bluetooth) -> None:
+async def test_read_info_none_without_device(hass: HomeAssistant, enable_bluetooth) -> None:
     flow = config_flow.ArtAcStripConfigFlow()
     flow.hass = hass
     flow._info = service_info()
     with _ble(present=False):  # can't reach the strip → no count, caller aborts
-        assert await flow._read_port_count() is None
+        assert await flow._read_info() is None
 
 
 async def test_discovery_bonding_shows_bond_dialog(hass: HomeAssistant, enable_bluetooth) -> None:

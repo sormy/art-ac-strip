@@ -22,6 +22,8 @@ extern bool             g_fake_ports_last_on;
 extern port_mask_t      g_fake_ports_last_mask;
 extern port_power_on_policy_t g_fake_ports_policies[PORTS_COUNT];
 extern port_power_on_policy_t g_fake_ports_system_policy;
+extern char      g_fake_config_name[];
+extern esp_err_t g_fake_config_set_name_err;
 
 #define EVENTS_MAX 8
 
@@ -157,8 +159,46 @@ static void test_policy_storage_failure(void) {
 
 extern int g_stub_sem_create_fail;
 
+static void test_init_needs_its_rename_lock(void) {   // runs first: no earlier init made the lock
+    g_stub_sem_create_fail = 1;
+    TT_ASSERT_EQ(api_init(), ESP_ERR_NO_MEM);
+    g_stub_sem_create_fail = 0;
+}
+
+static void test_name_set_clear_and_event(void) {
+    reset();
+    g_fake_config_name[0] = '\0';
+    g_fake_config_set_name_err = ESP_OK;
+    api_subscribe(subscriber_a);
+    TT_ASSERT_EQ(api_name_set("Grow lights!", 5), API_OK);   // `len` bytes, no terminator needed
+    char name[API_NAME_MAX + 1];
+    api_name_get(name);
+    TT_ASSERT(strcmp(name, "Grow ") == 0);
+    TT_ASSERT_EQ(s_a_len, 1);
+    TT_ASSERT_EQ(s_a[0].kind, API_EVENT_NAME);
+    TT_ASSERT_EQ(api_name_set("", 0), API_OK);
+    api_name_get(name);
+    TT_ASSERT_EQ(name[0], '\0');
+}
+
+static void test_name_rejects_bad_text(void) {
+    reset();
+    g_fake_config_name[0] = '\0';
+    g_fake_config_set_name_err = ESP_OK;
+    api_subscribe(subscriber_a);
+    TT_ASSERT_EQ(api_name_set("tab\there", 8), API_ERR_BAD_ARG);   // the text rules: test_utf8
+    TT_ASSERT_EQ(api_name_set("123456789012345678901234567890123", 33), API_ERR_BAD_ARG);
+    TT_ASSERT_EQ(api_name_set("12345678901234567890123456789012", 32), API_OK);
+    g_fake_config_set_name_err = ESP_FAIL;
+    TT_ASSERT_EQ(api_name_set("x", 1), API_ERR_STORAGE);
+    TT_ASSERT_EQ(s_a_len, 1);                                   // only the one that landed
+}
+
 TT_MAIN({
+    TT_RUN(test_init_needs_its_rename_lock);
     TT_RUN(test_init_takes_ports_feed);
+    TT_RUN(test_name_set_clear_and_event);
+    TT_RUN(test_name_rejects_bad_text);
     TT_RUN(test_port_ops_reach_ports);
     TT_RUN(test_ports_get_reads_state);
     TT_RUN(test_errors_map);

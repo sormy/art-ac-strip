@@ -31,6 +31,7 @@ from .const import (
     CHR_COUNTER,
     CHR_ENROLL,
     CHR_INFO,
+    CHR_NAME,
     CHR_POLICY,
     CHR_PORTS,
     CONNECT_TIMEOUT,
@@ -60,6 +61,14 @@ def sign_command(secret: bytes, counter: int, command: bytes) -> bytes:
     """Wrap a control command in its open+hmac-cmd envelope: command ‖ counter ‖ tag."""
     body = command + counter.to_bytes(COUNTER_LEN, "little")
     return body + hmac.new(secret, body, hashlib.sha256).digest()[:AUTH_TAG_LEN]
+
+
+@dataclass(frozen=True, slots=True)
+class StripInfo:
+    """What a strip reports about itself at setup; `name` is None while unset."""
+
+    port_count: int
+    name: str | None
 
 
 @dataclass(slots=True)
@@ -312,25 +321,32 @@ class StripDevice:
             finally:
                 await self._async_disconnect()  # probe only — never hold the link into runtime
 
-    async def async_read_info(self) -> int:
-        """Read the outlet count from the `info` char (one-shot: connect, read, disconnect).
+    async def async_read_info(self) -> StripInfo:
+        """Read the outlet count (`info`) and the strip's name (one-shot: connect, read, disconnect).
 
         Called once during the config flow so entities and wire codecs size to the actual strip,
         1..255. Bonded strips gate the read, so this runs after the bond (or when already bonded).
         """
-        _LOGGER.debug("%s: reading outlet count", self.address)
+        _LOGGER.debug("%s: reading info", self.address)
         async with self._operation_lock:
             try:
                 async with asyncio.timeout(CONNECT_TIMEOUT):
                     client = await self._ensure_connected()
                     raw = bytes(await client.read_gatt_char(CHR_INFO))
-                if len(raw) < 2:
-                    raise BleakError(f"info char returned {len(raw)} bytes")  # no count to trust
-                self.port_count = raw[1]
-                _LOGGER.info("%s: %d outlets", self.address, self.port_count)
-                return raw[1]
+                    if len(raw) < 2:
+                        raise BleakError(f"info char returned {len(raw)} bytes")  # no count to trust
+                    info = StripInfo(port_count=raw[1], name=await self._read_name(client))
+                self.port_count = info.port_count
+                _LOGGER.info("%s: %d outlets, name %r", self.address, info.port_count, info.name)
+                return info
             finally:
                 await self._async_disconnect()  # probe only — never hold the link into runtime
+
+    @staticmethod
+    async def _read_name(client: BleakClientWithServiceCache) -> str | None:
+        if client.services.get_characteristic(CHR_NAME) is None:
+            return None  # firmware from before names
+        return bytes(await client.read_gatt_char(CHR_NAME)).decode(errors="replace") or None
 
     async def async_bond(self) -> None:
         """Bond with a `bonded` strip, HA-natively.

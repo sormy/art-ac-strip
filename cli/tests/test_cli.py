@@ -12,9 +12,11 @@ class FakeStrip:
     def __init__(self) -> None:
         self.address = "AA:BB:CC:DD:EE:FF"
         self.port_count = 6
+        self.name_unsupported = False
         self.mask = 0
         self.policy = proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF)
         self.serial = "art-ac-strip-test"
+        self.name: str | None = None
         self.version = "1.2.3"
         self.serial_raises = False
         self.ota_path: str | None = None
@@ -36,6 +38,15 @@ class FakeStrip:
 
     async def read_version(self) -> str:
         return self.version
+
+    async def read_name(self) -> str | None:
+        if self.name_unsupported:
+            raise proto.NameUnsupported
+        return self.name
+
+    async def set_name(self, name: str | None) -> None:
+        proto.encode_name(name)
+        self.calls.append(("set_name", name))
 
     async def update_firmware(self, path, progress=None) -> bool:
         self.ota_calls += 1
@@ -110,6 +121,7 @@ def patch_scan(monkeypatch, found: list[ble_client.Found]) -> None:
 def test_render_status() -> None:
     out = cli.render_status(
         "art-ac-strip-aa",
+        None,
         0x05,
         proto.PowerOnPolicy(
             [
@@ -132,8 +144,15 @@ def test_render_status() -> None:
     assert "system policy: ON" in out
 
 
+def test_render_status_shows_the_name_beside_the_id() -> None:
+    out = cli.render_status(
+        "art-ac-strip-aa", "Grow lights", 0, proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF), 6
+    )
+    assert out.startswith("Grow lights (art-ac-strip-aa)   0/6 outlets on")
+
+
 def test_render_status_fallback_name() -> None:
-    out = cli.render_status("", 0, proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF), 6)
+    out = cli.render_status("", None, 0, proto.PowerOnPolicy([PortPowerOnPolicy.OFF] * 6, PortPowerOnPolicy.OFF), 6)
     assert out.startswith("art-ac-strip   0/6 outlets on")
 
 
@@ -198,11 +217,57 @@ def test_no_subcommand_defaults_to_status(strip) -> None:
         (["port-policy", "3", "last"], ("set_policy", 3, PortPowerOnPolicy.LAST)),
         (["port-policy", "2", "system"], ("set_policy", 2, PortPowerOnPolicy.INHERIT)),
         (["system-policy", "on"], ("set_system_policy", PortPowerOnPolicy.ON)),
+        (["name", "Grow lights"], ("set_name", "Grow lights")),
+        (["name", "--clear"], ("set_name", None)),
     ],
 )
 def test_commands_dispatch(strip, argv, expected) -> None:
     assert cli.main(["-a", "AA", *argv]) == 0
     assert expected in strip.calls
+
+
+@pytest.mark.parametrize(("name", "out", "err"), [("Grow lights", "Grow lights\n", ""), (None, "", "no name set\n")])
+def test_name_reads_without_auth(monkeypatch, strip, capsys, name, out, err) -> None:
+    strip.name = name
+    auth: list[bool] = []
+
+    @contextlib.asynccontextmanager
+    async def connect(address: str, secret: bytes | None = None, *, require_auth: bool = False):
+        auth.append(require_auth)
+        yield strip
+
+    monkeypatch.setattr(ble_client, "connect", connect)
+    assert cli.main(["-a", "AA", "name"]) == 0
+    assert cli.main(["-a", "AA", "name", "Desk"]) == 0
+    assert auth == [False, True]
+    shown = capsys.readouterr()
+    assert shown.out.startswith(out)
+    assert shown.err == err
+
+
+def test_name_rejects_bad_text(strip, capsys) -> None:
+    assert cli.main(["-a", "AA", "name", "x" * 33]) == 1
+    assert "name must be 1..32 bytes" in capsys.readouterr().err
+    assert strip.calls == []
+
+
+def test_name_and_clear_are_exclusive(strip, capsys) -> None:
+    with pytest.raises(SystemExit):
+        cli.main(["-a", "AA", "name", "Desk", "--clear"])
+
+
+def test_status_header_carries_the_name(strip, capsys) -> None:
+    strip.name = "Grow lights"
+    assert cli.main(["-a", "AA"]) == 0
+    assert capsys.readouterr().out.startswith("Grow lights (art-ac-strip-test)   0/6 outlets on")
+
+
+def test_old_firmware_status_shows_the_id_and_name_says_why(strip, capsys) -> None:
+    strip.name_unsupported = True
+    assert cli.main(["-a", "AA"]) == 0
+    assert capsys.readouterr().out.startswith("art-ac-strip-test   0/6 outlets on")
+    assert cli.main(["-a", "AA", "name"]) == 1
+    assert "firmware predates names" in capsys.readouterr().err
 
 
 def test_command_prints_status_after(strip, capsys) -> None:
