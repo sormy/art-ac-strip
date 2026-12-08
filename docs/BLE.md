@@ -345,8 +345,9 @@ is at DIS Firmware Revision (`0x2A26`).
 
 Present only when built with `CONFIG_APP_DEBUG_LOGS` (on in debug, off in release). Subscribe and each
 `esp_log` line arrives as a UTF-8 notification; idle with no subscriber, best-effort under a burst
-(lines drop, never queue forever). An over-the-air mirror of the serial console — debugging without
-cracking the enclosure open. Diagnostic only, not part of the control contract.
+(lines drop, never queue forever), and it pauses while BLE buffers run low so it never starves
+replies. An over-the-air mirror of the serial console — debugging without cracking the enclosure open.
+Diagnostic only, not part of the control contract.
 
 **Open by design, even in `bonded`.** `logs` is the one notify an unbonded peer may subscribe to —
 so you can connect _without_ bonding and watch the pairing handshake unfold (the carve-out is in the

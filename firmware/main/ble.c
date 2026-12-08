@@ -512,6 +512,8 @@ static int policy_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *
 }
 
 #if CONFIG_APP_DEBUG_LOGS
+#define LOGS_POOL_RESERVE_PERCENT 50
+
 static int s_log_sink;
 
 // notify-only; no read/write
@@ -522,11 +524,19 @@ static int logs_access(uint16_t ch, uint16_t ah, struct ble_gatt_access_ctxt *ct
     return BLE_ATT_ERR_READ_NOT_PERMITTED;
 }
 
-// Returns false on mbuf exhaustion so the drain backs off and retries instead of dropping the chunk.
+// Spare msys_1, which every small ATT PDU draws from, or a log flood starves responses into ATT timeouts.
+// Free blocks minus msys_2's capacity is a lower bound on msys_1's.
+static bool logs_have_pool_room(void) {
+    int msys1_free_min = os_msys_num_free() - CONFIG_BT_NIMBLE_MSYS_2_BLOCK_COUNT;
+    return msys1_free_min * 100 > CONFIG_BT_NIMBLE_MSYS_1_BLOCK_COUNT * LOGS_POOL_RESERVE_PERCENT;
+}
+
+// Returns false while the pool is short so the drain backs off and retries instead of dropping the chunk.
 static bool logs_notify_sink(const uint8_t *data, size_t len) {
     notify_target_t targets[MAX_CLIENTS];
     size_t n = snapshot_subscribers(SUB_LOGS, targets);
     if (n == 0) return true;
+    if (!logs_have_pool_room()) return false;
     bool ok = true;
     for (size_t i = 0; i < n; i++) {
         if (!target_still_valid(&targets[i], SUB_LOGS)) continue;
