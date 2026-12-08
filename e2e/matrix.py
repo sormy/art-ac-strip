@@ -10,8 +10,10 @@ The bench comes from bench.toml (copy bench.example.toml). Logs land in .matrix/
 from __future__ import annotations
 
 import argparse
+import asyncio
 import glob
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -20,7 +22,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from harness import SECRET
+from conftest import NO_BLE_ENV, STRIP_HOST_ENV, WIFI_PSK_ENV, WIFI_SSID_ENV
+import hostbt
+from harness import SECRET, connect, factory_reset, find
+from wifi_client import WifiClient
 
 HERE = Path(__file__).resolve().parent
 FIRMWARE = HERE.parent / "firmware"
@@ -29,6 +34,8 @@ LOGS = HERE / ".matrix"
 USB_PORTS = ("/dev/cu.usbmodem*", "/dev/ttyACM*")   # macOS, Linux: the XIAO's USB-Serial-JTAG
 BOOT_SETTLE_S = 8.0                                   # app boot + first advert
 QUICK = "smoke or wifi or cli or hass"
+JOIN_TIMEOUT_S = 60.0                                 # associate, DHCP, then mDNS catching up
+JOIN_POLL_S = 2.0
 
 
 @dataclass(frozen=True)
@@ -46,6 +53,10 @@ class Variant:
             parts.append(f"wifi-auth-{self.wifi_auth}")
         return ".".join(parts)
 
+    @property
+    def has_ble(self) -> bool:
+        return self.transport != "wifi"
+
     def make_args(self) -> list[str]:
         return [f"TRANSPORT={self.transport}", f"BLE_AUTH={self.ble_auth}", f"WIFI_AUTH={self.wifi_auth}"]
 
@@ -59,7 +70,11 @@ VARIANTS = (
     Variant("ble-wifi", ble_auth="open"),
     Variant("ble-wifi", ble_auth="open", wifi_auth="hmac"),
     Variant("ble-wifi", ble_auth="hmac", wifi_auth="hmac"),
+    Variant("ble-wifi", ble_auth="hmac"),
+    Variant("wifi"),   # needs USB: joined to the bench Wi-Fi by PROVISIONER first (no BLE to do it over)
+    Variant("wifi", wifi_auth="hmac"),
 )
+PROVISIONER = Variant("ble-wifi", ble_auth="open")   # Wi-Fi settings live in NVS, which a USB flash keeps
 
 
 @dataclass(frozen=True)
@@ -101,6 +116,9 @@ def flash(variant: Variant, bench: Bench, log: TextIO) -> bool:
     """Build and flash: USB when a port is attached (any mode to any mode), else BLE OTA from the running image."""
     make = ["make", "debug", *variant.make_args(), f"BOARD={bench.board}"]
     over_usb = bench.flash == "usb" or (bench.flash == "auto" and usb_port() is not None)
+    if not over_usb and not variant.has_ble:
+        log.write("a build without BLE flashes over USB only\n")
+        return False
     if over_usb:
         ok = run([*make, "flash"], log, FIRMWARE) and run(["make", "boot"], log, FIRMWARE)
     else:   # the running image gates OTA: unsigned on open, the suite's key on hmac, the host bond on bonded
@@ -110,9 +128,47 @@ def flash(variant: Variant, bench: Bench, log: TextIO) -> bool:
     return ok
 
 
-def test(bench: Bench, markers: str | None, log: TextIO) -> bool:
+async def _join_bench_wifi(bench: Bench) -> str:
+    """Factory-reset the running PROVISIONER build and join it to the bench Wi-Fi over BLE; its mDNS host."""
+    setting = {**bench.env, **os.environ}
+    ssid, psk = setting.get(WIFI_SSID_ENV), setting.get(WIFI_PSK_ENV)
+    if not ssid or psk is None:
+        raise RuntimeError(f"a build without BLE needs {WIFI_SSID_ENV} + {WIFI_PSK_ENV} to be joined first")
+    host = f"{(await find(bench.strip)).name}.local"
+    if hostbt.CAN_UNPAIR and await hostbt.has_bond(bench.strip):
+        await hostbt.forget(bench.strip)   # macOS serves a bonded peer's GATT table from cache, the old build's
+    async with connect(bench.strip) as s:
+        await factory_reset(s)
+    async with connect(bench.strip) as s:
+        await s.join_wifi(ssid, psk)
+    deadline = time.monotonic() + JOIN_TIMEOUT_S
+    while time.monotonic() < deadline:
+        try:
+            if WifiClient(socket.gethostbyname(host)).get("/v1/wifi").json()["state"] == "connected":
+                return host
+        except OSError:
+            pass   # not on the network yet
+        await asyncio.sleep(JOIN_POLL_S)
+    raise RuntimeError(f"{host} didn't join {ssid} in {JOIN_TIMEOUT_S:.0f}s")
+
+
+def provision(bench: Bench, log: TextIO) -> str | None:
+    """Flash PROVISIONER and join the bench Wi-Fi, for a build without BLE to inherit; its host, None on failure."""
+    if not flash(PROVISIONER, bench, log):
+        return None
+    try:
+        host = asyncio.run(_join_bench_wifi(bench))
+    except Exception as e:   # noqa: BLE001 — any failure here is the variant's, logged
+        log.write(f"provisioning failed: {e!r}\n")
+        return None
+    log.write(f"provisioned: {host} on the bench Wi-Fi\n")
+    return host
+
+
+def test(bench: Bench, markers: str | None, log: TextIO, host: str | None = None) -> bool:
     cmd = ["uv", "run", "pytest", "-q", "--strip-addr", bench.strip, *(["-m", markers] if markers else [])]
-    return run(cmd, log, HERE, bench.env)
+    no_ble = {NO_BLE_ENV: "1", STRIP_HOST_ENV: host} if host else {}
+    return run(cmd, log, HERE, {**bench.env, **no_ble})
 
 
 def summary_line(log_path: Path) -> str:
@@ -142,10 +198,16 @@ def main() -> int:
         log_path = LOGS / f"{variant.name}.log"
         print(f">>> {variant.name}", flush=True)
         with log_path.open("w") as log:
+            host = None
+            if not variant.has_ble:
+                host = None if args.no_flash else provision(bench, log)
+                if host is None:
+                    results.append((variant.name, "PROVISION FAILED", str(log_path)))
+                    continue
             if not args.no_flash and not flash(variant, bench, log):
                 results.append((variant.name, "FLASH FAILED", str(log_path)))
                 continue
-            passed = test(bench, QUICK if args.quick else None, log)
+            passed = test(bench, QUICK if args.quick else None, log, host)
         results.append((variant.name, "ok" if passed else "FAILED", summary_line(log_path)))
         print(f"    {results[-1][1]}: {results[-1][2]}", flush=True)
     width = max(len(name) for name, _, _ in results)

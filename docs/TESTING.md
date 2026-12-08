@@ -64,11 +64,19 @@ Debug profile, the firmware's [build settings](../firmware/README.md#build-varia
 | `ble-wifi.ble-auth-open.wifi-auth-open`   | `ble-wifi`  | `open`     | `open`      |
 | `ble-wifi.ble-auth-open.wifi-auth-hmac`   | `ble-wifi`  | `open`     | `hmac`      |
 | `ble-wifi.ble-auth-hmac.wifi-auth-hmac`   | `ble-wifi`  | `hmac`     | `hmac`      |
+| `ble-wifi.ble-auth-hmac.wifi-auth-open`   | `ble-wifi`  | `hmac`     | `open`      |
+| `wifi.wifi-auth-open`                     | `wifi`      | —          | `open`      |
+| `wifi.wifi-auth-hmac`                     | `wifi`      | —          | `hmac`      |
 
 Per variant the runner builds it (the Makefile picks the build dir), flashes it — over USB when a port is
 attached (`/dev/cu.usbmodem*`, `/dev/ttyACM*`), else over BLE OTA from the running image — and runs
 the suite. Each test skips what the build lacks: mode-tagged tests skip on other modes, Wi-Fi tests on
 BLE-only builds, HA tests without a token.
+
+A `wifi` build has no BLE to be driven or joined over, and needs USB: the runner first flashes an open
+`ble-wifi` build, factory-resets it, and joins the bench Wi-Fi over BLE, then flashes the `wifi` build,
+which keeps the saved network (a USB flash leaves NVS alone). Pytest then runs with `--no-ble`
+(`E2E_NO_BLE`, `STRIP_HOST`): every test that needs BLE skips, the rest run over Wi-Fi.
 
 | Marker                   | What                                                                                                                                          |
 | ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -91,7 +99,7 @@ pytest run, one line per test. A failure is a lead, not a verdict: rerun the var
 
 ## Not automated
 
-- **Wi-Fi-only builds** (`TRANSPORT=wifi`): the harness drives the board over BLE. Flash one, join
-  its setup network from a second device, and run `art-ac-strip wifi …` per [WIFI.md](WIFI.md).
+- **Setup network**: joining a strip's own network takes a second device — the bench host stays on its
+  network ([E2E.md](E2E.md#wi-fi)).
 - **Release builds**: no test hooks. Flash `make release flash`, check `art-ac-strip status`, an
   outlet, and a button press by hand.

@@ -1,7 +1,8 @@
 """Fixtures, bond-state management, ordering, and reporting for the hardware E2E tests.
 
 STRIP_ADDR (env or --strip-addr) = the strip's BLE address. Firmware mode (open|hmac|bonded) is
-auto-detected, so mode-tagged tests skip themselves on the wrong build.
+auto-detected, so mode-tagged tests skip themselves on the wrong build. A build without BLE runs with
+--no-ble (E2E_NO_BLE) and STRIP_HOST, already on the bench Wi-Fi: only the tests that need no BLE run.
 
 Every run starts from a clean slate — the strip is factory-reset and the host bond cleared at session
 start (`_clean_slate`), so no test false-passes on leftover state. The target is a bare test strip;
@@ -39,6 +40,7 @@ _report_file: Path | None = None
 FAST_TIMEOUT_S = 30       # a normal test is connect + a few reads — seconds; cap it so a hang fails fast
 SLOW_TIMEOUT_S = 120      # factory reset / pairing / reboot legitimately take tens of seconds
 WIFI_SSID_ENV, WIFI_PSK_ENV, STRIP_HOST_ENV = "E2E_WIFI_SSID", "E2E_WIFI_PSK", "STRIP_HOST"
+NO_BLE_ENV = "E2E_NO_BLE"
 JOIN_TIMEOUT_S = 45       # scan, associate, DHCP, then mDNS catching up
 JOIN_POLL_S = 2.0
 
@@ -47,6 +49,8 @@ def pytest_addoption(parser: pytest.Parser) -> None:
     parser.addoption("--strip-addr", default=os.environ.get("STRIP_ADDR"))
     parser.addoption("--strip-mode", default=os.environ.get("STRIP_MODE"), choices=MODES,
                      help="force the firmware mode instead of auto-detecting")
+    parser.addoption("--no-ble", action="store_true", default=bool(os.environ.get(NO_BLE_ENV)),
+                     help=f"a build without BLE: run only the tests that need none, over Wi-Fi at {STRIP_HOST_ENV}")
 
 
 def pytest_configure(config: pytest.Config) -> None:
@@ -73,6 +77,8 @@ def pytest_configure(config: pytest.Config) -> None:
             "e2e drives a real strip over BLE — set STRIP_ADDR=<addr> (or --strip-addr) to run. "
             "No target given, nothing to test. (--collect-only lists the suite without hardware.)"
         )
+    if config.getoption("--no-ble") and not os.environ.get(STRIP_HOST_ENV):
+        raise pytest.UsageError(f"--no-ble reaches the strip over Wi-Fi only — set {STRIP_HOST_ENV}")
 
 
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -86,6 +92,11 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             return 3
         return 2 if "destructive" in it.keywords else 1
     items.sort(key=order)
+    if config.getoption("--no-ble"):
+        no_ble = pytest.mark.skip(reason="needs BLE; this build has none")
+        for item in items:
+            if "strip_addr" in item.fixturenames or any(m in item.keywords for m in (*MODES, "window")):
+                item.add_marker(no_ble)
     # Per-test timeout so nothing hangs forever — generous for the slow (reset/pair/reboot) tests.
     for item in items:
         if item.get_closest_marker("timeout") is None:
@@ -139,8 +150,8 @@ def pytest_sessionstart(session: pytest.Session) -> None:
     _report_file = session.config.rootpath / _REPORT
     _report_file.write_text("")   # fresh file each run
     addr = session.config.getoption("--strip-addr")
-    if addr and not session.config.getoption("collectonly"):
-        asyncio.run(_clean_slate(addr))
+    if addr and not session.config.getoption("collectonly") and not session.config.getoption("--no-ble"):
+        asyncio.run(_clean_slate(addr))   # a build without BLE starts from the runner's clean, Wi-Fi-joined slate
 
 
 def pytest_runtest_logreport(report: pytest.TestReport) -> None:
@@ -185,8 +196,12 @@ async def detected_mode(request: pytest.FixtureRequest, strip_addr: str) -> str:
 
 
 @pytest_asyncio.fixture(autouse=True)
-async def _enforce_mode(request: pytest.FixtureRequest, detected_mode: str) -> None:
-    """Skip a mode-tagged test when the flashed firmware is a different mode — no crash, just a skip."""
+async def _enforce_mode(request: pytest.FixtureRequest) -> None:
+    """Skip a mode-tagged test when the flashed firmware is a different mode — no crash, just a skip. Untagged
+    tests never look the mode up, so a test that needs no BLE makes no BLE contact."""
+    if not any(m in request.keywords for m in (*MODES, "window")):
+        return
+    detected_mode = await _mode(request.config, request.config.getoption("--strip-addr"))
     for m in MODES:
         if m in request.keywords and detected_mode != m:
             pytest.skip(f"firmware is {detected_mode}; test needs {m}")
@@ -262,13 +277,16 @@ async def _connected_ip(host: str) -> str | None:
 
 
 @pytest.fixture(scope="session")
-def wifi_host(request: pytest.FixtureRequest, strip_addr: str) -> str:
-    """Joins the session's clean-slated strip to the bench Wi-Fi once; its IP."""
-    ssid, psk = os.environ.get(WIFI_SSID_ENV), os.environ.get(WIFI_PSK_ENV)
-    if not ssid or psk is None:
-        pytest.skip(f"set {WIFI_SSID_ENV} and {WIFI_PSK_ENV} to run the Wi-Fi tests")
-    name = asyncio.run(_join(request.config, strip_addr, ssid, psk))
-    host = os.environ.get(STRIP_HOST_ENV) or f"{name}.local"
+def wifi_host(request: pytest.FixtureRequest) -> str:
+    """Joins the session's clean-slated strip to the bench Wi-Fi once (a build without BLE comes joined); its IP."""
+    if request.config.getoption("--no-ble"):
+        host = os.environ[STRIP_HOST_ENV]
+    else:
+        ssid, psk = os.environ.get(WIFI_SSID_ENV), os.environ.get(WIFI_PSK_ENV)
+        if not ssid or psk is None:
+            pytest.skip(f"set {WIFI_SSID_ENV} and {WIFI_PSK_ENV} to run the Wi-Fi tests")
+        name = asyncio.run(_join(request.config, request.config.getoption("--strip-addr"), ssid, psk))
+        host = os.environ.get(STRIP_HOST_ENV) or f"{name}.local"
     return asyncio.run(eventually(lambda: _connected_ip(host), f"{host} on the LAN", JOIN_TIMEOUT_S, JOIN_POLL_S))
 
 
