@@ -30,14 +30,14 @@ import bondstate
 import hostbt
 import wire as proto
 from bondstate import ensure_paired, ensure_unpaired
-from harness import PAIRING_HOLD_MS, SECRET, connect, detect_mode, eventually, factory_reset, find
+from harness import CONNECT_BUDGET_S, PAIRING_HOLD_MS, SECRET, connect, detect_mode, eventually, factory_reset, find
 from wifi_client import WifiClient
 
 MODES = ("open", "hmac", "bonded")
 _MODE_CACHE: dict[str, str] = {}
 _REPORT = ".pytest-last.log"
 _report_file: Path | None = None
-FAST_TIMEOUT_S = 30       # a normal test is connect + a few reads — seconds; cap it so a hang fails fast
+FAST_TIMEOUT_S = CONNECT_BUDGET_S + 30   # connect()'s retries, then a few reads; a hang still fails fast
 SLOW_TIMEOUT_S = 120      # factory reset / pairing / reboot legitimately take tens of seconds
 WIFI_SSID_ENV, WIFI_PSK_ENV, STRIP_HOST_ENV = "E2E_WIFI_SSID", "E2E_WIFI_PSK", "STRIP_HOST"
 NO_BLE_ENV = "E2E_NO_BLE"
@@ -100,7 +100,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
     # Per-test timeout so nothing hangs forever — generous for the slow (reset/pair/reboot) tests.
     for item in items:
         if item.get_closest_marker("timeout") is None:
-            slow = any(k in item.keywords for k in ("slow", "destructive", "wifi"))   # wifi: the first joins Wi-Fi
+            slow = any(k in item.keywords for k in ("slow", "destructive", "wifi", "cli"))   # wifi: the first joins; cli: a connect per call
             item.add_marker(pytest.mark.timeout(SLOW_TIMEOUT_S if slow else FAST_TIMEOUT_S))
 
 

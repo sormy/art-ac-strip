@@ -27,6 +27,7 @@ import wire as proto
 CHR_DEBUG = proto.CHR_DEBUG
 
 PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (10000)
+RELEASE_MARGIN_S = 0.1   # the firmware samples the button every few ms
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)
 REFUSED_READ_S = 5.0   # a read the strip must refuse: macOS turns the refusal into a re-pair hang, so bound it
 REBOOT_SETTLE_S = 1.0   # pause before the reconnect: it only has to outlast the debug reboot's 500 ms
@@ -37,6 +38,7 @@ REBOOT_SETTLE_S = 1.0   # pause before the reconnect: it only has to outlast the
 CONNECT_ATTEMPTS = 3          # retry connect+discover+subscribe as a unit; a weak link drops it mid-way
 CONNECT_TIMEOUT_S = 10.0      # per attempt — CoreBluetooth connect()/service-discovery hangs forever otherwise
 CONNECT_BACKOFF_S = 0.5       # linear backoff base between attempts (× attempt index)
+CONNECT_BUDGET_S = CONNECT_ATTEMPTS * CONNECT_TIMEOUT_S + CONNECT_BACKOFF_S * sum(range(1, CONNECT_ATTEMPTS))
 DEBUG_PRIME_TIMEOUT_S = 2.0   # best-effort wait for the on-subscribe push when the debug char isn't readable
 DEBUG_POLL_S = 1.0            # debug.wait() re-reads this often — a state-change notify can be dropped under load
 LIST_SCAN_S = 6.0             # passive-scan window for `make list`
@@ -118,7 +120,10 @@ class DebugChannel:
                 except TimeoutError:
                     await self.refresh()   # missed notify → read the current state
 
-        return await asyncio.wait_for(_spin(), timeout)
+        try:
+            return await asyncio.wait_for(_spin(), timeout)
+        except TimeoutError as e:
+            raise TimeoutError(f"no matching debug state in {timeout}s; last: {self.latest}") from e
 
     def saw(self, pred) -> bool:
         """True if any state in history matched — for asserting a transient (e.g. an armed LED)."""
@@ -138,9 +143,13 @@ class DebugChannel:
             await self._c.write_gatt_char(CHR_DEBUG, b"factory", response=True)
 
     async def open_window(self) -> State:
-        """Inject a pairing-length hold and confirm the enrollment window opened."""
-        await self.button(PAIRING_HOLD_MS)
-        return await self.wait(lambda s: s.window_open, timeout=8.0)
+        """Inject a pairing-length hold, confirm the enrollment window opened, and return once the hold is
+        released: the window opens mid-hold, and a press injected before the release only extends the hold."""
+        await self.button(PAIRING_HOLD_MS)   # acked once the strip has started the hold
+        released = asyncio.get_running_loop().time() + PAIRING_HOLD_MS / 1000 + RELEASE_MARGIN_S
+        state = await self.wait(lambda s: s.window_open, timeout=8.0)
+        await asyncio.sleep(max(0.0, released - asyncio.get_running_loop().time()))
+        return state
 
 
 class LogSink:

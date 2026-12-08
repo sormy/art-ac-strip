@@ -10,7 +10,9 @@ import asyncio
 import pytest
 
 import wire as proto
-from harness import FACTORY_HOLD_MS, PAIRING_HOLD_MS, REBOOT_SETTLE_S, scan_adv_settings
+from harness import FACTORY_HOLD_MS, PAIRING_HOLD_MS, REBOOT_SETTLE_S, connect, scan_adv_settings
+
+WINDOW_MARGIN_S = 15.0   # the strip's timer + the harness's state poll
 
 pytestmark = pytest.mark.extended
 
@@ -63,10 +65,13 @@ async def test_window_closes_on_short_press(strip):
 
 @pytest.mark.window
 @pytest.mark.slow
+@pytest.mark.timeout(proto.SETUP_WINDOW_S + 2 * WINDOW_MARGIN_S)
 async def test_window_times_out(strip):
-    """Left alone, the window auto-closes at CONFIG_APP_PAIRING_WINDOW_SEC (30 s default)."""
+    """Left alone, the window closes on its own: after the pairing window, or the setup window on a Wi-Fi
+    build (the matrix builds all take Wi-Fi over BLE, so `has_wifi_setup` marks one)."""
+    window_s = proto.SETUP_WINDOW_S if strip.has_wifi_setup else proto.PAIRING_WINDOW_S
     await strip.debug.open_window()
-    st = await strip.debug.wait(lambda s: not s.window_open, timeout=45.0)
+    st = await strip.debug.wait(lambda s: not s.window_open, timeout=window_s + WINDOW_MARGIN_S)
     assert st.window == "closed"
 
 
@@ -77,12 +82,5 @@ async def test_bonds_survive_reboot(bonded_strip, strip_addr):
     assert before >= 1
     await bonded_strip.debug.reboot()
     await asyncio.sleep(REBOOT_SETTLE_S)
-    from bleak import BleakClient
-
-    from harness import Strip, find
-
-    device = await find(strip_addr)
-    async with BleakClient(device) as c:
-        s2 = Strip(c)
-        await s2.debug.start()
+    async with connect(strip_addr) as s2:   # retries past the link macOS hasn't yet seen drop
         assert s2.debug.latest.bonds == before, "bond count dropped across reboot"
