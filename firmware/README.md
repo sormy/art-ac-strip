@@ -45,8 +45,8 @@ Firmware-specific notes:
 Install host tools yourself (bootstrap touches nothing global), then bootstrap the toolchain:
 
 ```sh
-brew install cmake ninja git python@3.10           # macOS
-sudo apt install cmake ninja-build git python3.10  # Debian/Ubuntu
+brew install cmake ninja git python@3.14           # macOS
+sudo apt install cmake ninja-build git python3.14  # Debian/Ubuntu
 
 cd firmware && make bootstrap
 ```
@@ -142,4 +142,4 @@ Each `*_sm` is a pure, host-tested core under a thin IO wrapper.
 
 - [`BLE.md`](../docs/BLE.md) — GATT services, payloads, validation, security
 - [`HARDWARE.md`](../docs/HARDWARE.md) — teardown, rework, GPIO map, mains safety
-- [ESP-IDF v6.0.1](https://docs.espressif.com/projects/esp-idf/en/v6.0.1/esp32c3/)
+- [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/)

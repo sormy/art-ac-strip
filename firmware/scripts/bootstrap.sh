@@ -7,10 +7,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TC="$ROOT/.toolchain"
 
 # --- pinned versions (edit here to upgrade) ---
-IDF_VERSION="v6.0.1"
-PYTHON_VERSION="3.10"
+IDF_VERSION="v6.1.1"
+PYTHON_VERSION="3.14"
 PYTHON_DEPS=(
-    "gcovr~=7.2"
+    "gcovr~=8.9"
 )
 
 # --- IDF submodules to check out (esp32c3 + NimBLE; skips other-chip BT blobs, OpenThread, BLE-mesh) ---
@@ -62,13 +62,16 @@ fi
 ln -sf "$PYTHON_BIN" "$TC/bin/python3"
 
 # --- Python venv + project deps (pip is idempotent on re-run) ---
-[[ -d "$TC/venv" ]] || "$PYTHON_BIN" -m venv "$TC/venv"
+[[ -x "$TC/venv/bin/python$PYTHON_VERSION" ]] || { rm -rf "$TC/venv"; "$PYTHON_BIN" -m venv "$TC/venv"; }   # new, or the pin moved
 "$TC/venv/bin/pip" install --quiet --upgrade pip "${PYTHON_DEPS[@]}"
 
-# --- fast path: skip the slow IDF install when artifacts are in place ---
+installed_idf() { git -C "$TC/esp-idf" describe --tags --exact-match 2>/dev/null || true; }
+
+# --- fast path: skip the slow IDF install when the pinned version is in place ---
 if [[ -f "$TC/esp-idf/export.sh" \
       && -x "$TC/bin/riscv32-esp-elf-gcc" \
-      && -x "$TC/bin/riscv32-esp-elf-gdb" ]]; then
+      && -x "$TC/bin/riscv32-esp-elf-gdb" \
+      && "$(installed_idf)" == "$IDF_VERSION" ]]; then
     echo "toolchain ready"
     exit 0
 fi
@@ -80,12 +83,15 @@ fi
 if [[ ! -d "$TC/esp-idf" ]]; then
     git clone -b "$IDF_VERSION" --depth 1 \
         https://github.com/espressif/esp-idf.git "$TC/esp-idf"
+elif [[ "$(installed_idf)" != "$IDF_VERSION" ]]; then   # the pin moved: upgrade in place
+    git -C "$TC/esp-idf" fetch --depth 1 origin tag "$IDF_VERSION"
+    git -C "$TC/esp-idf" checkout "$IDF_VERSION"
 fi
 # --- ESP-IDF submodules (only the listed set; idempotent) ---
 git -C "$TC/esp-idf" submodule update --init --recursive "${IDF_SUBMODULES[@]}"
 
 # --- ESP-IDF tools (esp32c3 only) ---
-export IDF_TOOLS_PATH="$TC/tools"
+export IDF_TOOLS_PATH="$TC/tools" PATH="$TC/bin:$PATH"   # install.sh takes python3 from PATH: the pinned one
 "$TC/esp-idf/install.sh" esp32c3
 
 # --- riscv gcc/gdb symlinks (accept symlinks too) ---

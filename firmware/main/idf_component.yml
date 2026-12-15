@@ -1,4 +1,4 @@
 dependencies:
-  idf: ">=6.0"
+  idf: ">=6.1"
   espressif/mdns: "^1.15.1"
   espressif/cjson: "^1.7.19"

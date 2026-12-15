@@ -530,6 +530,12 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
   `CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16` in `sdkconfig.transport-ble-wifi`. Reproduce on demand:
   unicast UDP from the host to the board's port 9 (1000–3000 pps × 1400 B) while cycling reboot →
   window open → close. The old config died on cycle 1; the fix ran 60/60 with ≥30 KB free.
+- [x] **(FIXED 2026-12-08, IDF v6.0.3+) `ble-wifi` strip hung as the setup AP started.** With a BLE
+  link up, bringing the softAP up could leave `btController` spinning (task WDT: `IDLE` starved,
+  `CPU 0: btController`), every task silent, Wi-Fi RX piling up into the heap exhaustion above. On
+  v6.0.1 a window stress loop tripped it at cycles 25 and 67; on v6.0.3 and v6.1.1 it ran 400/400
+  (v6.1.1: heap low-water 32.9 KB, ~19 KB below v6.0.x). No changelog
+  names it (v6.0.2 → v6.1.1 read); v6.0.3 updates the C3 controller (via v6.0.2), coex, and Wi-Fi libs.
 - [ ] **Security modes as make-modifiers (`open`/`hmac`/`bonding`) + README.** Replace
   `make flash EXTRA_SDKCFG=…` with phony goals like `make hmac ota` (each picks its `sdkconfig.*`),
   composing with the profile. Document in README.

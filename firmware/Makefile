@@ -65,7 +65,7 @@ COV_BRANCH_MIN := 85
 TEST_EXEMPT := app.c
 
 define idf
-	@export IDF_SKIP_CHECK_SUBMODULES=1; IDF_TOOLS_PATH=$(IDF_TOOLS_PATH) . $(IDF_PATH)/export.sh >/dev/null && $(1)
+	@export IDF_SKIP_CHECK_SUBMODULES=1 PATH="$(TOOLCHAIN)/bin:$$PATH"; IDF_TOOLS_PATH=$(IDF_TOOLS_PATH) . $(IDF_PATH)/export.sh >/dev/null && $(1)
 endef
 
 bootstrap: ## install pinned ESP-IDF + tools into .toolchain/

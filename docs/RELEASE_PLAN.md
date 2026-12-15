@@ -73,7 +73,7 @@ go to GitHub Pages.
 ## Speed
 
 - **ESP-IDF** — cache `firmware/.toolchain`, keyed on a hash of `firmware/scripts/bootstrap.sh`
-  (which pins `v6.0.1`). Bumping the pin rebuilds the cache once; every other run restores it in
+  (which pins `v6.1.1`). Bumping the pin rebuilds the cache once; every other run restores it in
   about a minute. The same `make` targets run in CI and locally.
 - **Compiler** — ccache (`IDF_CCACHE_ENABLE=1`), cached per variant, so unchanged files aren't
   recompiled.

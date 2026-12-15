@@ -22,11 +22,11 @@ dependencies:
   idf:
     source:
       type: idf
-    version: 6.0.1
+    version: 6.1.1
 direct_dependencies:
 - espressif/cjson
 - espressif/mdns
 - idf
-manifest_hash: e0eb52f338ac71f3091d1b797956116040894ff0bb8435e03ef762e89330a844
+manifest_hash: 0df1aa513ffd6e1852d2892d681d27756036735664514ae69cfd488568a0d6c2
 target: esp32c3
 version: 3.0.0
