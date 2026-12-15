@@ -31,8 +31,8 @@ the characteristics apart):
 | `power_on_policy` | 03   | read, write, notify | per-port + system power-on policy         |
 | `ota_ctrl`        | 04   | write               | firmware-update control                   |
 | `ota_data`        | 05   | write               | firmware image bytes                      |
-| `counter`         | 06   | read                | open+hmac-cmd replay counter                  |
-| `enroll`          | 07   | write               | open+hmac-cmd secret enrollment (window only) |
+| `counter`         | 06   | read                | `open+hmac-cmd` replay counter            |
+| `enroll`          | 07   | write               | `open+hmac-cmd` enrollment (window only)  |
 | `info`            | 08   | read                | contract version + outlet count           |
 | `name`            | 0B   | read, write         | the strip's name (UTF-8; empty = unset)   |
 | `wifi`            | 0C   | read, write         | join a Wi-Fi network; its state + address |
@@ -41,12 +41,12 @@ the characteristics apart):
 | DIS serial #      | —    | read (`0x2A25`)     | `art-ac-strip-XXXXXX`                     |
 | DIS fw rev #      | —    | read (`0x2A26`)     | running firmware version                  |
 
-`counter`/`enroll` exist only in the `open+hmac-cmd` build; `logs` (`CONFIG_APP_DEBUG_LOGS`) and `debug`
-(`CONFIG_APP_DEBUG_HOOKS`) only in the debug profile — both compiled out of release. `wifi` exists in
+`counter`/`enroll` exist only in the `open+hmac-cmd` build; `logs` (`CONFIG_APP_DEBUG_LOGS`) and
+`debug` (`CONFIG_APP_DEBUG_HOOKS`) only in the debug profile — both compiled out of release. `wifi` exists in
 BLE + Wi-Fi builds while `CONFIG_APP_BLE_WIFI_SETUP` is on (the default).
 
-`logs` streams live output; **a write replays the buffered since-boot backlog**. The firmware can't push it
-on subscribe — that notify lands before the central arms its handler and is lost — so the client
+`logs` streams live output; **a write replays the buffered since-boot backlog**. The firmware can't
+push it on subscribe — that notify lands before the central arms its handler and is lost — so the client
 subscribes, then writes once (payload ignored).
 
 **Access by mode.** Who may do what to each characteristic. "bond" = needs the persistent bonded
@@ -85,7 +85,8 @@ So on a **release** `bonded` strip an unbonded peer learns only serial/version (
 never read, switch, or even _watch_ an outlet. **Debug builds are a different story: the `debug`
 characteristic is an open backdoor** — it streams live state and injects button holds/reboots, so an
 unbonded peer can watch the strip and even open the pairing window to bond itself. That's insecure by
-design and safe only because `debug`/`logs` are compiled out of release. See [Security](#security-and-pairing).
+design and safe only because `debug`/`logs` are compiled out of release. See
+[Security](#security-and-pairing).
 
 ## `info`
 
@@ -98,10 +99,10 @@ it never changes, so there's no notify.
 
 The strip's name — a label for people, beside the fixed `art-ac-strip-XXXXXX` id. The advert and the
 GAP device name stay the id, so discovery never depends on it. A read returns the UTF-8 bytes (none
-while unset); a write of 1–32 bytes sets it, an empty write clears it. Control or format (Unicode Cf) characters or
-invalid UTF-8 → `WRITE_REQ_REJECTED`; over 32 bytes → `INVALID_ATTR_VALUE_LEN`; a name that can't be saved
-→ `UNLIKELY_ERROR`. Signed like a control write in `open+hmac-cmd`.
-Wi-Fi builds share it with the LAN ([`PUT /v1/name`](WIFI.md#put-v1name)).
+while unset); a write of 1–32 bytes sets it, an empty write clears it. Control or format (Unicode Cf)
+characters or invalid UTF-8 → `WRITE_REQ_REJECTED`; over 32 bytes → `INVALID_ATTR_VALUE_LEN`; a name
+that can't be saved → `UNLIKELY_ERROR`. Signed like a control write in `open+hmac-cmd`. Wi-Fi builds
+share it with the LAN ([`PUT /v1/name`](WIFI.md#put-v1name)).
 
 ## `wifi`
 
@@ -120,19 +121,19 @@ until the network gives it an address. A bad layout, a NUL, or lengths out of bo
 
 **Read** seven bytes: `mode | state | error | ip[4]`.
 
-| byte  | values                                                                               |
-| ----- | ------------------------------------------------------------------------------------ |
-| mode  | 0 none, 1 station, 2 ap                                                              |
-| state | 0 idle, 1 joining, 2 connected, 3 retrying, 4 serving                                |
+| byte  | values                                                                                              |
+| ----- | --------------------------------------------------------------------------------------------------- |
+| mode  | 0 none, 1 station, 2 ap                                                                             |
+| state | 0 idle, 1 joining, 2 connected, 3 retrying, 4 serving                                               |
 | error | why the last join failed: 0 none, 1 auth_failed, 2 ssid_not_found, 3 join_failed, 4 storage_failed |
-| ip    | IPv4 address in order (`c0 a8 01 d0` = 192.168.1.208); zeros while the strip has none |
+| ip    | IPv4 address in order (`c0 a8 01 d0` = 192.168.1.208); zeros while the strip has none               |
 
 Poll it after a write: `joining`, then `connected` with an address, or the old setting back with
 `error` set. The error stands until a join succeeds.
 
-On an `hmac` LAN, a BLE `enroll` (`open+hmac-cmd`) keys the LAN too — the transports share the secret
-table — so enroll first, then join. A `bonded` strip still enrolls its LAN key over the LAN, in a
-second button window.
+The read never carries the SSID or password; the write is exactly as private as the BLE mode (see
+[WIFI.md](WIFI.md#setting-it-up)). On an `hmac` LAN, an `open+hmac-cmd` strip's BLE secret keys the
+LAN too; a `bonded` strip enrolls its LAN key over the LAN, in a second button window.
 
 ## `ports`
 
@@ -234,7 +235,7 @@ the flash, so a hard power cut can lose up to that last window.
 | Field        | Meaning                                                                      |
 | ------------ | ---------------------------------------------------------------------------- |
 | `FF FF`      | `0xFFFF`, the SIG's "no company assigned" test ID                            |
-| `<settings>` | settings byte, always present — **bit 0 = bonded**, **bit 1 = window open**, **bit 2 = hmac**, **bit 3 = Wi-Fi** |
+| `<settings>` | always present: **bit 0** bonded, **bit 1** window open, **bit 2** hmac, **bit 3** Wi-Fi |
 | `<status>`   | one-byte LE outlet bitmask, same as the `ports` read                         |
 
 The **settings** byte carries the security mode, so a passive scanner knows it _without connecting_:
@@ -245,8 +246,7 @@ table, whose discovery can come back cut short. Firmware from before bit 2 leave
 characteristic still means hmac. Bit 1 is set while the pairing window is open, so a client picks out
 the strip whose button was just held. Bit 3 marks a Wi-Fi build: a hub on the network (Home Assistant)
 reaches it over the LAN, never over Bluetooth — join it to Wi-Fi first (`art-ac-strip wifi`). The
-remaining bits are reserved. The status
-byte appears only with `CONFIG_APP_ADV_STATUS_BYTE` — on by default because it delivers outlet-change
+remaining bits are reserved. The status byte appears only with `CONFIG_APP_ADV_STATUS_BYTE` — on by default because it delivers outlet-change
 notifications passively, with no persistent connection. It's a convenience/privacy trade the operator
 owns: turn it off and outlet state stays off the air, read only over a connection. (Above 8 outlets the
 status widens; above 16 it leaves the advert entirely — see [Outlet count & scaling](#outlet-count--scaling).)
@@ -265,14 +265,13 @@ persist in NVS, so a paired client comes home without knocking twice.
   contact bonds and then gets in. (The mirror of `open+hmac-cmd`'s `AUTH_FAILED`, which must *not*.)
 - **Pairing window** — a medium button-hold cracks it open (`CONFIG_APP_PAIRING_WINDOW_SEC`,
   default 30 s; Wi-Fi builds: `CONFIG_APP_SETUP_WINDOW_SEC`, 5 min; LED breathing). New bonds are
-  accepted only while it's open. It shuts on the first
-  of: a new bond completing (a _returning_ bonded client doesn't count), an accepted `enroll` write
+  accepted only while it's open. It shuts on the first of: a new bond completing (a _returning_ bonded client doesn't count), an accepted `enroll` write
   (one credential per window), a short button press, or the timeout.
 - **Factory reset** (long button-hold) — wipes NVS, config _and_ bonds, then reboots with no memory
   of anyone.
 
-`open` drops encryption entirely (anyone in range can switch outlets) — bench-only. Add
-`CONFIG_APP_BLE_AUTH_HMAC=y` for `open+hmac-cmd`.
+`open` drops encryption entirely (anyone in range can switch outlets) — bench-only. Build with
+`BLE_AUTH=hmac` for `open+hmac-cmd`.
 
 ### open+hmac-cmd signed writes
 
@@ -303,8 +302,7 @@ command ‖ counter (8 B LE) ‖ HMAC-SHA256(secret, command ‖ counter)[:16]
 **Enrollment** reuses the button window: a 32-byte write to `enroll` stores a secret (re-enrolling
 an existing one is a no-op) and shuts the window — one credential per window, as with a bond.
 Outside the window → `WRITE_REQ_REJECTED` (a shut window is a state refusal, no pairing); wrong
-length → `INVALID_ATTR_VALUE_LEN`. The table holds a few secrets (6 by
-default); when **full**:
+length → `INVALID_ATTR_VALUE_LEN`. The table holds a few secrets (6 by default); when **full**:
 
 - default (`…EVICT_OLDEST=y`) — overwrite the oldest (rolling allow-list); enrollment never
   dead-ends.
@@ -313,9 +311,9 @@ default); when **full**:
 ## Firmware update (OTA)
 
 Two app slots (`ota_0`/`ota_1`): the image streams into the one you're _not_ running, then the strip
-reboots into it — a botched flash can't brick the firmware under your feet. Here a connected
-central is the image source; Wi-Fi builds also take one over HTTP
-([WIFI.md](WIFI.md#post-v1ota--post-v1reboot)). No signing (single-user), but
+reboots into it — a botched flash can't brick the firmware under your feet. Here a connected central
+is the image source; Wi-Fi builds also take one over HTTP ([WIFI.md](WIFI.md#post-v1ota--post-v1reboot)).
+No signing (single-user), but
 `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` reverts an image that can't boot far enough to vouch for itself.
 
 `ota_ctrl` write (1–5 bytes), `op [+ args]`:
@@ -330,8 +328,9 @@ central is the image source; Wi-Fi builds also take one over HTTP
 `ota_data` write: raw image bytes in order, MTU-chunked. The device rejects out-of-order / over-long
 writes; `END` insists on the whole image and runs ESP-IDF's validation before committing. LED
 double-blinks `BEGIN`→`END`/`ABORT`; drop the link mid-flash and the session aborts, inactive slot
-untouched. A second `BEGIN` restarts the session, so a flasher can retry; while
-another transport is flashing (Wi-Fi builds), `BEGIN` is rejected.
+untouched. A second `BEGIN` restarts the session, so a flasher can retry; while another transport is
+flashing (Wi-Fi builds), `BEGIN` is rejected. Every released firmware must take an update from the
+current CLI, so the CLI keeps speaking every released version of these ops.
 
 ```
 BEGIN(total) → ota_data × N → END → REBOOT
@@ -360,8 +359,8 @@ press, force a reboot) and **watch** it (LED + bond state) without a finger on t
 switch. It's a focused twin of `logs`: the same **free-text UTF-8, notify-only** observe path — but
 carrying a structured state line instead of log text — plus a **write** to drive the strip. A read
 returns the current state line; a subscriber also gets it on subscribe (like `logs` flushes its
-backlog), then one per change. Present only with `CONFIG_APP_DEBUG_HOOKS` (debug profile); **compiled out of release entirely**,
-never advertised.
+backlog), then one per change. Present only with `CONFIG_APP_DEBUG_HOOKS` (debug profile);
+**compiled out of release entirely**, never advertised.
 
 > **This is a backdoor, on purpose.** Open + unencrypted, and its writes can open the pairing window
 > or factory-reset the strip. Safe only because it doesn't exist in a release image. Never ship it.
@@ -410,8 +409,8 @@ factory        # immediate factory reset (skips the 10 s button hold)
   LED steps through its armed states as each threshold passes (watch them on this char's notify). The
   write returns at once; the hold runs asynchronously.
 - **`reboot`** restarts half a second after the write is acknowledged (the link drops). Bonds and
-  committed NVS survive — testing bond persistence across "power loss"; anything still inside the last-state debounce window is lost, as a
-  real cut would.
+  committed NVS survive — testing bond persistence across "power loss"; anything still inside the
+  last-state debounce window is lost, as a real cut would.
 - **`factory`** is the button-hold's end state without the wait: same `config_factory_reset()` + reboot
   as a ≥ factory-threshold hold, for tests that need a bonds=0 slate fast (`button 60000` still exercises
   the gesture path itself). The link drops on reboot.
@@ -428,8 +427,8 @@ link, sustained connection-squatting from close range is a DoS the strip doesn't
 
 ## Outlet index → relay GPIO
 
-Outlet _n_ (0..N-1) maps to a GPIO via `RELAY_GPIO[]` in `main/relay.c` (pins in
-[`HARDWARE.md`](HARDWARE.md)); a `_Static_assert` checks the array lists ≥ N pins. Rewiring a board
+Outlet _n_ (0..N-1) maps to a GPIO via `RELAY_GPIO[]` in `main/relay.c`, built from the pins in
+`main/pins.h` ([`HARDWARE.md`](HARDWARE.md)); a `_Static_assert` checks the array lists ≥ N pins. Rewiring a board
 revision? That table's the one place to fix it.
 
 ## Outlet count & scaling
@@ -466,6 +465,6 @@ of `FF FF` never collides with it.
 puts status in the advert (auto-disabled above 16 outlets).
 
 **One firmware build per outlet count; the CLI and Home Assistant auto-adjust** — they read N from
-`info` at connect and need no rebuild. The only remaining firmware limit is hardware: `pins.h` must map
-N relay GPIOs (a `_Static_assert` enforces it), and driving more than the board's ~8 outlets needs a
+`info` at connect and need no rebuild. The only remaining firmware limit is hardware: `RELAY_GPIO[]`
+must list N relay pins (a `_Static_assert` enforces it), and driving more than the board's ~8 outlets needs a
 relay expander — a **one-time firmware change**. The protocol and both clients are already universal.

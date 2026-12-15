@@ -76,9 +76,9 @@ Converted another one? Add a row: the photo goes in `images/`, pin and polarity 
 The brain is a **Seeed XIAO ESP32-C3**, wired to the CB2S's pads with short jumpers. Any strip with
 **6 relays, one LED, and one button** on 3.3 V GPIO works with small tweaks: relay pins in
 `firmware/main/pins.h`, polarity in Kconfig and `led.c`. A different outlet count is a firmware-only
-change (`CONFIG_APP_PORTS_COUNT` plus that many `RELAY_GPIO[]` pins); the CLI and Home Assistant read
-the count from the strip. The protocol scales to 255 outlets, the firmware to 16, and past ~8 relays
-you'll want a GPIO expander. Details: [`docs/HARDWARE.md`](docs/HARDWARE.md),
+change (`CONFIG_APP_PORTS_COUNT` plus that many pins in `RELAY_GPIO[]`); the CLI and Home Assistant
+read the count from the strip. Up to 255 outlets work (the advert carries their state up to 16), though
+past ~8 relays you'll want a GPIO expander. Details: [`docs/HARDWARE.md`](docs/HARDWARE.md),
 [`docs/BLE.md`](docs/BLE.md#outlet-count--scaling).
 
 ## Quick start
