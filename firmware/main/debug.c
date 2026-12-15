@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_system.h>
 #include <esp_timer.h>
@@ -26,12 +27,14 @@
 #define BUTTON_MAX_MS   60000
 #define ACTION_DELAY_MS 500
 #define DECIMAL_BASE    10
+#define HEAP_LOG_MS     1000   // fine enough to show the run-up to an exhaustion
 
 static const char *TAG = "debug";
 
 static debug_observer_t   s_observers[DEBUG_MAX_OBSERVERS];
 static int                s_observer_count;
 static esp_timer_handle_t s_action;
+static esp_timer_handle_t s_heap_log;
 static bool               s_wipe;   // the pending restart wipes first
 static bool               s_busy;   // an action is pending: one at a time
 static portMUX_TYPE       s_mux = portMUX_INITIALIZER_UNLOCKED;   // s_busy: BLE and HTTP tasks race
@@ -77,10 +80,19 @@ static void restart(void *arg) {
     esp_restart();
 }
 
+static void log_heap(void *arg) {
+    (void)arg;
+    ESP_LOGD(TAG, "heap free=%u min=%u largest=%u", (unsigned)esp_get_free_heap_size(),
+             (unsigned)esp_get_minimum_free_heap_size(), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DEFAULT));
+}
+
 esp_err_t debug_init(void) {
     s_observer_count = 0;
     s_busy = false;
     esp_err_t err = timer_create_named(restart, "debug", &s_action);
+    if (err != ESP_OK) return err;
+    err = timer_create_named(log_heap, "debug_heap", &s_heap_log);
+    if (err == ESP_OK) err = timer_start_periodic_ms(s_heap_log, HEAP_LOG_MS);
     if (err != ESP_OK) return err;
     if (!pairing_add_observer(on_window)) return ESP_ERR_NO_MEM;
     led_set_observer(on_led);

@@ -42,7 +42,7 @@ the spec, this page never repeats it.
 - [ ] **Router drop** — power the router off and on → the strip rejoins with backoff, no button
 - [ ] **Setup from a phone** — hold the button, join the setup network from a phone, set the home
       network with the CLI or `curl`
-- [ ] **Light sleep** — response time and BLE + Wi-Fi coexistence on a release build
+- [ ] **Light sleep** — response time, free RAM, and BLE + Wi-Fi coexistence on a release build
 
 ## Home Assistant UI
 

@@ -84,6 +84,11 @@ int64_t g_stub_esp_timer_us = 0;
 int g_stub_esp_restart_calls = 0;
 void esp_restart(void) { g_stub_esp_restart_calls++; }
 
+#define STUB_HEAP_BYTES 100000u
+uint32_t esp_get_free_heap_size(void) { return STUB_HEAP_BYTES; }
+uint32_t esp_get_minimum_free_heap_size(void) { return STUB_HEAP_BYTES; }
+size_t heap_caps_get_largest_free_block(uint32_t caps) { (void)caps; return STUB_HEAP_BYTES; }
+
 // esp_timer one-shot: captures the callback so tests can fire it.
 esp_timer_cb_t g_stub_esp_timer_cb          = NULL;
 void          *g_stub_esp_timer_arg         = NULL;

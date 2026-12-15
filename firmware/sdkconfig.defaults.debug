@@ -24,4 +24,9 @@ CONFIG_ESP_TASK_WDT_INIT=n
 # Halt + wait for gdb instead of print-reboot, so register state survives panic.
 CONFIG_ESP_SYSTEM_PANIC_GDBSTUB=y
 
+# A failed allocation aborts with every task's stack on the console (decode: `idf.py coredump-info`):
+# heap only runs out when something is wedged, and the blocked task is the evidence.
+CONFIG_HEAP_ABORT_WHEN_ALLOCATION_FAILS=y
+CONFIG_ESP_COREDUMP_ENABLE_TO_UART=y
+
 CONFIG_COMPILER_OPTIMIZATION_DEBUG=y

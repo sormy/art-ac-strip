@@ -106,6 +106,11 @@ static void test_init_fails_without_a_timer(void) {
     g_stub_esp_timer_create_err = ESP_OK;
 }
 
+static void test_heap_logged_periodically(void) {
+    setup();
+    TT_ASSERT(stub_esp_timer_fire("debug_heap"));
+}
+
 static void test_init_fails_when_pairing_observers_are_full(void) {
     TT_ASSERT_EQ(pairing_init(), ESP_OK);
     for (int i = 0; i < PAIRING_MAX_OBSERVERS; i++) TT_ASSERT_EQ(debug_init(), ESP_OK);
@@ -122,5 +127,6 @@ TT_MAIN({
     TT_RUN(test_observers_see_window_and_led_changes);
     TT_RUN(test_observer_list_full);
     TT_RUN(test_init_fails_without_a_timer);
+    TT_RUN(test_heap_logged_periodically);
     TT_RUN(test_init_fails_when_pairing_observers_are_full);
 })
