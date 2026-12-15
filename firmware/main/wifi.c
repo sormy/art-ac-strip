@@ -408,7 +408,7 @@ wifi_result_t wifi_join(const char *ssid, const char *psk) {
     s_trial = trial;
     wifi_sm_actions_t a = wifi_sm_join(&s_sm);
     portEXIT_CRITICAL(&s_mux);
-    run(a);
+    defer(a);
     return WIFI_OK;
 }
 

@@ -52,8 +52,9 @@ bool wifi_creds_valid(const char *ssid, const char *psk, bool station);
 
 // Scans for the network; blocks for seconds. True when the scan can't run: the join will tell.
 bool wifi_in_range(const char *ssid);
-// Station mode: try the network in the background; saved only once it gives a lease. A failure
-// lands in wifi_get_status's last_error, the old setting kept.
+// Station mode: try the network in the background, started shortly after so the caller's reply gets
+// out; saved only once it gives a lease. A failure lands in wifi_get_status's last_error, the old
+// setting kept.
 wifi_result_t wifi_join(const char *ssid, const char *psk);
 // AP mode: saved at once, applied shortly after so the caller's reply gets out. ssid "" = device id;
 // psk "" = open.

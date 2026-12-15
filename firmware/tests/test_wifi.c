@@ -46,8 +46,13 @@ static void dropped(uint8_t reason) {
     stub_event_post(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED, &e);
 }
 
+static void join(const char *ssid, const char *psk) {
+    TT_ASSERT_EQ(wifi_join(ssid, psk), WIFI_OK);
+    TT_ASSERT(stub_esp_timer_fire(APPLY));
+}
+
 static void join_station(void) {
-    TT_ASSERT_EQ(wifi_join(HOME, PSK), WIFI_OK);
+    join(HOME, PSK);
     got_ip();
 }
 
@@ -187,13 +192,21 @@ static void test_range_check_scans_for_the_network(void) {
 static void test_join_needs_no_scan(void) {
     fresh();
     g_stub_wifi_scan_found = 0;
+    join(HOME, PSK);
+    TT_ASSERT_EQ(g_stub_wifi_connect_calls, 1);
+}
+
+static void test_join_starts_after_the_reply(void) {
+    fresh();
     TT_ASSERT_EQ(wifi_join(HOME, PSK), WIFI_OK);
+    TT_ASSERT_EQ(g_stub_wifi_connect_calls, 0);   // the network under the caller's reply stays up
+    TT_ASSERT(stub_esp_timer_fire(APPLY));
     TT_ASSERT_EQ(g_stub_wifi_connect_calls, 1);
 }
 
 static void test_join_configures_station(void) {
     fresh();
-    TT_ASSERT_EQ(wifi_join(HOME, PSK), WIFI_OK);   // no window needed: the caller authorizes
+    join(HOME, PSK);   // no window needed: the caller authorizes
     TT_ASSERT(strcmp((char *)g_stub_wifi_sta_cfg.sta.ssid, HOME) == 0);
     TT_ASSERT(strcmp((char *)g_stub_wifi_sta_cfg.sta.password, PSK) == 0);
     TT_ASSERT_EQ(g_stub_wifi_sta_cfg.sta.threshold.authmode, WIFI_AUTH_WPA2_PSK);
@@ -458,6 +471,7 @@ TT_MAIN({
     TT_RUN(test_inputs_validated);
     TT_RUN(test_range_check_scans_for_the_network);
     TT_RUN(test_join_needs_no_scan);
+    TT_RUN(test_join_starts_after_the_reply);
     TT_RUN(test_join_configures_station);
     TT_RUN(test_open_network_accepts_any_auth);
     TT_RUN(test_station_join_saves_closes_window_and_lights);
