@@ -30,7 +30,16 @@ import bondstate
 import hostbt
 import wire as proto
 from bondstate import ensure_paired, ensure_unpaired
-from harness import CONNECT_BUDGET_S, PAIRING_HOLD_MS, SECRET, connect, detect_mode, eventually, factory_reset, find
+from harness import (
+    CONNECT_BUDGET_S,
+    PAIRING_HOLD_MS,
+    SECRET,
+    connect,
+    detect_mode,
+    eventually,
+    factory_reset,
+    find,
+)
 from wifi_client import WifiClient
 
 MODES = ("open", "hmac", "bonded")

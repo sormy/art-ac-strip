@@ -27,8 +27,14 @@ from typing import Self, TextIO
 
 import serial
 
-from conftest import FIRMWARE_IMAGE_ENV, NO_BLE_ENV, STRIP_HOST_ENV, WIFI_PSK_ENV, WIFI_SSID_ENV
 import hostbt
+from conftest import (
+    FIRMWARE_IMAGE_ENV,
+    NO_BLE_ENV,
+    STRIP_HOST_ENV,
+    WIFI_PSK_ENV,
+    WIFI_SSID_ENV,
+)
 from harness import SECRET, connect, factory_reset, find
 from wifi_client import WifiClient
 
@@ -152,7 +158,7 @@ def run(cmd: list[str], log: TextIO, cwd: Path, env: dict[str, str] | None = Non
     log.write(f"\n$ {' '.join(cmd)}\n")
     log.flush()
     return subprocess.run(cmd, cwd=cwd, stdout=log, stderr=subprocess.STDOUT,
-                          env={**os.environ, **(env or {})}).returncode == 0
+                          env={**os.environ, **(env or {})}, check=False).returncode == 0
 
 
 def flash(variant: Variant, bench: Bench, log: TextIO) -> bool:

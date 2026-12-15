@@ -10,7 +10,13 @@ import asyncio
 import pytest
 
 import wire as proto
-from harness import FACTORY_HOLD_MS, PAIRING_HOLD_MS, REBOOT_SETTLE_S, connect, scan_adv_settings
+from harness import (
+    FACTORY_HOLD_MS,
+    PAIRING_HOLD_MS,
+    REBOOT_SETTLE_S,
+    connect,
+    scan_adv_settings,
+)
 
 WINDOW_MARGIN_S = 15.0   # the strip's timer + the harness's state poll
 

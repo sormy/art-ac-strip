@@ -23,7 +23,7 @@ async def test_name_round_trip(strip, name):
 
 
 @pytest.mark.parametrize(("raw", "code"), [
-    ("tab\there".encode(), REJECTED),
+    (b"tab\there", REJECTED),
     ("zero\u200bwidth".encode(), REJECTED),   # a format (Cf) character
     (b"\xff\xfe", REJECTED),
     (("x" * (proto.NAME_MAX + 1)).encode(), TOO_LONG),

@@ -64,7 +64,7 @@ for round in $(seq {REFRESH_ROUNDS}); do
 done
 exit 1"""
     r = subprocess.run(["ssh", "-o", "BatchMode=yes", ssh_host, script], capture_output=True, text=True,
-                       timeout=REFRESH_TIMEOUT_S)
+                       timeout=REFRESH_TIMEOUT_S, check=False)
     assert r.returncode == 0, f"HA host's BlueZ never saw the strip's table: {r.stdout.strip()}"
 
 
