@@ -42,6 +42,7 @@
 #define DECIMAL_BASE     10
 #define V4_MAPPED_LEN    12   // ::ffff:a.b.c.d — how an IPv6 socket sees an IPv4 peer
 #define OTA_CHUNK        1024
+#define OTA_STALL_RETRIES 6     // × httpd's 5 s recv timeout: rides out a Wi-Fi stall, still drops a dead client
 #define REBOOT_DELAY_MS  500    // lets the reply leave first
 #define STAGED_JSON      "{\"staged\":true}"
 #define REBOOTING_JSON   "{\"rebooting\":true}"
@@ -418,9 +419,14 @@ static bool receive_image(httpd_req_t *r, rest_auth_t *signature, const uint8_t 
         return false;
     }
     bool failed = false;
+    int stalls = 0;
     for (size_t got = 0; got < r->content_len && !failed;) {
         size_t want = r->content_len - got < sizeof chunk ? r->content_len - got : sizeof chunk;
         int n = httpd_req_recv(r, (char *)chunk, want);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++stalls <= OTA_STALL_RETRIES) {
+            ESP_LOGW(TAG, "ota upload stalled at %u/%u B, waiting", (unsigned)got, (unsigned)r->content_len);
+            continue;
+        }
         if (n <= 0) {
             ESP_LOGW(TAG, "ota upload cut at %u/%u B", (unsigned)got, (unsigned)r->content_len);
             *reply = ESP_FAIL;   // the server drops the connection
@@ -440,6 +446,7 @@ static bool receive_image(httpd_req_t *r, rest_auth_t *signature, const uint8_t 
             continue;
         }
         got += (size_t)n;
+        stalls = 0;
     }
     if (failed) {
         if (signature) rest_auth_image_abort(signature);

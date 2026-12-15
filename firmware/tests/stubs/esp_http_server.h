@@ -46,10 +46,12 @@ typedef struct {
 bool httpd_uri_match_wildcard(const char *uri_template, const char *uri_to_match, size_t match_upto);
 
 #define STUB_HTTPD_BODY_MAX 512
+#define HTTPD_SOCK_ERR_TIMEOUT -3
 
 extern esp_err_t g_stub_httpd_start_err;
 extern esp_err_t g_stub_httpd_register_err;
 extern int       g_stub_httpd_recv_err;     // nonzero: httpd_req_recv returns it
+extern int       g_stub_httpd_recv_timeouts;   // httpd_req_recv times out this many times first
 extern char      g_stub_httpd_status[32];
 extern char      g_stub_httpd_type[32];
 extern char      g_stub_httpd_body[STUB_HTTPD_BODY_MAX];

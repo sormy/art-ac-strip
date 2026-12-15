@@ -223,7 +223,8 @@ data: I (1240) rest: listening port=80
 
 ### `POST /v1/ota` · `POST /v1/reboot`
 
-`ota` takes the raw image as the body, with a `Content-Length` (no chunked uploads). The strip
+`ota` takes the raw image as the body, with a `Content-Length` (no chunked uploads); the upload may
+pause for up to 30 s. The strip
 writes it to the inactive slot, validates it, and answers `{"staged":true}`; the running firmware is
 untouched until `reboot`, which answers `{"rebooting":true}` and restarts half a second later. An
 upload cut short or refused leaves the strip running what it ran, though it may have overwritten an

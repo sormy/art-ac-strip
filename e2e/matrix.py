@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-from conftest import NO_BLE_ENV, STRIP_HOST_ENV, WIFI_PSK_ENV, WIFI_SSID_ENV
+from conftest import FIRMWARE_IMAGE_ENV, NO_BLE_ENV, STRIP_HOST_ENV, WIFI_PSK_ENV, WIFI_SSID_ENV
 import hostbt
 from harness import SECRET, connect, factory_reset, find
 from wifi_client import WifiClient
@@ -165,10 +165,16 @@ def provision(bench: Bench, log: TextIO) -> str | None:
     return host
 
 
-def test(bench: Bench, markers: str | None, log: TextIO, host: str | None = None) -> bool:
+def image(variant: Variant, bench: Bench) -> str:
+    """The variant's built firmware image, as the Makefile places it."""
+    cmd = ["make", "-s", "debug", *variant.make_args(), f"BOARD={bench.board}", "image"]
+    return subprocess.run(cmd, cwd=FIRMWARE, capture_output=True, text=True, check=True).stdout.strip()
+
+
+def test(variant: Variant, bench: Bench, markers: str | None, log: TextIO, host: str | None = None) -> bool:
     cmd = ["uv", "run", "pytest", "-q", "--strip-addr", bench.strip, *(["-m", markers] if markers else [])]
     no_ble = {NO_BLE_ENV: "1", STRIP_HOST_ENV: host} if host else {}
-    return run(cmd, log, HERE, {**bench.env, **no_ble})
+    return run(cmd, log, HERE, {**bench.env, **no_ble, FIRMWARE_IMAGE_ENV: image(variant, bench)})
 
 
 def summary_line(log_path: Path) -> str:
@@ -207,7 +213,7 @@ def main() -> int:
             if not args.no_flash and not flash(variant, bench, log):
                 results.append((variant.name, "FLASH FAILED", str(log_path)))
                 continue
-            passed = test(bench, QUICK if args.quick else None, log, host)
+            passed = test(variant, bench, QUICK if args.quick else None, log, host)
         results.append((variant.name, "ok" if passed else "FAILED", summary_line(log_path)))
         print(f"    {results[-1][1]}: {results[-1][2]}", flush=True)
     width = max(len(name) for name, _, _ in results)

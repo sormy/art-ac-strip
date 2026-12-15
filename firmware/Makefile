@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := help
 .NOTPARALLEL:                # serialise goals on cmdline — no -j2 race on .build/
-.PHONY: help bootstrap debug release build flash boot monitor openocd erase clean test test-coverage-check coverage coverage-open ota
+.PHONY: help bootstrap debug release build flash boot monitor openocd erase clean test test-coverage-check coverage coverage-open ota image
 
 # Run from firmware/. VS Code tasks set cwd; from a shell use `cd firmware && make ...`.
 
@@ -50,6 +50,7 @@ VARIANT := $(strip $(filter-out transport-ble,transport-$(TRANSPORT)) \
   $(filter-out board-strip,board-$(BOARD)))
 # The default variant builds in .build/<profile>; any other gets its own dir — idf caches sdkconfig per dir.
 BUILD_DIR := .build/$(PROFILE)$(if $(VARIANT),-$(subst $(eval) ,-,$(VARIANT)))
+IMAGE := $(BUILD_DIR)/art-ac-strip.bin
 SDKCFG := $(subst $(eval) ,;,$(strip sdkconfig.defaults sdkconfig.defaults.$(PROFILE) $(addprefix sdkconfig.,$(VARIANT))))
 
 GCOVR := $(ROOT)/.toolchain/venv/bin/gcovr
@@ -103,7 +104,10 @@ erase: ## erase flash
 ota: ## flash over the air instead of USB — same profile rules as `flash` (BLE: ADDRESS=; Wi-Fi: HOST=; KEY=)
 	@echo ">>> ota $(PROFILE) → build + push over $(if $(HOST),Wi-Fi to $(HOST),BLE)"
 	$(call idf,idf.py -B $(BUILD_DIR) -D SDKCONFIG=$(BUILD_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(SDKCFG)" build)
-	@uv run --script tools/ota.py $(if $(ADDRESS),-a $(ADDRESS),) $(if $(HOST),-H $(HOST),) $(if $(KEY),--key $(KEY),) $(BUILD_DIR)/art-ac-strip.bin
+	@uv run --script tools/ota.py $(if $(ADDRESS),-a $(ADDRESS),) $(if $(HOST),-H $(HOST),) $(if $(KEY),--key $(KEY),) $(IMAGE)
+
+image: ## print the build's firmware image path (for scripts)
+	@echo $(abspath $(IMAGE))
 
 clean: ## remove build outputs
 	@rm -rf .build sdkconfig sdkconfig.old

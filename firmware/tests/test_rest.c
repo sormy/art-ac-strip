@@ -449,6 +449,25 @@ static void test_ota_cut_upload_aborts(void) {
     TT_ASSERT_EQ(g_fake_led_pattern, LED_OFF);
 }
 
+static void test_ota_rides_out_a_stall(void) {
+    reset();
+    watch_reset();
+    g_stub_httpd_recv_timeouts = 2;
+    TT_ASSERT_EQ(stub_httpd_request(HTTP_POST, "/v1/ota", IMAGE), ESP_OK);
+    TT_ASSERT(status_is("200 OK"));
+    TT_ASSERT_EQ(g_fake_ota_end_calls, 1);
+    TT_ASSERT_EQ(g_fake_ota_abort_calls, 0);
+}
+
+static void test_ota_drops_a_client_that_never_resumes(void) {
+    reset();
+    watch_reset();
+    g_stub_httpd_recv_err = HTTPD_SOCK_ERR_TIMEOUT;
+    TT_ASSERT_EQ(stub_httpd_request(HTTP_POST, "/v1/ota", IMAGE), ESP_FAIL);
+    TT_ASSERT_EQ(g_fake_ota_abort_calls, 1);
+    TT_ASSERT_EQ(g_fake_ota_end_calls, 0);
+}
+
 static void test_reboot_after_reply(void) {
     reset();
     stub_httpd_request(HTTP_POST, "/v1/reboot", NULL);
@@ -559,6 +578,8 @@ TT_MAIN({
     TT_RUN(test_ota_errors_map_to_http);
     TT_RUN(test_ota_write_failure_aborts_and_replies);
     TT_RUN(test_ota_cut_upload_aborts);
+    TT_RUN(test_ota_rides_out_a_stall);
+    TT_RUN(test_ota_drops_a_client_that_never_resumes);
     TT_RUN(test_reboot_after_reply);
     TT_RUN(test_ota_and_reboot_refused_on_setup_network);
     TT_RUN(test_body_with_a_nul_is_rejected);

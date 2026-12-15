@@ -3,12 +3,13 @@
 import json
 import os
 import time
+from pathlib import Path
 
 import pytest
 from bleak.exc import BleakGATTProtocolError, BleakGATTProtocolErrorCode
 
 import wire as proto
-from conftest import WIFI_SSID_ENV
+from conftest import FIRMWARE_IMAGE_ENV, WIFI_SSID_ENV
 from harness import PAIRING_HOLD_MS, eventually
 from wifi_client import WifiClient
 
@@ -21,6 +22,7 @@ STREAM_CAP = 3            # CONFIG_APP_REST_MAX_STREAMS default
 SETTLE_S = 1.0            # a debug command runs ACTION_DELAY_MS (500 ms) after its reply
 REBOOT_S = 15.0
 BODY_LIMIT = 256 + 16 * proto.PORTS_COUNT
+OTA_TEST_TIMEOUT_S = 240     # a 1+ MB upload, then a reboot
 REJOIN_S = 60.0           # a failed trial, then the saved network back: scan, associate, DHCP
 
 
@@ -197,6 +199,21 @@ async def test_wrong_password_keeps_the_link(wifi: WifiClient):
 
     after = await eventually(rejoined, "rejoin after the failed trial", REJOIN_S)
     assert (after["error"], after["ssid"], after["ip"]) == ("auth_failed", before["ssid"], before["ip"])
+
+
+@pytest.mark.slow
+@pytest.mark.timeout(OTA_TEST_TIMEOUT_S)
+def test_ota_installs_and_boots(wifi: WifiClient):
+    path = os.environ.get(FIRMWARE_IMAGE_ENV)
+    if not path:
+        pytest.skip(f"set {FIRMWARE_IMAGE_ENV} to the running build's image")
+    firmware = wifi.get("/v1/info").json()["firmware"]
+    r = wifi.ota(Path(path).read_bytes())
+    assert (r.status, r.json()) == (200, {"staged": True}), r
+    assert wifi.write("POST", "/v1/reboot").json() == {"rebooting": True}
+    time.sleep(REBOOT_S)
+    assert wifi.get("/v1/info").json()["firmware"] == firmware
+    assert wifi_status(wifi)["state"] == "connected"
 
 
 def test_ota_refuses_junk_and_runs_on(wifi: WifiClient):

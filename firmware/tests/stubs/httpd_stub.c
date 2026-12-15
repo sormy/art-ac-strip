@@ -46,6 +46,7 @@ static size_t      s_body_pos;
 void stub_httpd_reset(void) {
     g_stub_httpd_start_err = g_stub_httpd_register_err = ESP_OK;
     g_stub_httpd_recv_err = 0;
+    g_stub_httpd_recv_timeouts = 0;
     g_stub_httpd_local_family = AF_INET;
     g_stub_httpd_local_ip = WIFI_IP;
     g_stub_httpd_sockname_err = 0;
@@ -207,9 +208,15 @@ int getsockname(int fd, struct sockaddr *restrict addr, socklen_t *restrict len)
     return 0;
 }
 
+int g_stub_httpd_recv_timeouts;
+
 int httpd_req_recv(httpd_req_t *r, char *buf, size_t buf_len) {
     (void)r;
     if (g_stub_httpd_recv_err) return g_stub_httpd_recv_err;
+    if (g_stub_httpd_recv_timeouts > 0) {
+        g_stub_httpd_recv_timeouts--;
+        return HTTPD_SOCK_ERR_TIMEOUT;
+    }
     size_t left = s_body_len - s_body_pos;
     size_t n = buf_len < left ? buf_len : left;
     if (n > RECV_CHUNK) n = RECV_CHUNK;

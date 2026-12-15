@@ -41,6 +41,7 @@ FAST_TIMEOUT_S = CONNECT_BUDGET_S + 30   # connect()'s retries, then a few reads
 SLOW_TIMEOUT_S = 120      # factory reset / pairing / reboot legitimately take tens of seconds
 WIFI_SSID_ENV, WIFI_PSK_ENV, STRIP_HOST_ENV = "E2E_WIFI_SSID", "E2E_WIFI_PSK", "STRIP_HOST"
 NO_BLE_ENV = "E2E_NO_BLE"
+FIRMWARE_IMAGE_ENV = "E2E_FIRMWARE_IMAGE"   # the running build's image, for an update test
 JOIN_TIMEOUT_S = 45       # scan, associate, DHCP, then mDNS catching up
 JOIN_POLL_S = 2.0
 
