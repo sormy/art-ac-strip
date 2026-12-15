@@ -30,9 +30,9 @@ PAIRING_HOLD_MS = 2200   # > CONFIG_APP_BTN_PAIRING_HOLD_MS (2000), < factory (1
 RELEASE_MARGIN_S = 0.1   # the firmware samples the button every few ms
 FACTORY_HOLD_MS = 10500   # > CONFIG_APP_BTN_FACTORY_HOLD_MS (10000)
 REFUSED_READ_S = 5.0   # a read the strip must refuse: macOS turns the refusal into a re-pair hang, so bound it
-REBOOT_SETTLE_S = 1.0   # pause before the reconnect: it only has to outlast the debug reboot's 500 ms
-                        # defer (sooner could grab the still-up pre-reboot strip); connect() then blocks
-                        # until the strip is reachable again (~1 s boot floor)
+REBOOT_SETTLE_S = 1.0   # pause between the link drop and the reconnect; connect() then waits out the boot
+RESTART_TIMEOUT_S = 15.0   # reboot → link drop: the Wi-Fi stop alone can take seconds on a busy network
+LINK_POLL_S = 0.05
 
 # Connection tuning for a marginal bench link.
 CONNECT_ATTEMPTS = 3          # retry connect+discover+subscribe as a unit; a weak link drops it mid-way
@@ -133,14 +133,21 @@ class DebugChannel:
         await self._c.write_gatt_char(CHR_DEBUG, f"button {ms}".encode(), response=True)
 
     async def reboot(self) -> None:
-        """Imitate a power cut. The link drops as the strip restarts — a write error is expected."""
-        with contextlib.suppress(Exception):  # the disconnect races the ACK; that IS the reboot
-            await self._c.write_gatt_char(CHR_DEBUG, b"reboot", response=True)
+        """Imitate a power cut; returns once the link has dropped, so a reconnect reaches the new boot."""
+        await self._restart(b"reboot")
 
     async def factory(self) -> None:
         """Wipe bonds + config and reboot — same result as a factory button hold, no 10.5 s wait."""
-        with contextlib.suppress(Exception):  # the disconnect races the ACK; that IS the reset+reboot
-            await self._c.write_gatt_char(CHR_DEBUG, b"factory", response=True)
+        await self._restart(b"factory")
+
+    async def _restart(self, command: bytes) -> None:
+        with contextlib.suppress(Exception):  # the disconnect races the ACK; that IS the restart
+            await self._c.write_gatt_char(CHR_DEBUG, command, response=True)
+        deadline = time.monotonic() + RESTART_TIMEOUT_S
+        while self._c.is_connected:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"strip still connected {RESTART_TIMEOUT_S}s after {command.decode()}")
+            await asyncio.sleep(LINK_POLL_S)
 
     async def open_window(self) -> State:
         """Inject a pairing-length hold, confirm the enrollment window opened, and return once the hold is
