@@ -94,7 +94,7 @@ build at 16 and >~8 physical relays need a GPIO expander. Details:
 
 ## Quick start
 
-Boxed strip → couch-controlled outlets, five steps:
+Boxed strip → couch-controlled outlets, five steps (six with Wi-Fi):
 
 1. **Transplant** — evict the stock module, wire in the XIAO. The one step with mains and solder, so
    it gets adult supervision: [`docs/HARDWARE.md`](docs/HARDWARE.md).
@@ -121,16 +121,21 @@ Boxed strip → couch-controlled outlets, five steps:
    Home Assistant finds it on its own — paste the same key into its setup ([`hass/`](hass/));
    rolling your own client? [`docs/BLE.md`](docs/BLE.md).
 
-5. **Update later** — `cd firmware && make ota`. New firmware over the air, cable still in the
+5. **Wi-Fi build?** Hand it your network, over BLE or (hold the button) its setup network:
+   `uv run art-ac-strip wifi station home-wifi`. Home Assistant then finds it on the LAN.
+
+6. **Update later** — `cd firmware && make ota`. New firmware over the air, cable still in the
    drawer.
 
 ## Features
 
-- **Aggressively minimal** — no cloud, Matter, Thread, or border router. BLE by default; local
-  Wi-Fi as a build option for range ([WIFI.md](docs/WIFI.md)), set up over BLE without leaving your
-  network. One button handles pairing,
+- **Aggressively minimal** — no cloud, Matter, Thread, or border router. One button handles pairing,
   Wi-Fi setup, and factory reset (not the outlets — the outlets are the radio's job). Reuses the
   strip's own hardware — swap the brain, keep the body.
+- **Local Wi-Fi, when BLE runs out of range** — three builds: BLE only (the default), BLE + Wi-Fi, or
+  Wi-Fi only. The strip joins your network or runs its own (no router at all), serves a small REST API
+  with a live event stream, and announces itself over mDNS. Set it up over BLE, or hold the button and
+  join its setup network from a phone. See [`docs/WIFI.md`](docs/WIFI.md).
 - **Per-outlet control** — read, write, and notify each of the 6 outlets; flip one over BLE and
   every subscribed client hears about it before the relay's done clicking.
 - **Power-on policy** — per outlet: ON, OFF, or "whatever you were doing before the power blinked,"
@@ -142,10 +147,11 @@ Boxed strip → couch-controlled outlets, five steps:
 - **Three security modes** — `bonded` (the default: encrypted link, strongest), `open+hmac-cmd`
   (signed, replay-protected commands over a no-bond link that roams), or wide-`open` for the bench.
   Details and the threat model in [`docs/SECURITY.md`](docs/SECURITY.md).
-- **Python CLI** — reference client over BLE or Wi-Fi: scan, switch, set defaults, stream logs, push
-  OTA updates.
-- **Home Assistant** — HACS custom component with BLE auto-discovery and live push; bonds natively
-  and drives bonded strips fine.
+- **OTA updates** — over BLE or Wi-Fi, into a spare app slot; a bad image rolls back on its own.
+- **Python CLI** — reference client over BLE or Wi-Fi: scan, switch, name, set defaults, set up
+  Wi-Fi, stream logs, push OTA updates.
+- **Home Assistant** (2025.8+) — HACS custom component: discovered on the LAN over zeroconf, or over
+  BLE for a strip without Wi-Fi; live push either way; bonds natively.
 
 ## Which security mode?
 
@@ -162,6 +168,10 @@ There's no golden bullet — pick by how you'll actually use the strip:
   the advert anyway).
 - **Bench / fully trusted — `open`.** No keys, no enrollment, any BLE central writes two bytes —
   the cleanest possible protocol. Fine on a trusted network; don't ship your house on it.
+
+Wi-Fi builds pick the LAN's mode on its own: `open`, or `hmac` (every write signed, the same secret as
+BLE `open+hmac-cmd`). Anything sent over BLE — Wi-Fi setup and OTA included — is only as protected as
+the BLE mode, so an `hmac` LAN wants a BLE mode other than `open`.
 
 The full reasoning and threat model are in [`docs/SECURITY.md`](docs/SECURITY.md).
 
@@ -206,13 +216,13 @@ pure hardware (wiring details in [`docs/HARDWARE.md`](docs/HARDWARE.md)).
 ## Contents
 
 - [`firmware/`](firmware/) — ESP-IDF firmware; build/flash/usage inside.
-- [`cli/`](cli/) — Python CLI; reference/debug BLE client, not required at runtime, includes the OTA
-  updater.
-- [`hass/`](hass/) — Home Assistant integration (HACS custom component), BLE auto-discovery + live
-  push.
+- [`cli/`](cli/) — Python CLI; reference/debug client over BLE or Wi-Fi, not required at runtime,
+  includes the OTA updater.
+- [`hass/`](hass/) — Home Assistant integration (HACS custom component), discovered over zeroconf or
+  BLE, live push.
 - [`docs/BLE.md`](docs/BLE.md) — the BLE protocol: GATT services, payload formats, validation, OTA.
 - [`docs/TESTING.md`](docs/TESTING.md) — unit and hardware-in-the-loop testing: one command per layer.
-- [`docs/WIFI.md`](docs/WIFI.md) — the Wi-Fi side (in progress): modes, setup, discovery, REST API.
+- [`docs/WIFI.md`](docs/WIFI.md) — the Wi-Fi side: modes, setup, discovery, the REST API.
 - [`docs/SECURITY.md`](docs/SECURITY.md) — the three security modes and an honest, wrench-aware
   threat model.
 - [`docs/HARDWARE.md`](docs/HARDWARE.md) — teardown, CB2S rework, GPIO map, relay drive, and the
