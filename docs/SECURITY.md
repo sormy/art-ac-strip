@@ -8,24 +8,23 @@ _who may look_. The `open` modes leave reads (device info, status, notifications
 range; `bonded` encrypts the link and hides them all — a passive scanner sees only the advertisement
 (name plus an optional status byte you can disable).
 
-`bonded` is the **default** (build setting `BLE_AUTH`, Kconfig `APP_BLE_AUTH`); `open` and `open+hmac-cmd` are
-opt-in. The trade in one table:
+`bonded` is the **default** (build setting `BLE_AUTH`, Kconfig `APP_BLE_AUTH`); `open` and
+`open+hmac-cmd` are opt-in. The trade in one table:
 
 | Mode               | Link      | Control gated by               | Roams? | Confidential? | Reach for it when                      |
 | ------------------ | --------- | ------------------------------ | ------ | ------------- | -------------------------------------- |
 | `bonded`           | encrypted | holding a BLE bond             | No¹    | **Yes**       | most secure; one fixed controller      |
-| `open+hmac-cmd`        | plaintext | a signed, replay-proof command | Yes    | No            | it must roam across adapters / proxies |
+| `open+hmac-cmd`    | plaintext | a signed, replay-proof command | Yes    | No            | it must roam across adapters / proxies |
 | `open`             | plaintext | nothing — anyone in range      | Yes    | No            | bench / everything in range is trusted |
 
 ¹ A bond lives on the one controller that paired, so it can't follow the strip across adapters; bond
-each reachable controller to cover roaming. `open+hmac-cmd` carries its secret per-command, so it roams
-for free.
+each reachable controller to cover roaming. `open+hmac-cmd` carries its secret in every command, so it
+roams for free.
 
 Credentials are admitted only during a **button-gated enrollment window**: no button, no new
 clients. What gets in persists across reboots; a factory reset is the great forgetting.
 
-Everything above is the Bluetooth side. Wi-Fi builds add a LAN API with its own, weaker story for
-now: [LAN](#lan-wi-fi-builds).
+That's the Bluetooth side. Wi-Fi builds add a LAN API with its own modes: [LAN](#lan-wi-fi-builds).
 
 ## `bonded` (default)
 
@@ -92,19 +91,15 @@ Bluetooth proxies. A client need only remember its secret and last counter; revo
 forgetting its secret.
 
 It stops the real threats — a neighbour can't toggle your strip without the secret, and a recorded
-command can't be replayed. It deliberately shrugs at: **watching** (the link's plaintext — read all you like),
-**hogging the slots** (a close-range DoS no open link can win), and **a wrench** (if they're in your
+command can't be replayed. It deliberately shrugs at: **watching** (the link's plaintext — read all
+you like), **hogging the slots** (a close-range DoS no open link can win), and **a wrench** (if they're in your
 living room, Bluetooth was never the weak part). No confidentiality — it proves _who_ sent a
 command, not _what_ it was, which for an outlet is fine.
 
----
-
-So: `bonded` is strongest and the only confidential mode, but it rides one controller; `open+hmac-cmd`
-signs every command and roams freely; `open` trusts the whole room. Pick your trade.
-
 ## LAN (Wi-Fi builds)
 
-The LAN API ([WIFI.md](WIFI.md)) is plain HTTP, built in one of two modes (`WIFI_AUTH`, Kconfig `APP_WIFI_AUTH`):
+The LAN API ([WIFI.md](WIFI.md)) is plain HTTP, built in one of two modes (`WIFI_AUTH`, Kconfig
+`APP_WIFI_AUTH`):
 
 - **`open`** (default) — no authentication: **whoever can reach the strip can switch outlets, change
   policy, and repoint or switch off its Wi-Fi.** On your home network that's every device on it, a
@@ -122,6 +117,10 @@ What still holds:
   the network's password under the same gate as outlet control: the bond's encryption in `bonded`,
   a signature in `open+hmac-cmd` — which authenticates but doesn't hide it, so a sniffer in range
   reads the password as it would on the setup network. `CONFIG_APP_BLE_WIFI_SETUP=n` removes it.
+- **BLE is as strong as its mode, and no stronger.** Everything sent over BLE — Wi-Fi setup and OTA
+  included — follows the BLE mode. An `open` BLE strip lets anyone in range repoint its Wi-Fi or flash
+  their own firmware, which undoes an `hmac` LAN: pair `hmac` on the LAN with `bonded` or
+  `open+hmac-cmd` on BLE.
 - **The setup network is button-only.** It comes up for 5 minutes on a 2 s hold and serves just
   `info`, `wifi`, and (`hmac`) enrollment — no outlet control. Its password is the device id, which
   anyone nearby can read off the air — and with it, decrypt a session whose join they caught,
