@@ -69,6 +69,11 @@ wherever it can. Keep code, comments, and every Markdown doc consistent with the
 BLE is little-endian; both are sized to the outlet count N (read from `info` at connect, never
 hardcoded).
 
+OTA is the one-way door: every released firmware must OTA forward to the current one with the current
+`cli/`, over each transport it has. Old firmware is frozen, so the new side carries the burden — `cli/`
+keeps speaking every released OTA protocol, and a new image stays installable by an old one (partition
+table, image size, bootloader). `e2e/` proves it by flashing a past release over USB and OTA-ing forward.
+
 ## When unsure
 
 Design calls (naming, what-belongs-where, refactor scope) → present options + tradeoffs. Mechanical

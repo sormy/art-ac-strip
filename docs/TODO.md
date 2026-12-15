@@ -433,6 +433,17 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
 
 ## Firmware · OTA
 
+- [ ] **e2e upgrade test: a past release OTAs forward to the current build.** The matrix flashes over
+  USB, which writes a fresh bootloader too, so an old bootloader under a new app (every OTA'd strip,
+  e.g. after the ESP-IDF v6.0 → v6.1.1 move) is never run. Flash the oldest supported release over USB,
+  OTA the current image with the current `cli/` over each transport, then smoke-test. The release
+  assets are the natural source once releases ship; until then the baseline is `cda7229` (ESP-IDF
+  v6.0.1), what the in-use strip runs. Today's `cli/` already reads, subscribes to, and steps around
+  the features missing on it (checked live 2026-12-14); its bootloader under a v6.1.1 app is the open part.
+- [ ] **A config-schema bump wipes the strip's settings on upgrade.** `config_init` erases the whole
+  namespace (outlet policies, name, last state) when `SCHEMA_VERSION` changes. Migrate the previous
+  schema instead, so an OTA keeps what the user set.
+
 - [?] **Standalone OTA pusher in the firmware repo (2026-07-04).** `firmware/tools/ota.py` — a
   self-contained PEP 723 script (`uv run --script`, inline `bleak` dep, no pyproject/venv, zero CLI
   import) driving BEGIN/DATA/END/REBOOT with the same 10× retry + open+hmac-cmd signing + reboot-confirm
