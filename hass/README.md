@@ -20,7 +20,7 @@ Wi-Fi for strips built with it.
 
 ## Requirements
 
-- Home Assistant 2026.3+ with the Bluetooth integration set up. Validated on a Sabrent BT-UB40
+- Home Assistant 2025.8+ (its icon shows from 2026.3) with the Bluetooth integration set up. Validated on a Sabrent BT-UB40
   (CSR8510) USB adapter (~$10 on amazon.com) — the known-good adapter for bonding on a Linux/BlueZ host.
 - One of the strip's security modes (see [docs/SECURITY.md](https://github.com/sormy/art-ac-strip/blob/main/docs/SECURITY.md)):
   - **`bonded`** — the firmware **default** and the strongest mode: a one-time bond, done right in
@@ -174,7 +174,8 @@ truth). Or just use the manual steps above.
 ## Tests
 
 The whole integration is tested — device layer, config flow, and the switch/select platforms — using
-`pytest-homeassistant-custom-component` (a real `hass` instance with mocked BLE).
+`pytest-homeassistant-custom-component` (a real `hass` instance with mocked BLE), pinned to the oldest
+supported Home Assistant; the e2e suite runs the integration on a live, current one.
 
 ```sh
 make            # default: build + lint + type-check + test
