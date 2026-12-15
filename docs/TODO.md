@@ -524,6 +524,12 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
 - [ ] **Wi-Fi transport** — REST + JSON + SSE beside BLE, `APP_TRANSPORT` = `BLE` / `WIFI` / `BLE_WIFI`,
   button-gated setup-AP provisioning, mDNS, LAN OTA, CLI + hass `LanStrip`, transport-parametrized e2e.
   Design, open questions, and order of work in [WIFI_PLAN.md](WIFI_PLAN.md).
+- [x] **(FIXED 2026-12-08) Heap exhaustion in `ble-wifi` builds.** IDF's 32 dynamic Wi-Fi RX buffers
+  (1.7 KB each, ~54 KB) outgrow the ~55 KB left beside NimBLE; they fill whenever lwIP stalls, e.g.
+  while the setup AP starts or stops (core dump: `esf_buf_alloc_dynamic` ← `wDev_IndicateFrame`).
+  `CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16` in `sdkconfig.transport-ble-wifi`. Reproduce on demand:
+  unicast UDP from the host to the board's port 9 (1000–3000 pps × 1400 B) while cycling reboot →
+  window open → close. The old config died on cycle 1; the fix ran 60/60 with ≥30 KB free.
 - [ ] **Security modes as make-modifiers (`open`/`hmac`/`bonding`) + README.** Replace
   `make flash EXTRA_SDKCFG=…` with phony goals like `make hmac ota` (each picks its `sdkconfig.*`),
   composing with the profile. Document in README.
