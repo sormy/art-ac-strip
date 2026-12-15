@@ -76,11 +76,11 @@ debug:   ## profile modifier (default)
 release: ## profile modifier
 	@:
 
-build: ## build firmware (`release build` for release)
+build: $(BUILD_DIR)/sdkconfig ## build firmware (`release build` for release)
 	@echo ">>> build $(PROFILE) → $(BUILD_DIR)"
 	$(call idf,idf.py -B $(BUILD_DIR) -D SDKCONFIG=$(BUILD_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(SDKCFG)" build)
 
-flash: ## flash to XIAO over USB-Serial-JTAG (builds if stale)
+flash: $(BUILD_DIR)/sdkconfig ## flash to XIAO over USB-Serial-JTAG (builds if stale)
 	@echo ">>> flash $(PROFILE) → $(BUILD_DIR)"
 	$(call idf,idf.py -B $(BUILD_DIR) -D SDKCONFIG=$(BUILD_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(SDKCFG)" flash)
 
@@ -101,13 +101,21 @@ openocd: ## start openocd against PROFILE's build dir
 erase: ## erase flash
 	$(call idf,idf.py -B $(BUILD_DIR) erase-flash)
 
-ota: ## flash over the air instead of USB — same profile rules as `flash` (BLE: ADDRESS=; Wi-Fi: HOST=; KEY=)
+ota: $(BUILD_DIR)/sdkconfig ## flash over the air instead of USB — same profile rules as `flash` (BLE: ADDRESS=; Wi-Fi: HOST=; KEY=)
 	@echo ">>> ota $(PROFILE) → build + push over $(if $(HOST),Wi-Fi to $(HOST),BLE)"
 	$(call idf,idf.py -B $(BUILD_DIR) -D SDKCONFIG=$(BUILD_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(SDKCFG)" build)
 	@uv run --script tools/ota.py $(if $(ADDRESS),-a $(ADDRESS),) $(if $(HOST),-H $(HOST),) $(if $(KEY),--key $(KEY),) $(IMAGE)
 
 image: ## print the build's firmware image path (for scripts)
 	@echo $(abspath $(IMAGE))
+
+# idf.py reads the defaults only into a fresh sdkconfig: drop the generated one when a default changes.
+$(BUILD_DIR)/sdkconfig: $(subst ;, ,$(SDKCFG)) $(BUILD_DIR)/.idf
+	@rm -f $@
+
+# A build dir configured by another ESP-IDF (its Python env, its components) can't be reused: start over.
+$(BUILD_DIR)/.idf: $(IDF_PATH)/tools/cmake/version.cmake
+	@rm -rf $(BUILD_DIR) && mkdir -p $(BUILD_DIR) && touch $@
 
 clean: ## remove build outputs
 	@rm -rf .build sdkconfig sdkconfig.old
