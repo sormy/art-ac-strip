@@ -38,8 +38,8 @@ button + 3V3 + GND, and leave the USB ports and dumb outlets to mind their own b
    would happily take 5 V on the _5V_ pin, but that's a needless run; and 5 V on the **3V3** pin is
    how you turn an ESP32 into a small, sad fuse.) Common ground. Tape the XIAO and its antenna
    inside the top cover, antenna well clear of the mains/relay board.
-6. **Confirm relays OFF at rest** (see Boot-safe relays) _before_ anything sees mains.
-7. _(Optional)_ relay-GPIO pull-downs — see Boot-safe relays.
+6. **Confirm the relays are OFF at rest** _before_ anything sees mains. Optional relay-GPIO
+   pull-downs: [Boot-safe relays](#boot-safe-relays).
 
 ## GPIO map
 
