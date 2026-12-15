@@ -93,11 +93,12 @@ which keeps the saved network (a USB flash leaves NVS alone). Pytest then runs w
 ## Reading results
 
 The runner prints one line per variant and a table at the end; it exits non-zero if any failed.
-`e2e/.matrix/<variant>.log` holds the build, the flash, and pytest; `e2e/.pytest-last.log` the last
-pytest run, one line per test. Debug builds log free heap each second, and on a failed allocation abort
-with a core dump of every task (`esp-coredump info_corefile -t b64 -c <dump> <elf>`). A failure is a
-lead, not a verdict: rerun the variant alone (`make integ VARIANTS=…`), read the board's log
-(`art-ac-strip logs`), then fix.
+`e2e/.matrix/<variant>.log` holds the build, the flash, and pytest; `<variant>.console.log` beside it,
+the board's USB console during the run (when it's on USB); `e2e/.pytest-last.log` the last pytest run,
+one line per test. Debug builds log free heap each second, and on a failed allocation abort with a core
+dump of every task (`esp-coredump info_corefile -t b64 -c <dump> <elf>`). A failure is a lead, not a
+verdict: read the board's side in the console log, rerun the variant alone (`make integ VARIANTS=…`),
+then fix.
 
 ## Not automated
 

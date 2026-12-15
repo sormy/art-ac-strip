@@ -4,23 +4,28 @@
     uv run python matrix.py --quick            # smoke + Wi-Fi + CLI + Home Assistant per variant
     uv run python matrix.py ble-wifi.ble-auth-open.wifi-auth-hmac   # just these variants
 
-The bench comes from bench.toml (copy bench.example.toml). Logs land in .matrix/<variant>.log.
+The bench comes from bench.toml (copy bench.example.toml). Logs land in .matrix/<variant>.log, and the
+strip's own USB console beside them in .matrix/<variant>.console.log.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import glob
 import os
 import socket
 import subprocess
 import sys
+import threading
 import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Self, TextIO
+
+import serial
 
 from conftest import FIRMWARE_IMAGE_ENV, NO_BLE_ENV, STRIP_HOST_ENV, WIFI_PSK_ENV, WIFI_SSID_ENV
 import hostbt
@@ -36,6 +41,10 @@ BOOT_SETTLE_S = 8.0                                   # app boot + first advert
 QUICK = "smoke or wifi or cli or hass"
 JOIN_TIMEOUT_S = 60.0                                 # associate, DHCP, then mDNS catching up
 JOIN_POLL_S = 2.0
+CONSOLE_BAUD = 115200     # USB-Serial-JTAG ignores the rate; pyserial wants one
+CONSOLE_READ_S = 0.5
+CONSOLE_REOPEN_S = 0.2
+CONSOLE_CHUNK = 4096
 
 
 @dataclass(frozen=True)
@@ -99,6 +108,40 @@ class Bench:
         }
         return cls(doc["strip"], doc.get("board", "strip"), doc.get("flash", "auto"),
                    {k: v for k, v in env.items() if v and k not in os.environ})   # the environment wins
+
+
+class Console:
+    """Copies the strip's USB console to a file in the background, so a failure has the strip's side too."""
+
+    def __init__(self, port: str, path: Path) -> None:
+        self._port = port
+        self._path = path
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._copy, daemon=True)
+
+    def __enter__(self) -> Self:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self._stop.set()
+        self._thread.join()
+
+    def _copy(self) -> None:
+        with self._path.open("wb") as out:
+            while not self._stop.is_set():
+                try:
+                    with serial.Serial(self._port, CONSOLE_BAUD, timeout=CONSOLE_READ_S) as port:
+                        while not self._stop.is_set():
+                            out.write(port.read(CONSOLE_CHUNK))
+                            out.flush()
+                except (serial.SerialException, OSError):
+                    self._stop.wait(CONSOLE_REOPEN_S)   # the port drops across a strip reboot
+
+
+def console(variant: Variant) -> contextlib.AbstractContextManager[object]:
+    port = usb_port()
+    return Console(port, LOGS / f"{variant.name}.console.log") if port else contextlib.nullcontext()
 
 
 def usb_port() -> str | None:
@@ -213,7 +256,8 @@ def main() -> int:
             if not args.no_flash and not flash(variant, bench, log):
                 results.append((variant.name, "FLASH FAILED", str(log_path)))
                 continue
-            passed = test(variant, bench, QUICK if args.quick else None, log, host)
+            with console(variant):
+                passed = test(variant, bench, QUICK if args.quick else None, log, host)
         results.append((variant.name, "ok" if passed else "FAILED", summary_line(log_path)))
         print(f"    {results[-1][1]}: {results[-1][2]}", flush=True)
     width = max(len(name) for name, _, _ in results)
