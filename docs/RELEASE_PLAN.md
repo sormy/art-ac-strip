@@ -51,8 +51,7 @@ Release builds only, one per BLE security mode, with the stock board defaults:
 | `open`     | the bench — anyone nearby can switch it       |
 
 Debug builds are never published: they contain the `debug` backdoor. A different outlet count or pin
-wiring means building from source. Wi-Fi builds join the list once [WIFI_PLAN.md](WIFI_PLAN.md)
-lands.
+wiring means building from source. Wi-Fi builds aren't on the list yet.
 
 ## Release files
 

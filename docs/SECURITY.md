@@ -104,8 +104,6 @@ signs every command and roams freely; `open` trusts the whole room. Pick your tr
 
 ## LAN (Wi-Fi builds)
 
-> Not yet verified on hardware ([plan](WIFI_PLAN.md)).
-
 The LAN API ([WIFI.md](WIFI.md)) is plain HTTP, built in one of two modes (`WIFI_AUTH`, Kconfig `APP_WIFI_AUTH`):
 
 - **`open`** (default) — no authentication: **whoever can reach the strip can switch outlets, change

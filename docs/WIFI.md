@@ -1,10 +1,10 @@
 # art-ac-strip Wi-Fi interface
 
 > The Wi-Fi side of the strip: a small REST API on the local network, for when Bluetooth range runs
-> out. No cloud.
+> out. No cloud: nothing leaves the strip but DHCP and mDNS.
 
-**Not yet verified on hardware.** The Bluetooth side is [BLE.md](BLE.md); both drive the same
-firmware.
+The Bluetooth side is [BLE.md](BLE.md); both drive the same firmware. The integration suite covers
+every Wi-Fi build ([TESTING.md](TESTING.md)); what needs a person is in [E2E.md](E2E.md#wi-fi).
 
 ## Builds
 

@@ -521,9 +521,10 @@ Wiring note: the Makefile takes one `EXTRA_SDKCFG`; composing `sdkconfig.e2e` wi
   `ble.c` as thin BLE wiring. Detailed plan, steps, and the seam design in
   [BLE_REFACTOR.md](BLE_REFACTOR.md). The Wi-Fi plan amends it: `ble_pairing` → transport-neutral
   `pairing`, `auth` stays standalone.
-- [ ] **Wi-Fi transport** — REST + JSON + SSE beside BLE, `APP_TRANSPORT` = `BLE` / `WIFI` / `BLE_WIFI`,
-  button-gated setup-AP provisioning, mDNS, LAN OTA, CLI + hass `LanStrip`, transport-parametrized e2e.
-  Design, open questions, and order of work in [WIFI_PLAN.md](WIFI_PLAN.md).
+- [x] **Wi-Fi transport — DONE 2026-12-08.** REST + JSON + SSE beside BLE, `APP_TRANSPORT` = `BLE` /
+  `WIFI` / `BLE_WIFI`, button-gated setup-AP provisioning, mDNS, LAN OTA, CLI + hass `LanStrip`; every
+  build in the e2e matrix. Spec in [WIFI.md](WIFI.md); the checks that need a person in
+  [E2E.md](E2E.md#wi-fi).
 - [x] **(FIXED 2026-12-08) Heap exhaustion in `ble-wifi` builds.** IDF's 32 dynamic Wi-Fi RX buffers
   (1.7 KB each, ~54 KB) outgrow the ~55 KB left beside NimBLE; they fill whenever lwIP stalls, e.g.
   while the setup AP starts or stops (core dump: `esf_buf_alloc_dynamic` ← `wDev_IndicateFrame`).
