@@ -14,19 +14,20 @@ before a release is in [E2E.md](E2E.md).
 ```sh
 (cd firmware && make test coverage) && (cd cli && make) && (cd hass && make)   # unit, ~1 min
 cd e2e && make integ-quick   # every variant: build, flash, smoke + Wi-Fi + CLI + HA (~1 h)
-cd e2e && make integ         # every variant, the full suite                         (~3 h)
+cd e2e && make integ         # every variant, the full suite                         (~1.5 h)
 ```
 
 "Run integ tests" means `make integ-quick` after a change, `make integ` before a release. One
-variant: `make integ-quick VARIANTS=ble-wifi.ble-auth-open.wifi-auth-hmac`. What's flashed now, no rebuild: `make test`.
+variant: `make integ-quick VARIANTS=ble-wifi.ble-auth-open.wifi-auth-hmac`. Whatever is flashed now,
+no rebuild: `make test`.
 
 ## Unit tests
 
-| Project     | Command                      | Gate                                 |
-| ----------- | ---------------------------- | ------------------------------------ |
-| `firmware/` | `make test`, `make coverage` | host build against stubs; ≥95% lines, ≥85% branches |
-| `cli/`      | `make`                       | ruff, pyright strict, pytest, ≥95%   |
-| `hass/`     | `make`                       | ruff, pyright strict, pytest, ≥95%   |
+| Project     | Command                      | Gate                                                 |
+| ----------- | ---------------------------- | ---------------------------------------------------- |
+| `firmware/` | `make test`, `make coverage` | host build against stubs; ≥95% lines, ≥85% branches  |
+| `cli/`      | `make`                       | ruff, pyright strict, pytest, ≥95%                   |
+| `hass/`     | `make`                       | ruff, pyright strict, pytest, ≥95% — on HA 2025.8    |
 
 ## Integration: the bench, once
 
@@ -39,8 +40,8 @@ variant: `make integ-quick VARIANTS=ble-wifi.ble-auth-open.wifi-auth-hmac`. What
 4. **Home Assistant** (optional): a long-lived access token (Profile → Security) as `token` in
    `bench.toml`, and SSH to the HA host as root (the Terminal & SSH add-on) so the run deploys this
    checkout's integration and resets what HA's BlueZ knows of the board (it keeps a stale
-   GATT table across reflashes). Use an HA without other strips, or one whose strips you can lose for an
-   hour. Put the board in range of HA's Bluetooth adapter: the suite also adds it over BLE.
+   GATT table across reflashes). Use an HA without other strips, or one whose strips you can lose for
+   an hour. Put the board in range of HA's Bluetooth adapter: the suite also adds it over BLE.
 5. **The host's Bluetooth.**
    - **Linux**: BlueZ and `bluetoothctl`; nothing else. Pairing is accepted by an agent.
    - **macOS**: `brew install blueutil`, then grant the terminal app **Accessibility** and
@@ -52,7 +53,8 @@ variant: `make integ-quick VARIANTS=ble-wifi.ble-auth-open.wifi-auth-hmac`. What
 
 ## The matrix
 
-Debug profile, the firmware's [build settings](../firmware/README.md#build-variants), plus the bench's `board`:
+Debug profile, the firmware's [build settings](../firmware/README.md#build-variants), plus the
+bench's `board`:
 
 | Variant                                   | `TRANSPORT` | `BLE_AUTH` | `WIFI_AUTH` |
 | ----------------------------------------- | ----------- | ---------- | ----------- |
@@ -68,9 +70,9 @@ Debug profile, the firmware's [build settings](../firmware/README.md#build-varia
 | `wifi.wifi-auth-open`                     | `wifi`      | —          | `open`      |
 | `wifi.wifi-auth-hmac`                     | `wifi`      | —          | `hmac`      |
 
-Per variant the runner builds it (the Makefile picks the build dir), flashes it — over USB when a port is
-attached (`/dev/cu.usbmodem*`, `/dev/ttyACM*`), else over BLE OTA from the running image — and runs
-the suite. Each test skips what the build lacks: mode-tagged tests skip on other modes, Wi-Fi tests on
+Per variant the runner builds it, flashes it — over USB when a port is attached
+(`/dev/cu.usbmodem*`, `/dev/ttyACM*`), else over BLE OTA from the running image — and runs the
+suite. Each test skips what the build lacks: mode-tagged tests skip on other modes, Wi-Fi tests on
 BLE-only builds, HA tests without a token.
 
 A `wifi` build has no BLE to be driven or joined over, and needs USB: the runner first flashes an open
@@ -78,17 +80,17 @@ A `wifi` build has no BLE to be driven or joined over, and needs USB: the runner
 which keeps the saved network (a USB flash leaves NVS alone). Pytest then runs with `--no-ble`
 (`E2E_NO_BLE`, `STRIP_HOST`): every test that needs BLE skips, the rest run over Wi-Fi.
 
-| Marker                   | What                                                                                                                                          |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `smoke`                  | liveness, first                                                                                                                               |
-| `main`                   | control, state, policy, name                                                                                                                  |
-| `extended`               | window, reboot persistence, notify                                                                                                            |
-| `regression`             | one test per shipped bug                                                                                                                      |
-| `bonded`, `hmac`, `open` | mode-specific: pairing, signing, the open contract                                                                                            |
-| `wifi`                   | the REST API, Wi-Fi over BLE, both radios on one state, a failed join, an update                                                              |
-| `cli`                    | the shipped `art-ac-strip` command, over BLE and the LAN                                                                                      |
-| `hass`                   | HA adds a Wi-Fi build over mDNS, a BLE-only build over its own Bluetooth adapter — pairing or enrolling as the build asks — switches it, follows it, removes it |
-| `destructive`            | factory resets and forgets; ordered last                                                                                                      |
+| Marker                   | What                                                                                          |
+| ------------------------ | --------------------------------------------------------------------------------------------- |
+| `smoke`                  | liveness, first                                                                               |
+| `main`                   | control, state, policy, name                                                                  |
+| `extended`               | window, reboot persistence, notify                                                            |
+| `regression`             | one test per shipped bug                                                                      |
+| `bonded`, `hmac`, `open` | mode-specific: pairing, signing, the open contract                                            |
+| `wifi`                   | the REST API, Wi-Fi over BLE, both radios on one state, a failed join, an update              |
+| `cli`                    | the shipped `art-ac-strip` command, over BLE and the LAN                                      |
+| `hass`                   | HA adds the strip (Wi-Fi over mDNS, BLE-only over its adapter), switches, follows, removes it |
+| `destructive`            | factory resets and forgets; ordered last                                                      |
 
 ## Reading results
 
@@ -106,3 +108,6 @@ then fix.
   network ([E2E.md](E2E.md#wi-fi)).
 - **Release builds**: no test hooks. Flash `make release flash`, check `art-ac-strip status`, an
   outlet, and a button press by hand.
+- **Upgrades from a past release**: every flash here is fresh over USB, bootloader included, so an old
+  bootloader under a new app never runs. Until that test exists, check it by hand
+  ([E2E.md](E2E.md#ota)).

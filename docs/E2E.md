@@ -23,6 +23,8 @@ the spec, this page never repeats it.
 
 ## OTA
 
+- [ ] **Upgrade from a past release** — flash the oldest supported release over USB, then `make ota`
+      the current build over each transport it has → it boots, and its settings and bonds survive
 - [ ] **Interrupted** — cut a BLE and a LAN upload mid-way → the strip stays on the old image
 - [ ] **State survives** — outlet policies and last state intact after an update
 - [ ] **Holds other links** — push over BLE while a second client stays connected → the second link
