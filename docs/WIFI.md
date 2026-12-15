@@ -10,15 +10,15 @@ every Wi-Fi build ([TESTING.md](TESTING.md)); what needs a person is in [E2E.md]
 
 Wi-Fi is a build option (`CONFIG_APP_TRANSPORT`):
 
-| `TRANSPORT` | Radios         |
-| ----------- | -------------- |
+| `TRANSPORT` | Radios                   |
+| ----------- | ------------------------ |
 | `ble`       | Bluetooth only (default) |
-| `wifi`      | Wi-Fi only     |
-| `ble-wifi`  | both           |
+| `wifi`      | Wi-Fi only               |
+| `ble-wifi`  | both                     |
 
-A second option, `WIFI_AUTH` (Kconfig `APP_WIFI_AUTH`), picks who may write: `open` (the default) or `hmac`,
-[signed requests](#signed-requests-hmac). How to build
-one: [firmware/README.md](../firmware/README.md#build-variants).
+A second option, `WIFI_AUTH` (Kconfig `APP_WIFI_AUTH`), picks who may write: `open` (the default) or
+`hmac`, [signed requests](#signed-requests-hmac). How to build one:
+[firmware/README.md](../firmware/README.md#build-variants).
 
 ## Wi-Fi modes
 
@@ -45,9 +45,10 @@ strip your network ([BLE `wifi`](BLE.md#wifi)):
 art-ac-strip -a <address> wifi station home-wifi   # prompts; waits for the lease, prints the address
 ```
 
-On an `hmac` LAN, enroll first (`art-ac-strip enroll`, `open+hmac-cmd`): the same secret signs both
-transports. A `bonded` strip enrolls its LAN key afterwards: hold the button, then
-`art-ac-strip -H <ip> enroll` from your own network.
+This is only as private as the BLE mode: `bonded` encrypts the password on the way, `open+hmac-cmd`
+signs it but sends it in the clear, `open` lets anyone in range set it. For an `hmac` LAN, an
+`open+hmac-cmd` strip already has its key (one secret signs both radios); a `bonded` strip enrolls one
+afterwards: hold the button, then `art-ac-strip -H <ip> enroll` from your own network.
 
 **Over the setup network** (any Wi-Fi build; AP mode too):
 
@@ -153,8 +154,8 @@ the build turns that off (`409 table_full`).
 ### `PUT /v1/name`
 
 `{"name":"Grow lights"}` names the strip; `{"name":null}` clears it. A name is 1–32 bytes of UTF-8
-without control or format (Unicode Cf) characters; an empty string is `400 bad_request` (clear with `null`). The reply is
-`GET /v1/info`. The same name reads and writes over BLE ([`name`](BLE.md#name)) and rides in the
+without control or format (Unicode Cf) characters; an empty string is `400 bad_request` (clear with
+`null`). The reply is `GET /v1/info`. The same name reads and writes over BLE ([`name`](BLE.md#name)) and rides in the
 mDNS TXT.
 
 ### `GET` / `PUT /v1/ports`
@@ -224,8 +225,7 @@ data: I (1240) rest: listening port=80
 ### `POST /v1/ota` · `POST /v1/reboot`
 
 `ota` takes the raw image as the body, with a `Content-Length` (no chunked uploads); the upload may
-pause for up to 30 s. The strip
-writes it to the inactive slot, validates it, and answers `{"staged":true}`; the running firmware is
+pause for up to 30 s. The strip writes it to the inactive slot, validates it, and answers `{"staged":true}`; the running firmware is
 untouched until `reboot`, which answers `{"rebooting":true}` and restarts half a second later. An
 upload cut short or refused leaves the strip running what it ran, though it may have overwritten an
 image staged earlier and not yet booted.
@@ -250,8 +250,8 @@ backdoor: open and unsigned in every mode, setup network included.
 
 `POST {"command":"button 1500"}` runs a command and answers the state: `button <1–60000 ms>` (an
 injected hold through the real gesture handling), `reboot`, or `factory` (wipe, then reboot).
-`reboot` and `factory` run half a second later, so the reply gets out. Unknown or malformed → `400 bad_request`; one of them while another is pending →
-`409 action_pending`.
+`reboot` and `factory` run half a second later, so the reply gets out. Unknown or malformed →
+`400 bad_request`; one of them while another is pending → `409 action_pending`.
 
 ### `GET /v1/wifi`
 
@@ -336,14 +336,12 @@ gets the HTTP server's own plain `404` or `405`, not JSON.
 
 ## Security
 
-An `open` strip lets **anyone who can reach it control it and change its Wi-Fi**. In AP mode that's
-anyone in radio range of an open AP — set a password.
+The short version (the long one is [SECURITY.md](SECURITY.md#lan-wi-fi-builds)):
 
-An `hmac` strip takes writes only from enrolled clients, and only once: a captured request can't be
-replayed on either radio. It's authentication, not secrecy — the traffic is plain HTTP, so anyone on
-the network can read outlet states and watch commands go by. Enrolling needs the button, and the
-secret crosses the link once, in the clear: enroll when nobody's listening.
-
-The setup network's password is its name — a lock with the key taped to it. Anyone in range who
-reads the label and catches you joining can decrypt the session, Wi-Fi password and secret included.
-The button is what guards setup; keep the window short.
+- An `open` strip lets **anyone who can reach it control it and change its Wi-Fi**. In AP mode that's
+  anyone in radio range of an open AP — set a password.
+- An `hmac` strip takes writes only from enrolled clients, and only once. It's authentication, not
+  secrecy: plain HTTP, so anyone on the network sees outlet states and commands. The secret crosses
+  the link once, in the clear — enroll when nobody's listening.
+- The setup network's password is its name: a lock with the key taped to it. The button and the short
+  window are what guard setup.
