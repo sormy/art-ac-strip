@@ -1,48 +1,28 @@
-# art-ac-strip - Firmware
+# art-ac-strip — firmware
 
-ESP-IDF v6.0 firmware for a 6-outlet smart AC strip on a **Seeed XIAO ESP32-C3**, replacing the
-stock Tuya CB2S Wi-Fi module. Local control over BLE, or local Wi-Fi in Wi-Fi builds
-([`WIFI.md`](../docs/WIFI.md)); no cloud. Protocol: [`BLE.md`](../docs/BLE.md).
-Hardware/rework: [`HARDWARE.md`](../docs/HARDWARE.md).
+ESP-IDF v6.1 firmware for a 6-outlet smart AC strip on a **Seeed XIAO ESP32-C3**, in place of the
+stock Tuya CB2S module. Local control over BLE, and over Wi-Fi in Wi-Fi builds; no cloud. The wire
+specs are [`BLE.md`](../docs/BLE.md) and [`WIFI.md`](../docs/WIFI.md); the rework is in
+[`HARDWARE.md`](../docs/HARDWARE.md).
 
 ## What it does
 
-- Switches **6 AC outlets** via relays (the 2 non-smart outlets + 4 USB ports are always-on, out of
-  scope).
-- **Control** over BLE GATT, and over the REST API on Wi-Fi builds: read status, switch per-port /
-  mask / all, subscribe to changes. Validated, never clamped.
-- **Per-port power-on policy** — OFF / ON / LAST-STATE / DEFAULT. Relays boot OFF, then apply the
-  resolved state; LAST-STATE restores from NVS (debounced). DEFAULT inherits a runtime system
-  policy.
-- **Advertised status byte** — scanners see outlet state without connecting
-  (`CONFIG_APP_ADV_STATUS_BYTE`).
-- **Three security modes** — `bonded` (default: encrypted link, the strongest), `open+hmac-cmd`
-  (plaintext but control writes signed with HMAC + a replay counter, no bond — roams freely), or
-  `open`. Secrets/bonds are admitted only in a button-opened enrollment window. Up to
-  `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` clients (default 5).
-- **OTA** over BLE or Wi-Fi — dual app-slot; auto-rollback on a bad image. Unsigned images (single-user);
-  an `hmac` strip takes only signed uploads.
-
-## Controls and indicators
-
-The button gestures and LED patterns are in the [primary README](../README.md#button-and-led).
-Firmware-specific notes:
-
-- Hold thresholds (2 s / 10 s), the pairing window, and the LED enable are Kconfig knobs.
-- The button window ends on the first of: a new bond, an enroll, a Wi-Fi change (station lease or
-  saved AP), a short press (`CONFIG_APP_CANCEL_PAIRING_ON_PRESS`), or the timeout
-  (`CONFIG_APP_PAIRING_WINDOW_SEC`; `CONFIG_APP_SETUP_WINDOW_SEC` on Wi-Fi builds).
-- A hard crash halts the LED task — the strip just reboots rather than lying with a stale pattern.
-
-## Power
-
-- **Release**: light sleep + DFS + BT modem sleep, external 32 kHz crystal as LPCLK, 2M PHY. Console
-  off.
-- **Debug**: PM off (USB-Serial-JTAG stays up), verbose logs, test hooks.
+- Switches **6 AC outlets** through relays. The strip's 2 always-on outlets and 4 USB ports aren't
+  wired to anything we control.
+- **Control** over BLE GATT, and over the REST API on Wi-Fi builds: read state, switch one outlet, a
+  mask, or all of them, and subscribe to changes. Bad input is rejected, never clamped.
+- **Power-on policy** per outlet: `OFF`, `ON`, `LAST_STATE`, or `INHERIT` (follow the strip-wide
+  policy). Relays boot off, then apply the resolved state; the last state is saved to NVS, debounced.
+- **Advertised status** — scanners see the outlets without connecting (`CONFIG_APP_ADV_STATUS_BYTE`).
+- **Security modes** — `bonded` (default), `open+hmac-cmd`, or `open` on BLE; `open` or `hmac` on
+  Wi-Fi. Bonds and secrets are admitted only while the button window is open. Up to
+  `CONFIG_BT_NIMBLE_MAX_CONNECTIONS` BLE clients at once (default 5).
+- **OTA** over BLE or Wi-Fi into a spare app slot, with automatic rollback on a bad image. Images are
+  unsigned; an `hmac` strip accepts only signed uploads.
 
 ## Setup
 
-Install host tools yourself (bootstrap touches nothing global), then bootstrap the toolchain:
+Install the host tools yourself (bootstrap touches nothing global), then bootstrap:
 
 ```sh
 brew install cmake ninja git python@3.14           # macOS
@@ -51,95 +31,117 @@ sudo apt install cmake ninja-build git python3.14  # Debian/Ubuntu
 cd firmware && make bootstrap
 ```
 
-Installs pinned ESP-IDF + RISC-V toolchain + a gcovr venv into `.toolchain/` (gitignored,
-idempotent; pinned versions at the top of `scripts/bootstrap.sh`).
+That installs the pinned ESP-IDF, the RISC-V toolchain, and a gcovr venv into `.toolchain/`
+(gitignored, safe to rerun; the pins are at the top of `scripts/bootstrap.sh`). Bumping a pin and
+rerunning upgrades in place.
 
 ## Commands
 
 ```sh
-make build              # debug build  (release = profile modifier: `make release build`)
-make flash              # flash, builds if stale  (make flash monitor = + serial monitor)
-make openocd            # OpenOCD for JTAG (or use the .vscode debug config)
-make test               # host unit tests
-make coverage           # tests + ≥95% line / 85% branch + HTML report
-make ota                # build + push over the air, same profile rules as flash (ADDRESS= or HOST=, KEY=)
-make help               # all targets
+make build        # debug build (`make release build` for release)
+make flash        # flash, building if stale (`make flash monitor` adds the serial console)
+make ota          # build and push over the air (ADDRESS= or HOST=, KEY=)
+make test         # host unit tests
+make coverage     # tests + the ≥95% line / 85% branch gate + an HTML report
+make openocd      # OpenOCD for JTAG (or the .vscode debug config)
+make help         # everything else
 ```
 
-First flash must be wired (USB/JTAG); after that `make ota` updates over the air with the case
-closed. If a release build won't flash (light sleep confuses esptool sync), hold **BOOT** + tap
-**RESET**, then `make release flash`.
+The first flash needs a cable; after that, `make ota` works with the case closed. If a release build
+won't flash (light sleep confuses esptool), hold **BOOT**, tap **RESET**, and try again.
 
-Which link does what (Wi-Fi rows need a Wi-Fi build; `logs` a debug build):
-
-| Operation         | USB            | BLE                         | Wi-Fi                                |
-| ----------------- | -------------- | --------------------------- | ------------------------------------ |
-| flash             | `make flash`   | `make ota [ADDRESS=…]`      | `make ota HOST=<host>`               |
-| logs              | `make monitor` | `art-ac-strip logs`         | `art-ac-strip -H <host> logs`        |
-| control, settings | —              | `art-ac-strip …`            | `art-ac-strip -H <host> …`           |
+| Operation         | USB            | BLE                    | Wi-Fi                         |
+| ----------------- | -------------- | ---------------------- | ----------------------------- |
+| flash             | `make flash`   | `make ota [ADDRESS=…]` | `make ota HOST=<host>`        |
+| logs (debug)      | `make monitor` | `art-ac-strip logs`    | `art-ac-strip -H <host> logs` |
+| control, settings | —              | `art-ac-strip …`       | `art-ac-strip -H <host> …`    |
 
 ## Build variants
 
-One make setting per axis; leave one out for its default. The Makefile layers the matching
-`sdkconfig.<axis>-<value>` fragment and gives every non-default variant its own build dir (IDF caches
-`sdkconfig` per dir), so switching variants never reuses a stale config.
+One make setting per axis; leave one out for its default.
 
-| Setting     | Values (default first)                         | What it picks                                   |
-| ----------- | ---------------------------------------------- | ----------------------------------------------- |
-| `TRANSPORT` | `ble` · `wifi` · `ble-wifi`                    | the radios; Wi-Fi adds the API in [`WIFI.md`](../docs/WIFI.md) |
-| `BLE_AUTH`  | `bonded` · `open` · `hmac`                     | who may control over BLE ([`SECURITY.md`](../docs/SECURITY.md)) |
-| `WIFI_AUTH` | `open` · `hmac`                                | who may write over Wi-Fi                        |
-| `BOARD`     | `strip` · `bare`                               | `bare`: a dev board with no strip (the button pin floats) |
+| Setting     | Values (default first)      | Picks                                                                 |
+| ----------- | --------------------------- | --------------------------------------------------------------------- |
+| `TRANSPORT` | `ble` · `wifi` · `ble-wifi` | the radios; Wi-Fi adds the API in [`WIFI.md`](../docs/WIFI.md)        |
+| `BLE_AUTH`  | `bonded` · `open` · `hmac`  | who may control over BLE ([`SECURITY.md`](../docs/SECURITY.md))       |
+| `WIFI_AUTH` | `open` · `hmac`             | who may write over Wi-Fi                                              |
+| `BOARD`     | `strip` · `bare`            | `bare`: a dev board with no strip attached (the button pin floats)    |
 
 ```sh
-make release flash                                                   # BLE, bonded → .build/release
-make release flash BLE_AUTH=hmac                                     # BLE, signed control (open+hmac-cmd)
+make release flash                                                   # BLE, bonded
+make release flash BLE_AUTH=hmac                                     # BLE, signed commands
 make release flash TRANSPORT=wifi WIFI_AUTH=hmac                     # Wi-Fi only, signed writes
 make release flash TRANSPORT=ble-wifi BLE_AUTH=hmac WIFI_AUTH=hmac   # both radios, signed on both
 ```
 
-An auth setting for a radio the build lacks is an error, not a no-op. One enrolled secret signs on
-both radios: `hmac` on BLE and on Wi-Fi share the key table and the replay counter. `make menuconfig`
-is the interactive alternative (it edits the build dir's `sdkconfig`, not the defaults).
+Each setting layers its `sdkconfig.<axis>-<value>` fragment, and each variant builds in its own
+directory, rebuilt from scratch when a fragment or the ESP-IDF version changes. An auth setting for a
+radio the build lacks is an error. With `hmac` on both radios, one enrolled secret signs both: they
+share the key table and replay counter. `make menuconfig` edits the build directory's `sdkconfig`, not
+the defaults.
 
-To push a variant over the air, give `ota` the same settings, plus `HOST=` for Wi-Fi. Over BLE,
-`bonded` pushes over the already-bonded link (pair once first). On an `hmac` radio the push is signed
-with the enrolled key, taken from `KEY=<64 hex>` or a gitignored `.ota-key` file (`echo <hex> >
-firmware/.ota-key` once, then plain `make ota`). Hold the button while it pushes and the key is
-enrolled first, so a fresh or factory-reset strip comes up over the air:
+`ble-wifi` builds take Wi-Fi settings over BLE too (`CONFIG_APP_BLE_WIFI_SETUP`, on by default). Debug
+Wi-Fi builds with nothing saved raise the setup network at boot without a button press
+(`CONFIG_APP_WIFI_AUTO_SETUP`, for the e2e suite) — never ship one.
+
+## Updating over the air
+
+Give `ota` the same settings as the build, plus `HOST=` for Wi-Fi:
 
 ```sh
-make ota                                              # BLE, bonded (or hmac via firmware/.ota-key)
-make ota BLE_AUTH=hmac KEY=<hex>                      # BLE, hmac, key inline instead of the file
-make ota TRANSPORT=ble-wifi HOST=art-ac-strip-a1b2c3.local   # Wi-Fi
+make ota                                                      # BLE, bonded (pair once first)
+make ota BLE_AUTH=hmac KEY=<hex>                              # BLE, hmac
+make ota TRANSPORT=ble-wifi HOST=art-ac-strip-a1b2c3.local    # Wi-Fi
 ```
 
-The pusher is `tools/ota.py` — a self-contained `uv run --script` (its own `bleak` for BLE, the
-standard library for Wi-Fi; no CLI, no `pip install`); run it directly for a bench push:
+On an `hmac` radio the upload is signed with the enrolled key, from `KEY=<64 hex>` or a gitignored
+`firmware/.ota-key` file (`echo <hex> > firmware/.ota-key` once, then plain `make ota`). Hold the
+button while it pushes and the key is enrolled first, so even a fresh or factory-reset strip updates
+over the air.
+
+The pusher, `tools/ota.py`, is a self-contained `uv run --script` (bleak for BLE, the standard library
+for Wi-Fi). Run it directly for a bench push:
 `uv run --script tools/ota.py <image.bin> [-a <address> | -H <host>]`.
 
-Debug builds of a Wi-Fi strip with nothing saved raise the setup network at boot with no button press
-(`CONFIG_APP_WIFI_AUTO_SETUP`, for e2e) — never ship one. `ble-wifi` builds also take Wi-Fi over BLE
-(`CONFIG_APP_BLE_WIFI_SETUP`, on by default).
+Any released firmware must be able to update to the current one this way — see the upgrade rule in
+[`AGENTS.md`](../AGENTS.md).
+
+## Button and LED
+
+The gestures and LED patterns are in the [main README](../README.md#button-and-led). Firmware notes:
+
+- The hold thresholds (2 s / 10 s), window lengths, and the LED are Kconfig settings.
+- The window closes on the first of: a new bond, an enroll, a Wi-Fi change (a station lease or a
+  saved AP), a short press (`CONFIG_APP_CANCEL_PAIRING_ON_PRESS`), or the timeout
+  (`CONFIG_APP_PAIRING_WINDOW_SEC`; `CONFIG_APP_SETUP_WINDOW_SEC` on Wi-Fi builds).
+- A hard crash stops the LED task too: the strip reboots rather than show a stale pattern.
+
+## Power
+
+- **Release:** light sleep, dynamic frequency scaling, BT modem sleep, the external 32 kHz crystal as
+  the low-power clock, 2M PHY. No console.
+- **Debug:** no power management (so USB stays up), verbose logs, test hooks, a free-heap log every
+  second, and a core dump if an allocation fails.
 
 ## Layout
 
 ```
 firmware/
-├── Makefile / CMakeLists.txt / partitions.csv / sdkconfig.defaults[.debug|.release]
-├── main/                 application + drivers (pin map in pins.h)
+├── Makefile, CMakeLists.txt, partitions.csv, sdkconfig.*   build and config
+├── main/                 application and drivers (pin map in pins.h)
 ├── tests/                host unit tests
+├── tools/ota.py          the OTA pusher
 ├── scripts/bootstrap.sh  toolchain installer
-└── .toolchain/           gitignored; populated by bootstrap
+└── .toolchain/           gitignored; filled by bootstrap
 ```
 
 Modules: `relay` ← `ports`/`ports_sm` ← `api` ← `ble`/`ble_proto` and `rest`/`rest_*`; `auth`
 (secrets, counter); `pairing` (the button window); `wifi`/`wifi_sm`; `config` (NVS);
 `button`/`button_sm`, `led`; `ota`/`ota_sm`; `debug`/`debug_log` (debug builds); `device_id`, `pm`.
-Each `*_sm` is a pure, host-tested core under a thin IO wrapper.
+Each `*_sm` is a pure, host-tested core behind a thin IO wrapper.
 
 ## References
 
-- [`BLE.md`](../docs/BLE.md) — GATT services, payloads, validation, security
+- [`BLE.md`](../docs/BLE.md), [`WIFI.md`](../docs/WIFI.md) — the wire specs
 - [`HARDWARE.md`](../docs/HARDWARE.md) — teardown, rework, GPIO map, mains safety
 - [ESP-IDF v6.1.1](https://docs.espressif.com/projects/esp-idf/en/v6.1.1/esp32c3/)
