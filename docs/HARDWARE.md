@@ -61,7 +61,7 @@ internal pulls are Kconfig knobs — point `pins.h` somewhere else for a differe
 - **6 outlet LEDs** — hardwired to the relay outputs, so each lights with its relay. Zero GPIO, zero
   firmware, zero opinions.
 - **Status LED** (D9) — the one indicator the MCU actually controls; blink vocabulary in the
-  [primary README](../README.md#controls-and-indicators). Mute it entirely with
+  [primary README](../README.md#button-and-led). Mute it entirely with
   `CONFIG_APP_LED_ENABLE=n` if a glowing strip offends you.
 - **Power + surge LEDs** — the strip's own circuitry runs these; the MCU never meets them.
 

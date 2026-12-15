@@ -25,7 +25,7 @@ Hardware/rework: [`HARDWARE.md`](../docs/HARDWARE.md).
 
 ## Controls and indicators
 
-The button gestures and LED patterns are in the [primary README](../README.md#controls-and-indicators).
+The button gestures and LED patterns are in the [primary README](../README.md#button-and-led).
 Firmware-specific notes:
 
 - Hold thresholds (2 s / 10 s), the pairing window, and the LED enable are Kconfig knobs.
