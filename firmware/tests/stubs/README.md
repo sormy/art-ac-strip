@@ -1,7 +1,5 @@
 # Host-test stubs
 
-Headers here re-use the IDF/SDK header guards so they shadow the real header when
-`tests/stubs/` is first on the include path. Tests then link against `stubs.c`
-for the storage of every `extern` global the stubs expose.
-
-Pattern is from `lego-etron-nrf52840/tests/stubs/`.
+These headers reuse the IDF/SDK header guards, so with `tests/stubs/` first on the include path they
+shadow the real headers. Tests link against `stubs.c`, which holds every `extern` global the stubs
+expose.
