@@ -64,6 +64,7 @@ typedef struct {
     bool            auto_setup;    // test hook: keep the setup network up while nothing is saved
     bool            trial;
     uint8_t         trial_failures;
+    wifi_sm_error_t trial_error;   // the most telling reason its attempts gave
     uint32_t        backoff_ms;
 } wifi_sm_t;
 

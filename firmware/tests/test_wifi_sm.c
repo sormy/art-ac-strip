@@ -126,6 +126,20 @@ static void test_join_clears_last_error(void) {
     TT_ASSERT_EQ(s.last_error, WIFI_SM_ERR_NONE);
 }
 
+static void test_failed_trial_reports_its_most_telling_reason(void) {
+    struct { wifi_sm_error_t attempts[WIFI_SM_TRIAL_ATTEMPTS]; wifi_sm_error_t reported; } cases[] = {
+        { { WIFI_SM_ERR_AUTH, WIFI_SM_ERR_AUTH, WIFI_SM_ERR_OTHER }, WIFI_SM_ERR_AUTH },
+        { { WIFI_SM_ERR_OTHER, WIFI_SM_ERR_NO_AP, WIFI_SM_ERR_OTHER }, WIFI_SM_ERR_NO_AP },
+        { { WIFI_SM_ERR_OTHER, WIFI_SM_ERR_OTHER, WIFI_SM_ERR_OTHER }, WIFI_SM_ERR_OTHER },
+    };
+    for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
+        wifi_sm_start(&s, WIFI_SM_MODE_STATION, false);
+        wifi_sm_join(&s);
+        for (int n = 0; n < WIFI_SM_TRIAL_ATTEMPTS; n++) wifi_sm_disconnected(&s, cases[i].attempts[n]);
+        TT_ASSERT_EQ(s.last_error, cases[i].reported);
+    }
+}
+
 static void test_failed_trial_reason_outlives_the_saved_lease(void) {
     wifi_sm_start(&s, WIFI_SM_MODE_STATION, false);
     wifi_sm_got_ip(&s);
@@ -274,6 +288,7 @@ TT_MAIN({
     TT_RUN(test_failed_trial_keeps_old_mode);
     TT_RUN(test_ap_to_station_keeps_ap_until_lease);
     TT_RUN(test_join_clears_last_error);
+    TT_RUN(test_failed_trial_reports_its_most_telling_reason);
     TT_RUN(test_failed_trial_reason_outlives_the_saved_lease);
     TT_RUN(test_ap_saved_from_station_switches_now);
     TT_RUN(test_ap_saved_in_window_waits_for_close);

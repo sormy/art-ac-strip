@@ -85,7 +85,7 @@ which keeps the saved network (a USB flash leaves NVS alone). Pytest then runs w
 | `extended`               | window, reboot persistence, notify                                                                                                            |
 | `regression`             | one test per shipped bug                                                                                                                      |
 | `bonded`, `hmac`, `open` | mode-specific: pairing, signing, the open contract                                                                                            |
-| `wifi`                    | the REST API, Wi-Fi over BLE, both radios on one state                                                                                        |
+| `wifi`                   | the REST API, Wi-Fi over BLE, both radios on one state, a failed join                                                                         |
 | `cli`                    | the shipped `art-ac-strip` command, over BLE and the LAN                                                                                      |
 | `hass`                   | HA adds a Wi-Fi build over mDNS, a BLE-only build over its own Bluetooth adapter — pairing or enrolling as the build asks — switches it, follows it, removes it |
 | `destructive`            | factory resets and forgets; ordered last                                                                                                      |

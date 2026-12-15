@@ -39,8 +39,6 @@ the spec, this page never repeats it.
 
 ## Wi-Fi
 
-- [ ] **Wrong password** — join with a bad password → the strip reports `auth_failed` and keeps its
-      previous network
 - [ ] **Router drop** — power the router off and on → the strip rejoins with backoff, no button
 - [ ] **Setup from a phone** — hold the button, join the setup network from a phone, set the home
       network with the CLI or `curl`

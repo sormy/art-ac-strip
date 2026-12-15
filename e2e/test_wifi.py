@@ -1,12 +1,14 @@
 """LAN: the REST API of a Wi-Fi build, cross-checked against BLE where both radios see the same state."""
 
 import json
+import os
 import time
 
 import pytest
 from bleak.exc import BleakGATTProtocolError, BleakGATTProtocolErrorCode
 
 import wire as proto
+from conftest import WIFI_SSID_ENV
 from harness import PAIRING_HOLD_MS, eventually
 from wifi_client import WifiClient
 
@@ -177,6 +179,24 @@ def test_unknown_network_keeps_the_link(wifi: WifiClient):
     assert (r.status, r.error) == (404, "ssid_not_found")
     after = wifi_status(wifi)
     assert (after["state"], after["ssid"], after["ip"]) == ("connected", before["ssid"], before["ip"])
+
+
+@pytest.mark.slow
+async def test_wrong_password_keeps_the_link(wifi: WifiClient):
+    """The bench network is in range, so the join is tried, fails, and the saved network comes back."""
+    before = wifi_status(wifi)
+    r = wifi.write("PUT", "/v1/wifi", {"mode": "station", "ssid": os.environ[WIFI_SSID_ENV], "psk": "e2e-wrong-psk"})
+    assert r.status == 202, r
+
+    async def rejoined() -> dict | None:
+        try:
+            status = wifi_status(wifi)
+        except OSError:
+            return None   # off the network mid-trial
+        return status if status["state"] == "connected" and status["error"] else None
+
+    after = await eventually(rejoined, "rejoin after the failed trial", REJOIN_S)
+    assert (after["error"], after["ssid"], after["ip"]) == ("auth_failed", before["ssid"], before["ip"])
 
 
 def test_ota_refuses_junk_and_runs_on(wifi: WifiClient):

@@ -57,6 +57,7 @@ wifi_sm_actions_t wifi_sm_join(wifi_sm_t *s) {
     wifi_sm_actions_t a = none();
     s->trial = true;
     s->trial_failures = 0;
+    s->trial_error = WIFI_SM_ERR_NONE;
     s->last_error = WIFI_SM_ERR_NONE;
     s->state = WIFI_SM_JOINING;
     a.disconnect = true;
@@ -99,15 +100,21 @@ wifi_sm_actions_t wifi_sm_got_ip(wifi_sm_t *s) {
     return sync_ap(s, a);
 }
 
+// A router that turned a bad password away may just stop answering the retries; keep what it said.
+static wifi_sm_error_t more_telling(wifi_sm_error_t kept, wifi_sm_error_t latest) {
+    return kept == WIFI_SM_ERR_NONE || kept == WIFI_SM_ERR_OTHER ? latest : kept;
+}
+
 wifi_sm_actions_t wifi_sm_disconnected(wifi_sm_t *s, wifi_sm_error_t reason) {
     wifi_sm_actions_t a = none();
     if (reason == WIFI_SM_ERR_NONE) return a;
     if (s->trial) {
+        s->trial_error = more_telling(s->trial_error, reason);
         if (++s->trial_failures < WIFI_SM_TRIAL_ATTEMPTS) {
             a.connect = WIFI_SM_CREDS_TRIAL;
             return a;
         }
-        s->last_error = reason;
+        s->last_error = s->trial_error;
         return resume_saved(s, a);
     }
     if (s->mode != WIFI_SM_MODE_STATION) return a;
