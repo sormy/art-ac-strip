@@ -97,8 +97,8 @@ past ~8 relays you'll want a GPIO expander. Details: [`docs/HARDWARE.md`](docs/H
 4. **Join Wi-Fi** — find the strip with `uv run art-ac-strip scan`, then hand it your network over
    BLE: `uv run art-ac-strip -a <address> wifi station home-wifi`. No Bluetooth nearby? Hold the
    button and set it from the strip's setup network ([`docs/WIFI.md`](docs/WIFI.md#setting-it-up)).
-   Home Assistant then finds it on the LAN ([`hass/`](hass/)); a BLE-only build it adds over
-   Bluetooth.
+   Install the Home Assistant integration through HACS ([`hass/`](hass/README.md#hacs-recommended))
+   and it finds the strip on the LAN; a BLE-only build it adds over Bluetooth.
 5. **Use it:**
 
    ```sh

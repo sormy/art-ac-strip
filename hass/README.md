@@ -26,11 +26,24 @@ Assistant's own Bluetooth (a local adapter or an ESPHome proxy).
 
 ## Install
 
-**HACS:** add [`sormy/art-ac-strip-hass`](https://github.com/sormy/art-ac-strip-hass) as a **custom
-repository** (category _Integration_), install, restart. (HACS only finds integrations at a repo's
-root, so it gets this generated mirror rather than the monorepo.)
+### HACS (recommended)
 
-**Manually**, on the Home Assistant host, from the directory with `configuration.yaml`:
+[![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=sormy&repository=art-ac-strip-hass&category=integration)
+
+The button opens the repository in your HACS. Without it:
+
+1. In Home Assistant, open **HACS → ⋮ → Custom repositories**.
+2. Add `https://github.com/sormy/art-ac-strip-hass`, type **Integration**.
+3. Search HACS for **art-ac-strip**, open it, and **Download**.
+4. Restart Home Assistant.
+
+HACS tracks the mirror's `main`: every change to the integration shows up as an update in HACS, and
+installing it is the same Download and restart. (HACS reads integrations only at a repo's root, hence
+the generated mirror rather than the monorepo.)
+
+### Manually
+
+On the Home Assistant host, from the directory with `configuration.yaml`:
 
 ```sh
 cd /config
@@ -44,7 +57,9 @@ ha core restart   # HA OS / Supervised; otherwise restart from the UI
 
 Run the same steps again to update.
 
-**From a checkout**, with SSH access to the host:
+### From a checkout
+
+With SSH access to the host:
 
 ```sh
 make deploy   # HOST=root@homeassistant CONFIG=/config by default
@@ -53,7 +68,8 @@ make deploy   # HOST=root@homeassistant CONFIG=/config by default
 It replaces `custom_components/art_ac_strip` and restarts Home Assistant (or tells you to, if the host
 has no `ha` CLI).
 
-Then confirm the discovered **art-ac-strip** under _Settings → Devices & services_.
+However you installed it, the strip then appears as discovered under _Settings → Devices &
+services_; [Adding a strip](#adding-a-strip) covers what setup asks.
 
 ## Adding a strip
 
