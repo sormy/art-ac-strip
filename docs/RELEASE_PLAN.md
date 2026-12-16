@@ -47,8 +47,9 @@ Tracked in [TODO.md](TODO.md).
 ## Variants and files
 
 Every valid combination, release profile, stock board — the 11 that `make variants` lists and the e2e
-matrix tests. Debug builds are never published: they contain the `debug` backdoor. A different outlet
-count or pin wiring means building from source.
+matrix tests — each in the release and the debug profile. Debug files carry a `-debug` suffix and
+the notes warn up front that they contain the `debug` backdoor: for testing, never for security. A
+different outlet count or pin wiring means building from source.
 
 Per variant, `art-ac-strip-<variant>-factory.bin` (bootloader, partition table, and app, flashed at
 `0x0`; `make factory`) and `art-ac-strip-<variant>.bin` (OTA), plus one `SHA256SUMS`. No zips: one

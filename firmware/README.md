@@ -112,10 +112,11 @@ Any released firmware must be able to update to the current one this way — see
 ## Releases
 
 Every Monday, if `main` has moved, `.github/workflows/release.yml` builds every variant (`make
-variants` lists them) in the release profile and publishes them under a date tag (`v2026.12.15`),
-which becomes the firmware's version. Each variant ships twice: `make factory`'s single image to flash
-at `0x0`, and the plain app image for OTA. The notes are `.github/release-notes.md`, a checklist from
-parts to Home Assistant. Run it by hand from the Actions tab; untick _publish_ for a dry run.
+variants` lists them) in both profiles and publishes them under a date tag (`v2026.12.15`), which
+becomes the firmware's version. Each ships twice: `make factory`'s single image to flash at `0x0`, and
+the plain app image for OTA. Debug builds carry a `-debug` suffix and a warning: they contain the
+`debug` backdoor. The notes are `.github/release-notes.md`, a checklist from parts to Home Assistant.
+Run it by hand from the Actions tab; untick _publish_ for a dry run.
 
 ## Button and LED
 

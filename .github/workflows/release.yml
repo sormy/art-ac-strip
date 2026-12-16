@@ -1,5 +1,6 @@
-# Weekly firmware release: when main has commits since the last release tag, build every variant and
-# publish them under a date tag, with the 15-minute checklist (.github/release-notes.md) as the notes.
+# Weekly firmware release: when main has commits since the last release tag, build every variant, in
+# the release and the debug profile, and publish them under a date tag, with the 15-minute checklist
+# (.github/release-notes.md) as the notes.
 name: release
 
 on:
@@ -40,10 +41,12 @@ jobs:
     strategy:
       matrix:
         variant: ${{ fromJSON(needs.plan.outputs.variants) }}
-    name: build ${{ matrix.variant.name }}
+        profile: [release, debug]
+    name: build ${{ matrix.variant.name }} ${{ matrix.profile }}
     env:
       TAG: ${{ needs.plan.outputs.tag }}
-      NAME: ${{ matrix.variant.name }}
+      NAME: ${{ matrix.variant.name }}${{ matrix.profile == 'debug' && '-debug' || '' }}
+      PROFILE: ${{ matrix.profile }}
       SETTINGS: ${{ matrix.variant.settings }}
     steps:
       - uses: actions/checkout@v7
@@ -59,14 +62,14 @@ jobs:
       - name: Build
         run: |
           echo "$TAG" > firmware/version.txt   # the firmware's version string (PROJECT_VER)
-          make -C firmware release factory $SETTINGS
-          image=$(make -s --no-print-directory -C firmware release image $SETTINGS)
+          make -C firmware "$PROFILE" factory $SETTINGS
+          image=$(make -s --no-print-directory -C firmware "$PROFILE" image $SETTINGS)
           mkdir dist
           cp "$image" "dist/art-ac-strip-$NAME.bin"
           cp "$(dirname "$image")/art-ac-strip-factory.bin" "dist/art-ac-strip-$NAME-factory.bin"
       - uses: actions/upload-artifact@v7
         with:
-          name: ${{ matrix.variant.name }}
+          name: ${{ matrix.variant.name }}-${{ matrix.profile }}
           path: dist/
           if-no-files-found: error
 

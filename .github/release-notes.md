@@ -30,7 +30,8 @@ The soldering takes as long as it takes; everything else fits in 15 minutes.
 
 The name reads: radios, then the Bluetooth mode, then the Wi-Fi mode. `bonded` pairs like headphones
 and encrypts; `hmac` signs each command with a key you enroll; `open` checks nothing (bench only).
-All 11 combinations are attached below.
+All 11 combinations are attached below, each also as a `-debug` build — skip those unless you're
+testing (see [Debug builds](#debug-builds)).
 
 ### ☐ 3. Flash the XIAO, on your desk
 
@@ -134,6 +135,22 @@ art-ac-strip -a <address> ota art-ac-strip-<name>.bin     # or -H <strip-ip> ove
 Settings, bonds, and keys survive; a bad image rolls back on its own. Home Assistant updates the
 integration through HACS.
 
+## Debug builds
+
+> ⚠️ **A debug build has a backdoor, on purpose.** Don't use one if you want any security.
+
+Every `<name>` also comes as `<name>-debug`, the build the test suite runs. It adds what makes a strip
+testable, with no authentication in any security mode:
+
+- **Test hooks** over Bluetooth and the network: anyone in range, or on your network, can reboot or
+  factory-reset the strip, or open its pairing window and pair or enroll themselves.
+- **The firmware log**, streamed to anyone who asks.
+- **A Wi-Fi setup network at boot** whenever no network is saved — no button needed.
+- **No power saving and no watchdog**, plus verbose logs.
+
+Use one on a bench, to debug a strip, or to run the test suite. To leave it, flash a plain build of
+the same `<name>` over the air ([Updating](#updating)).
+
 ## When it doesn't work
 
 - **Home Assistant doesn't find a Wi-Fi strip** — it reaches Wi-Fi strips over the network only, so
@@ -151,5 +168,7 @@ integration through HACS.
 - `art-ac-strip-<name>-factory.bin` — the first flash over USB, written at `0x0` (bootloader,
   partition table, app).
 - `art-ac-strip-<name>.bin` — over-the-air updates.
+- `art-ac-strip-<name>-debug-factory.bin`, `art-ac-strip-<name>-debug.bin` — the same, as a
+  [debug build](#debug-builds): for testing only.
 - `SHA256SUMS` — check a download with `sha256sum -c SHA256SUMS --ignore-missing`. Images aren't
   signed; the checksums and GitHub's HTTPS are the trust.
