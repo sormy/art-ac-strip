@@ -2,7 +2,7 @@ menu "art-ac-strip"
 
 choice APP_TRANSPORT
     prompt "Transports"
-    default APP_TRANSPORT_BLE
+    default APP_TRANSPORT_BLE_WIFI
     help
         Which radios carry the control API. Both share one internal API, pairing window, and
         outlet state; see docs/WIFI.md.

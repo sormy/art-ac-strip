@@ -3,8 +3,8 @@
 <img src="logo.png" alt="art-ac-strip" width="256px" align="left" style="padding: 1em">
 
 **A power strip that does one thing and doesn't phone home about it.** No cloud, no account, no app
-with 2.1 stars. Bluetooth by default, local Wi-Fi when you need the range, and a relay that clicks
-when you tell it to.
+with 2.1 stars. Bluetooth out of the box, your home Wi-Fi once you trust it with the password, and a
+relay that clicks when you tell it to.
 
 It's open ESP-IDF firmware for a Seeed **XIAO ESP32-C3** that replaces the Tuya module in a cheap
 smart strip. Anything that speaks BLE can drive it — a phone, Home Assistant, a spare ESP32 — over a
@@ -46,8 +46,8 @@ Pi) per zone, or build the strip with Wi-Fi.
   inheritable strip-wide default.
 - **A name** — "Grow lights" instead of `art-ac-strip-a1b2c3`, shared by BLE, the LAN, and mDNS.
   Clients key on the fixed id, so renaming never orphans them.
-- **Local Wi-Fi, optional** — three builds: BLE only (the default), BLE + Wi-Fi, or Wi-Fi only. The
-  strip joins your network or runs its own, serves a small REST API with a live event stream, and
+- **Local Wi-Fi** — built in beside BLE and idle until you give it a network; BLE-only and Wi-Fi-only
+  builds are one setting away. The strip joins your network or runs its own, serves a small REST API with a live event stream, and
   announces itself over mDNS. Set it up over BLE, or hold the button and join its setup network from
   a phone. See [`docs/WIFI.md`](docs/WIFI.md).
 - **Three security modes** — `bonded` (the default), `open+hmac-cmd`, or `open`. See
@@ -92,18 +92,20 @@ past ~8 relays you'll want a GPIO expander. Details: [`docs/HARDWARE.md`](docs/H
    ```
 
 3. **Pair** — hold the button until the LED breathes (about 2 s; not 10, that's factory reset), then
-   bond from your OS or Home Assistant. On an `open+hmac-cmd` build, enroll a key instead:
+   bond from your OS. On an `open+hmac-cmd` build, enroll a key instead:
    `cd cli && make sync && uv run art-ac-strip enroll`.
-4. **Use it:**
+4. **Join Wi-Fi** — find the strip with `uv run art-ac-strip scan`, then hand it your network over
+   BLE: `uv run art-ac-strip -a <address> wifi station home-wifi`. No Bluetooth nearby? Hold the
+   button and set it from the strip's setup network ([`docs/WIFI.md`](docs/WIFI.md#setting-it-up)).
+   Home Assistant then finds it on the LAN ([`hass/`](hass/)); a BLE-only build it adds over
+   Bluetooth.
+5. **Use it:**
 
    ```sh
    uv run art-ac-strip ui     # arrow-key control
    ```
 
-   Home Assistant finds the strip on its own ([`hass/`](hass/)). Writing your own client?
-   [`docs/BLE.md`](docs/BLE.md).
-5. **Wi-Fi build?** Hand it your network, over BLE or over its setup network (hold the button):
-   `uv run art-ac-strip wifi station home-wifi`.
+   Writing your own client? [`docs/BLE.md`](docs/BLE.md) and [`docs/WIFI.md`](docs/WIFI.md).
 6. **Update later** with `cd firmware && make ota`. The USB cable can stay in the drawer.
 
 ## Which security mode?
@@ -118,8 +120,8 @@ Pick by how you'll use the strip:
   from watching them.
 - **`open`** — no keys at all. For the bench, or a room you fully trust.
 
-Wi-Fi builds choose the LAN's mode separately: `open`, or `hmac` (every write signed with the same
-secret as BLE). Anything sent over BLE — Wi-Fi setup and OTA included — is only as safe as the BLE
+The LAN has its own mode: `open` (the default — it trusts your network), or `hmac` (every write
+signed with the same secret as BLE). Anything sent over BLE — Wi-Fi setup and OTA included — is only as safe as the BLE
 mode, so an `hmac` LAN wants a BLE mode other than `open`. The threat model is in
 [`docs/SECURITY.md`](docs/SECURITY.md).
 
@@ -130,7 +132,7 @@ One button, one green LED, no app.
 | Gesture     | Hold   | Action                                                                             |
 | ----------- | ------ | ---------------------------------------------------------------------------------- |
 | Short press | < 2 s  | close the pairing window if it's open; otherwise nothing                           |
-| Medium hold | 2–10 s | open the pairing window: 30 s, or 5 min with the setup network up on Wi-Fi builds |
+| Medium hold | 2–10 s | open the pairing window and the setup network for 5 min (BLE-only builds: 30 s)    |
 | Long hold   | ≥ 10 s | factory reset: wipe settings and keys, then reboot                                 |
 
 The LED previews what letting go will do: it starts breathing at 2 s (pairing) and drops to a slow

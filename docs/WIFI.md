@@ -8,13 +8,13 @@ every Wi-Fi build ([TESTING.md](TESTING.md)); what needs a person is in [E2E.md]
 
 ## Builds
 
-Wi-Fi is a build option (`CONFIG_APP_TRANSPORT`):
+Wi-Fi ships beside BLE by default; the radios are a build option (`CONFIG_APP_TRANSPORT`):
 
-| `TRANSPORT` | Radios                   |
-| ----------- | ------------------------ |
-| `ble`       | Bluetooth only (default) |
-| `wifi`      | Wi-Fi only               |
-| `ble-wifi`  | both                     |
+| `TRANSPORT` | Radios         |
+| ----------- | -------------- |
+| `ble-wifi`  | both (default) |
+| `ble`       | Bluetooth only |
+| `wifi`      | Wi-Fi only     |
 
 A second option, `WIFI_AUTH` (Kconfig `APP_WIFI_AUTH`), picks who may write: `open` (the default) or
 `hmac`, [signed requests](#signed-requests-hmac). How to build one:

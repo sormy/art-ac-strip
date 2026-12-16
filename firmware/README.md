@@ -62,16 +62,16 @@ One make setting per axis; leave one out for its default.
 
 | Setting     | Values (default first)      | Picks                                                                 |
 | ----------- | --------------------------- | --------------------------------------------------------------------- |
-| `TRANSPORT` | `ble` · `wifi` · `ble-wifi` | the radios; Wi-Fi adds the API in [`WIFI.md`](../docs/WIFI.md)        |
+| `TRANSPORT` | `ble-wifi` · `ble` · `wifi` | the radios; Wi-Fi adds the API in [`WIFI.md`](../docs/WIFI.md)        |
 | `BLE_AUTH`  | `bonded` · `open` · `hmac`  | who may control over BLE ([`SECURITY.md`](../docs/SECURITY.md))       |
 | `WIFI_AUTH` | `open` · `hmac`             | who may write over Wi-Fi                                              |
 | `BOARD`     | `strip` · `bare`            | `bare`: a dev board with no strip attached (the button pin floats)    |
 
 ```sh
-make release flash                                                   # BLE, bonded
-make release flash BLE_AUTH=hmac                                     # BLE, signed commands
-make release flash TRANSPORT=wifi WIFI_AUTH=hmac                     # Wi-Fi only, signed writes
-make release flash TRANSPORT=ble-wifi BLE_AUTH=hmac WIFI_AUTH=hmac   # both radios, signed on both
+make release flash                                    # BLE bonded + open Wi-Fi
+make release flash TRANSPORT=ble                      # BLE only, bonded
+make release flash BLE_AUTH=hmac WIFI_AUTH=hmac       # both radios, signed on both
+make release flash TRANSPORT=wifi WIFI_AUTH=hmac      # Wi-Fi only, signed writes
 ```
 
 Each setting layers its `sdkconfig.<axis>-<value>` fragment, and each variant builds in its own
@@ -86,12 +86,13 @@ Wi-Fi builds with nothing saved raise the setup network at boot without a button
 
 ## Updating over the air
 
-Give `ota` the same settings as the build, plus `HOST=` for Wi-Fi:
+Give `ota` the same settings as the build, plus `HOST=` for Wi-Fi. Leave them at the defaults and a
+BLE-only strip comes back as BLE + Wi-Fi:
 
 ```sh
-make ota                                                      # BLE, bonded (pair once first)
-make ota BLE_AUTH=hmac KEY=<hex>                              # BLE, hmac
-make ota TRANSPORT=ble-wifi HOST=art-ac-strip-a1b2c3.local    # Wi-Fi
+make ota                                          # over BLE (bonded: pair once first)
+make ota HOST=art-ac-strip-a1b2c3.local           # over Wi-Fi
+make ota TRANSPORT=ble BLE_AUTH=hmac KEY=<hex>    # a BLE-only hmac strip
 ```
 
 On an `hmac` radio the upload is signed with the enrolled key, from `KEY=<64 hex>` or a gitignored

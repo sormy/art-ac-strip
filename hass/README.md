@@ -77,7 +77,7 @@ What setup asks depends on the strip's security mode
 ([SECURITY.md](https://github.com/sormy/art-ac-strip/blob/main/docs/SECURITY.md)):
 
 - **`bonded`** (the firmware default) — a **Bond** dialog. Hold the strip's button ~2 s (the LED
-  breathes, the pairing window opens for 30 s) and submit; the integration pairs through the host's
+  breathes; a BLE-only build's window stays open 30 s) and submit; the integration pairs through the host's
   BlueZ itself — no `bluetoothctl`. A host that already holds the bond skips straight to adding.
 - **`open+hmac-cmd`** — a **Key** field. Enroll a key with the CLI (hold the button, then
   `art-ac-strip enroll`) and paste the same hex. Add it without one and HA asks again when control

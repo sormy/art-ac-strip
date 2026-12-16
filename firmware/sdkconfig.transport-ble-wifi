@@ -1,6 +1,0 @@
-# TRANSPORT=ble-wifi: both transports over one internal API (one radio, time-shared).
-CONFIG_APP_TRANSPORT_BLE_WIFI=y
-
-# Each queued RX frame holds a 1.7 KB heap buffer; IDF's 32 outgrow what's left beside BLE, so a burst
-# arriving while lwIP is busy (an AP coming up or down) exhausted the heap. 16 still covers the TCP window.
-CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16

@@ -42,7 +42,8 @@ Tracked in [TODO.md](TODO.md).
 
 ## Variants
 
-Release builds only, one per BLE security mode, with the stock board defaults:
+Release builds only, one per BLE security mode, each with the default open-LAN Wi-Fi and the stock
+board:
 
 | Variant    | Who it's for                                  |
 | ---------- | --------------------------------------------- |
@@ -51,7 +52,7 @@ Release builds only, one per BLE security mode, with the stock board defaults:
 | `open`     | the bench — anyone nearby can switch it       |
 
 Debug builds are never published: they contain the `debug` backdoor. A different outlet count or pin
-wiring means building from source. Wi-Fi builds aren't on the list yet.
+wiring, BLE-only or Wi-Fi-only, or an `hmac` LAN means building from source.
 
 ## Release files
 

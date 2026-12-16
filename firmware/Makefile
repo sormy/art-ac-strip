@@ -27,13 +27,13 @@ PROFILE := release
 endif
 
 # The build variant, one setting per axis; each non-default value layers its sdkconfig.<axis>-<value>.
-TRANSPORT ?= ble
+TRANSPORT ?= ble-wifi
 BLE_AUTH  ?= bonded
 WIFI_AUTH ?= open
 BOARD     ?= strip
 
 check = $(if $(filter-out 1,$(words $(2)))$(filter-out $(3),$(2)),$(error $(1)=$(2): expected one of $(3)))
-$(call check,TRANSPORT,$(TRANSPORT),ble wifi ble-wifi)
+$(call check,TRANSPORT,$(TRANSPORT),ble-wifi ble wifi)
 $(call check,BLE_AUTH,$(BLE_AUTH),bonded open hmac)
 $(call check,WIFI_AUTH,$(WIFI_AUTH),open hmac)
 $(call check,BOARD,$(BOARD),strip bare)
@@ -44,7 +44,7 @@ ifeq ($(TRANSPORT)-$(WIFI_AUTH),$(filter-out ble-open,ble-$(WIFI_AUTH)))
 $(error WIFI_AUTH=$(WIFI_AUTH) needs Wi-Fi: TRANSPORT=wifi or ble-wifi)
 endif
 
-VARIANT := $(strip $(filter-out transport-ble,transport-$(TRANSPORT)) \
+VARIANT := $(strip $(filter-out transport-ble-wifi,transport-$(TRANSPORT)) \
   $(filter-out ble-auth-bonded,ble-auth-$(BLE_AUTH)) \
   $(filter-out wifi-auth-open,wifi-auth-$(WIFI_AUTH)) \
   $(filter-out board-strip,board-$(BOARD)))

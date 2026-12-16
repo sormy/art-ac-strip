@@ -101,7 +101,7 @@ command, not _what_ it was, which for an outlet is fine.
 The LAN API ([WIFI.md](WIFI.md)) is plain HTTP, built in one of two modes (`WIFI_AUTH`, Kconfig
 `APP_WIFI_AUTH`):
 
-- **`open`** (default) — no authentication: **whoever can reach the strip can switch outlets, change
+- **`open`** (default — it trusts your network) — no authentication: **whoever can reach the strip can switch outlets, change
   policy, and repoint or switch off its Wi-Fi.** On your home network that's every device on it, a
   compromised smart bulb included. The BLE mode doesn't help here — a `bonded` strip on the LAN is
   as open as any.

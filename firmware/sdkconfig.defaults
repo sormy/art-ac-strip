@@ -57,3 +57,8 @@ CONFIG_BT_NIMBLE_LL_CFG_FEAT_LE_2M_PHY=y
 
 # BT modem-sleep is safe in both profiles — it doesn't touch the USB-Serial-JTAG path.
 CONFIG_BT_CTRL_MODEM_SLEEP=y
+
+# Each queued Wi-Fi RX frame holds a 1.7 KB heap buffer; IDF's 32 outgrow what's left beside BLE, so a
+# burst arriving while lwIP is busy (an AP coming up or down) exhausted the heap. 16 still covers the
+# TCP window.
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=16
