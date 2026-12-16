@@ -8,7 +8,8 @@ relay that clicks when you tell it to.
 
 It's open ESP-IDF firmware for a Seeed **XIAO ESP32-C3** that replaces the Tuya module in a cheap
 smart strip. Anything that speaks BLE can drive it — a phone, Home Assistant, a spare ESP32 — over a
-documented GATT API. The Python CLI is just a reference client; the protocol is the product.
+documented GATT API, or REST over your Wi-Fi. The CLI is just a reference client; the protocol is the
+product.
 
 > ⚠️ **Mains voltage.** The relay side switches live AC, which does not care how good a programmer you
 > are. Work on the strip unplugged. Wiring and safety: [`docs/HARDWARE.md`](docs/HARDWARE.md).
@@ -46,18 +47,17 @@ Pi) per zone, or build the strip with Wi-Fi.
   inheritable strip-wide default.
 - **A name** — "Grow lights" instead of `art-ac-strip-a1b2c3`, shared by BLE, the LAN, and mDNS.
   Clients key on the fixed id, so renaming never orphans them.
-- **Local Wi-Fi** — built in beside BLE and idle until you give it a network; BLE-only and Wi-Fi-only
-  builds are one setting away. The strip joins your network or runs its own, serves a small REST API with a live event stream, and
-  announces itself over mDNS. Set it up over BLE, or hold the button and join its setup network from
-  a phone. See [`docs/WIFI.md`](docs/WIFI.md).
-- **Three security modes** — `bonded` (the default), `open+hmac-cmd`, or `open`. See
-  [below](#which-security-mode).
+- **Local Wi-Fi** — idle until you hand it a network over BLE; then a small REST API with a live
+  event stream, found over mDNS. It can also run its own network. BLE-only and Wi-Fi-only builds are
+  one setting away. See [`docs/WIFI.md`](docs/WIFI.md).
+- **Security per radio** — BLE is `bonded` (the default), `open+hmac-cmd`, or `open`; the LAN is
+  `open` (the default, a trusted network) or `hmac`. See [below](#which-security-mode).
 - **OTA updates** — over BLE or Wi-Fi, into a spare app slot; a bad image rolls back on its own.
 - **One button** for pairing, Wi-Fi setup, and factory reset. It never switches outlets — that's the
   radio's job.
+- **Home Assistant** (2025.8+) — a HACS integration. It finds the strip over Bluetooth, hands a
+  Wi-Fi strip your network, and runs it over the LAN from then on. No CLI needed.
 - **Python CLI** — scan, switch, name, set defaults, set up Wi-Fi, stream logs, push updates.
-- **Home Assistant** (2025.8+) — a HACS integration. It finds a strip over Bluetooth, hands a Wi-Fi
-  strip your network, then runs it over the LAN; live updates either way. No CLI needed.
 
 ## What to buy
 
@@ -95,27 +95,31 @@ past ~8 relays you'll want a GPIO expander. Details: [`docs/HARDWARE.md`](docs/H
 
 3. **Home Assistant** — in HACS, **⋮ → Custom repositories**, add
    `https://github.com/sormy/art-ac-strip-hass` as an _Integration_, download **art-ac-strip**, and
-   restart. The strip shows up under _Settings → Devices & services_: **Add**, hold the button until
-   the LED breathes (about 2 s; not 10, that's factory reset), and **Submit**. A Wi-Fi strip then asks
-   for your network. More in [`hass/`](hass/README.md#install).
+   restart. Under _Settings → Devices & services_ the strip is waiting: **Add**, hold its button until
+   the LED breathes (about 2 s; 10 s is a factory reset), **Submit**. A Wi-Fi strip then asks for your
+   network. More in [`hass/`](hass/README.md#install).
 4. **Or the CLI** (needs [uv](https://docs.astral.sh/uv/)):
 
    ```sh
    uv tool install "git+https://github.com/sormy/art-ac-strip#subdirectory=cli"
+   art-ac-strip ui                                   # hold the button first; your OS asks to pair
+   art-ac-strip scan                                 # the strip's <address>
+   art-ac-strip -a <address> wifi station home-wifi  # join your Wi-Fi over BLE
    ```
 
-   Hold the button, then run any command and let your OS pair (`art-ac-strip enroll` instead on an
-   `open+hmac-cmd` build). `art-ac-strip scan` finds the strip;
-   `art-ac-strip -a <address> wifi station home-wifi` joins it to your network over BLE, and
-   `art-ac-strip ui` gives arrow-key control. Everything else is in [`cli/`](cli/README.md). No
-   Bluetooth nearby? Hold the button and use the strip's setup network
-   ([`docs/WIFI.md`](docs/WIFI.md#setting-it-up)).
-5. **Writing your own client?** [`docs/BLE.md`](docs/BLE.md) and [`docs/WIFI.md`](docs/WIFI.md).
-6. **Update later** with `cd firmware && make ota`. The USB cable can stay in the drawer.
+   On an `open+hmac-cmd` build, `art-ac-strip enroll` first. No Bluetooth? Join the strip's
+   [setup network](docs/WIFI.md#setting-it-up) instead. More in [`cli/`](cli/README.md).
+5. **Update later** over the air: `art-ac-strip ota art-ac-strip-<name>.bin` from a release, or
+   `make ota` from a checkout. The USB cable can stay in the drawer.
+
+Writing your own client? [`docs/BLE.md`](docs/BLE.md) and [`docs/WIFI.md`](docs/WIFI.md) are the
+contract; the latter starts with [curl examples](docs/WIFI.md#trying-it-with-curl).
 
 ## Which security mode?
 
-Pick by how you'll use the strip:
+Each radio has its own mode. Pick by how you'll use the strip.
+
+**Bluetooth**
 
 - **`bonded` (default)** — an encrypted link, the only mode that hides traffic. Pairs with a phone, a
   Mac, or Home Assistant. A bond belongs to the controller that made it, so if the strip moves between
@@ -125,10 +129,23 @@ Pick by how you'll use the strip:
   from watching them.
 - **`open`** — no keys at all. For the bench, or a room you fully trust.
 
-The LAN has its own mode: `open` (the default — it trusts your network), or `hmac` (every write
-signed with the same secret as BLE). Anything sent over BLE — Wi-Fi setup and OTA included — is only as safe as the BLE
-mode, so an `hmac` LAN wants a BLE mode other than `open`. The threat model is in
-[`docs/SECURITY.md`](docs/SECURITY.md).
+**Wi-Fi**
+
+The strip joins your network (_station_) or runs its own (_AP_, no router). Either way, the same
+three levels:
+
+- **A network with a password** (WPA2/WPA3) — the Wi-Fi `bonded`: encrypted, and only those holding
+  the password get on. Behind it, the default LAN mode (`open`) trusts everyone on the network.
+- **`hmac` LAN mode** — the Wi-Fi `open+hmac-cmd`: every write is signed with the same secret as BLE,
+  so only enrolled clients switch outlets, even on an open network. Anyone on that network can still
+  watch them.
+- **An open network with the `open` LAN mode** — the Wi-Fi `open`: anyone in range can switch the
+  outlets.
+
+Setup and OTA over BLE are only as safe as the BLE mode, so an `hmac` LAN wants a BLE mode other
+than `open`.
+
+The threat model is in [`docs/SECURITY.md`](docs/SECURITY.md).
 
 ## Button and LED
 
@@ -160,6 +177,7 @@ That's the only light the firmware drives; the outlet and surge LEDs are pure ha
 - [`firmware/`](firmware/) — the ESP-IDF firmware: build, flash, variants.
 - [`cli/`](cli/) — the Python CLI over BLE or Wi-Fi, including the OTA updater.
 - [`hass/`](hass/) — the Home Assistant integration (HACS).
+- [`e2e/`](e2e/) — the on-hardware suite: real strip, real Home Assistant.
 - [`docs/BLE.md`](docs/BLE.md) — the BLE protocol: services, payloads, OTA.
 - [`docs/WIFI.md`](docs/WIFI.md) — the Wi-Fi side: modes, setup, discovery, the REST API.
 - [`docs/SECURITY.md`](docs/SECURITY.md) — the security modes and an honest threat model.

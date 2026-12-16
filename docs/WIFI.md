@@ -95,6 +95,46 @@ radios. A name is a label beside it: renaming changes neither the id nor the hos
 `art-ac-strip scan` lists strips found either way; Home Assistant discovers them from the
 announcement and sets each up over one radio.
 
+## Trying it with curl
+
+An `open` LAN takes plain requests (`S` is the strip's address, or `art-ac-strip-xxxxxx.local`):
+
+```sh
+S=art-ac-strip-a1b2c3.local
+curl -s http://$S/v1/ports                                       # every outlet
+curl -s -X PUT http://$S/v1/ports/2 -d '{"on":true}'             # outlet 2 on
+curl -s -X POST http://$S/v1/ports/2/toggle                      # and back
+curl -sN http://$S/v1/events                                     # follow changes; Ctrl-C to stop
+```
+
+An `hmac` LAN takes the same reads, but each write is [signed](#signed-requests-hmac). Enroll a
+secret once — hold the button until the LED breathes, then:
+
+```sh
+SECRET=$(openssl rand -hex 32)                                   # keep it: it's your key
+curl -s -X POST http://$S/v1/auth/secrets -d "{\"secret\":\"$SECRET\"}"
+```
+
+Then sign each write with this helper (bash or zsh; needs `openssl`):
+
+```sh
+hmac() { openssl dgst -sha256 -mac HMAC -macopt "hexkey:$1" -binary | od -An -v -tx1 | tr -d ' \n'; }
+signed() {  # signed METHOD PATH [BODY]
+  local key counter sig
+  key=$(printf '%s' 'art-ac-strip wifi' | hmac "$SECRET")
+  counter=$(( $(curl -s http://$S/v1/auth/counter | tr -dc 0-9) + 1 ))
+  sig=$(printf '%s\n%s\n%s\n%s' "$1" "$2" "$counter" "$3" | hmac "$key" | cut -c1-32)
+  curl -s -X "$1" "http://$S$2" -H "X-Strip-Counter: $counter" -H "X-Strip-Signature: $sig" \
+    ${3:+-d "$3"}
+}
+
+signed PUT /v1/ports/2 '{"on":true}'
+signed POST /v1/ports/2/toggle
+```
+
+The counter is read fresh each time, so the helper never trips `409 stale_counter`; a client that
+writes often counts up itself instead.
+
 ## REST API
 
 Base URL `http://<strip>/v1`. Bodies are JSON. Unknown request fields are ignored; wrong types,
