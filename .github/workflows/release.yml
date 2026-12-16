@@ -1,0 +1,106 @@
+# Weekly firmware release: when main has commits since the last release tag, build every variant and
+# publish them under a date tag, with the 15-minute checklist (.github/release-notes.md) as the notes.
+name: release
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"   # Mondays 06:00 UTC
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the release (off = build everything, publish nothing)
+        type: boolean
+        default: true
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      previous: ${{ steps.plan.outputs.previous }}
+      variants: ${{ steps.plan.outputs.variants }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0   # tags and history, to find the last release
+      - id: plan
+        run: .github/scripts/release-plan.sh >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        variant: ${{ fromJSON(needs.plan.outputs.variants) }}
+    name: build ${{ matrix.variant.name }}
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      NAME: ${{ matrix.variant.name }}
+      SETTINGS: ${{ matrix.variant.settings }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"   # bootstrap.sh's PYTHON_VERSION
+      - run: sudo apt-get update -q && sudo apt-get install -y --no-install-recommends ninja-build
+      - uses: actions/cache@v6
+        with:
+          path: firmware/.toolchain
+          key: idf-${{ runner.os }}-${{ hashFiles('firmware/scripts/bootstrap.sh') }}
+      - run: make -C firmware bootstrap
+      - name: Build
+        run: |
+          echo "$TAG" > firmware/version.txt   # the firmware's version string (PROJECT_VER)
+          make -C firmware release factory $SETTINGS
+          image=$(make -s --no-print-directory -C firmware release image $SETTINGS)
+          mkdir dist
+          cp "$image" "dist/art-ac-strip-$NAME.bin"
+          cp "$(dirname "$image")/art-ac-strip-factory.bin" "dist/art-ac-strip-$NAME-factory.bin"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.variant.name }}
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+      REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums and notes
+        run: |
+          (cd dist && sha256sum *.bin > SHA256SUMS)
+          .github/scripts/release-notes.sh > notes.md
+          cp notes.md dist/
+      - name: Publish
+        if: github.event_name == 'schedule' || inputs.publish
+        run: |
+          rm dist/notes.md
+          gh release create "$TAG" dist/* --target "$GITHUB_SHA" --title "art-ac-strip $TAG" --notes-file notes.md
+      - name: Keep the dry run's output
+        if: github.event_name == 'workflow_dispatch' && !inputs.publish
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ needs.plan.outputs.tag }}
+          path: dist/

@@ -85,7 +85,9 @@ past ~8 relays you'll want a GPIO expander. Details: [`docs/HARDWARE.md`](docs/H
 
 1. **Transplant** — swap the stock module for the XIAO. The one step with mains and solder:
    [`docs/HARDWARE.md`](docs/HARDWARE.md).
-2. **Flash** over USB, just this once:
+2. **Flash** over USB, just this once. No toolchain needed: each
+   [release](https://github.com/sormy/art-ac-strip/releases/latest) has prebuilt images and a
+   15-minute checklist from wiring to Home Assistant. Or build it yourself:
 
    ```sh
    cd firmware && make bootstrap && make release flash

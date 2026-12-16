@@ -77,10 +77,10 @@ class Variant:
 
 
 VARIANTS = (
-    Variant("ble"),   # the release default
+    Variant("ble"),
     Variant("ble", ble_auth="open"),
     Variant("ble", ble_auth="hmac"),
-    Variant("ble-wifi"),
+    Variant("ble-wifi"),   # the default build
     Variant("ble-wifi", wifi_auth="hmac"),
     Variant("ble-wifi", ble_auth="open"),
     Variant("ble-wifi", ble_auth="open", wifi_auth="hmac"),

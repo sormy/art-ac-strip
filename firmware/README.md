@@ -109,6 +109,14 @@ for Wi-Fi). Run it directly for a bench push:
 Any released firmware must be able to update to the current one this way — see the upgrade rule in
 [`AGENTS.md`](../AGENTS.md).
 
+## Releases
+
+Every Monday, if `main` has moved, `.github/workflows/release.yml` builds every variant (`make
+variants` lists them) in the release profile and publishes them under a date tag (`v2026.12.15`),
+which becomes the firmware's version. Each variant ships twice: `make factory`'s single image to flash
+at `0x0`, and the plain app image for OTA. The notes are `.github/release-notes.md`, a checklist from
+parts to Home Assistant. Run it by hand from the Actions tab; untick _publish_ for a dry run.
+
 ## Button and LED
 
 The gestures and LED patterns are in the [main README](../README.md#button-and-led). Firmware notes:

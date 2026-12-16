@@ -57,6 +57,7 @@ VARIANT := $(strip $(filter-out transport-ble-wifi,transport-$(TRANSPORT)) \
 # The default variant builds in .build/<profile>; any other gets its own dir — idf caches sdkconfig per dir.
 BUILD_DIR := .build/$(PROFILE)$(if $(VARIANT),-$(subst $(eval) ,-,$(VARIANT)))
 IMAGE := $(BUILD_DIR)/art-ac-strip.bin
+FACTORY_IMAGE := $(BUILD_DIR)/art-ac-strip-factory.bin
 SDKCFG := $(subst $(eval) ,;,$(strip sdkconfig.defaults sdkconfig.defaults.$(PROFILE) $(addprefix sdkconfig.,$(VARIANT))))
 
 GCOVR := $(ROOT)/.toolchain/venv/bin/gcovr
@@ -115,6 +116,15 @@ ota: $(BUILD_DIR)/sdkconfig ## flash over the air (BLE: ADDRESS=; Wi-Fi: HOST=; 
 
 image: ## print the build's firmware image path (for scripts)
 	@echo $(abspath $(IMAGE))
+
+factory: $(BUILD_DIR)/sdkconfig ## build one image to flash at 0x0: bootloader, partition table, app
+	$(call idf,idf.py -B $(BUILD_DIR) -D SDKCONFIG=$(BUILD_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(SDKCFG)" build merge-bin -o $(abspath $(FACTORY_IMAGE)))
+
+# Each valid TRANSPORT/BLE_AUTH/WIFI_AUTH combination: its name, then its settings. An auth axis for a
+# radio the build lacks has only its default.
+variant-name = $(1)$(if $(filter wifi,$(1)),,.ble-auth-$(2))$(if $(filter ble,$(1)),,.wifi-auth-$(3))
+variants: ## list every valid variant: name, then settings (one per line)
+	@$(foreach t,$(TRANSPORTS),$(foreach b,$(if $(filter wifi,$(t)),$(firstword $(BLE_AUTHS)),$(BLE_AUTHS)),$(foreach w,$(if $(filter ble,$(t)),$(firstword $(WIFI_AUTHS)),$(WIFI_AUTHS)),echo "$(call variant-name,$(t),$(b),$(w)) TRANSPORT=$(t) BLE_AUTH=$(b) WIFI_AUTH=$(w)";)))
 
 # idf.py reads the defaults only into a fresh sdkconfig: drop the generated one when a default changes.
 $(BUILD_DIR)/sdkconfig: $(subst ;, ,$(SDKCFG)) $(BUILD_DIR)/.idf

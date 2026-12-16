@@ -1,7 +1,7 @@
 # Release plan
 
-Ship prebuilt firmware so people can flash a strip without installing ESP-IDF. **Not started**, apart
-from the HACS mirror, which runs.
+Ship prebuilt firmware so people can flash a strip without installing ESP-IDF. **The weekly release
+and the HACS mirror run**; CI, versioned HA releases, and the browser flasher are still to do.
 Tracked in [TODO.md](TODO.md).
 
 ## The idea
@@ -25,9 +25,12 @@ Tracked in [TODO.md](TODO.md).
 - Runs Monday 06:00 UTC, or from the Actions tab.
 - Exits early if there are no commits since the last release tag.
 - Tags the release by date: `v2026.12.07`. A second release that day gets `v2026.12.07.1`.
-- The tag becomes the firmware version, so `ota` and Home Assistant show it.
-- Builds the variants, packs them, writes notes from the template, and publishes the release.
-- Copies the images to GitHub Pages for the browser flasher.
+- The tag becomes the firmware version (written to `firmware/version.txt`, ESP-IDF's `PROJECT_VER`),
+  so `ota` and Home Assistant show it.
+- Builds every variant in parallel, adds `SHA256SUMS`, writes the notes from
+  `.github/release-notes.md` plus the commits since the last tag, and publishes the release.
+- A manual run with _publish_ unticked builds everything and keeps the files and notes as an artifact.
+- Later: copy the images to GitHub Pages for the browser flasher.
 
 **`hass-mirror.yml` — every push to `main` that touches `hass/`, or by hand**
 
@@ -41,35 +44,19 @@ Tracked in [TODO.md](TODO.md).
   the mirror at each tag, which a deploy key can't create: that step takes a fine-grained token with
   Contents write on the mirror.
 
-## Variants
+## Variants and files
 
-Release builds only, one per BLE security mode, each with the default open-LAN Wi-Fi and the stock
-board:
+Every valid combination, release profile, stock board — the 11 that `make variants` lists and the e2e
+matrix tests. Debug builds are never published: they contain the `debug` backdoor. A different outlet
+count or pin wiring means building from source.
 
-| Variant    | Who it's for                                  |
-| ---------- | --------------------------------------------- |
-| `bonded`   | most people — one phone or Home Assistant     |
-| `hmac-cmd` | Home Assistant with several Bluetooth proxies |
-| `open`     | the bench — anyone nearby can switch it       |
-
-Debug builds are never published: they contain the `debug` backdoor. A different outlet count or pin
-wiring, BLE-only or Wi-Fi-only, or an `hmac` LAN means building from source.
-
-## Release files
-
-For each variant, one archive:
-
-```
-art-ac-strip-v2026.12.07-bonded.zip
-├── art-ac-strip-bonded-factory.bin   # first flash over USB, written at 0x0
-└── art-ac-strip-bonded.bin           # over-the-air updates
-```
-
-Plus `SHA256SUMS`. Images aren't signed; checksums plus GitHub's HTTPS is the trust level, the same
+Per variant, `art-ac-strip-<variant>-factory.bin` (bootloader, partition table, and app, flashed at
+`0x0`; `make factory`) and `art-ac-strip-<variant>.bin` (OTA), plus one `SHA256SUMS`. No zips: one
+download, one command. Images aren't signed; checksums plus GitHub's HTTPS is the trust level, the same
 as building it yourself.
 
-The browser flasher can't read release assets (GitHub sends no CORS headers), so the raw images also
-go to GitHub Pages.
+The browser flasher can't read release assets (GitHub sends no CORS headers), so it will need the raw
+images on GitHub Pages.
 
 ## Speed
 
@@ -87,35 +74,12 @@ Two GitHub limits to know:
   (~10 min).
 - Scheduled workflows pause after 60 days without repo activity. A push re-enables them.
 
-## Cheat sheet (release template)
+## Release notes
 
-`.github/release-template.md`, filled in by the workflow:
-
-> **Install from your browser** — Chrome or Edge, no software: open the
-> [flasher](https://sormy.github.io/art-ac-strip/), plug the XIAO in over USB, pick a variant, click
-> Install.
->
-> **Or from a terminal** (only [uv](https://docs.astral.sh/uv/) needed):
->
-> ```
-> uvx esptool --chip esp32c3 write-flash 0x0 art-ac-strip-bonded-factory.bin
-> ```
->
-> **Update an installed strip over Bluetooth:**
->
-> ```
-> uvx --from "git+https://github.com/sormy/art-ac-strip#subdirectory=cli" \
->     art-ac-strip ota art-ac-strip-bonded.bin
-> ```
->
-> **Which variant?** `bonded` unless you know you need another — see
-> [Which security mode?](https://github.com/sormy/art-ac-strip#which-security-mode).
->
-> ⚠️ **Mains voltage.** Read
-> [HARDWARE.md](https://github.com/sormy/art-ac-strip/blob/main/docs/HARDWARE.md) before opening a
-> strip.
->
-> **Changes** — commit list since the last release.
+`.github/release-notes.md` is the whole getting-started story for someone who lands on the release
+page with 15 minutes: parts, which file, flashing, the wiring diagram, Wi-Fi, Home Assistant, the
+button, updates, and what to do when it doesn't work, with copy-paste commands and full download URLs.
+Keep it in step with the README and `hass/README.md`.
 
 ## Browser flasher
 
@@ -126,7 +90,7 @@ pointing at its factory image.
 ## Docs to update
 
 - README Quick start: browser flash, then OTA. Building from source moves to `firmware/README.md`.
-- `docs/RELEASE.md` (new, short): how releases work and how to cut one by hand.
+- How releases work and how to cut one by hand: [`firmware/README.md`](../firmware/README.md#releases).
 
 ## Checklist
 
@@ -139,7 +103,7 @@ pointing at its factory image.
 
 **2. Versioning**
 
-- [ ] Firmware version comes from the tag (`PROJECT_VER`), falling back to the commit for local
+- [x] Firmware version comes from the tag (`PROJECT_VER`), falling back to the commit for local
       builds.
 - [ ] `ota` and Home Assistant show it.
 - [ ] The same tag stamps `cli/pyproject.toml` and the hass `manifest.json`, so all three share one
@@ -147,9 +111,9 @@ pointing at its factory image.
 
 **3. Release**
 
-- [ ] `release.yml`: weekly schedule, manual trigger, skip when nothing changed.
-- [ ] Date tag, variant matrix, zip per variant, `SHA256SUMS`.
-- [ ] Release notes from the template + commit list.
+- [x] `release.yml`: weekly schedule, manual trigger, skip when nothing changed.
+- [x] Date tag, variant matrix, factory and OTA image per variant, `SHA256SUMS`.
+- [x] Release notes from the template + commit list.
 
 **4. Flasher**
 
@@ -164,8 +128,8 @@ pointing at its factory image.
 
 **6. Docs**
 
-- [ ] README Quick start, `firmware/README.md`, `docs/RELEASE.md`.
-- [ ] First release by hand; check the cheat sheet commands work on a clean machine.
+- [x] README Quick start points to releases; `firmware/README.md` explains them.
+- [ ] First release by hand; check the release-notes commands work on a clean machine.
 
 ## Open questions
 
