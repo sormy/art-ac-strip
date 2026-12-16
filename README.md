@@ -1,6 +1,6 @@
 # art-ac-strip
 
-<img src="logo.png" alt="art-ac-strip" width="256px" align="left" style="padding: 1em">
+<img src="logo.png" alt="art-ac-strip" width="180px" align="left" style="padding: 1em">
 
 **A power strip that does one thing and doesn't phone home about it.** No cloud, no account, no app
 with 2.1 stars. Bluetooth out of the box, your home Wi-Fi once you trust it with the password, and a
