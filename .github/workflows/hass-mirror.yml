@@ -1,0 +1,37 @@
+# Publishes hass/ to the HACS mirror (sormy/art-ac-strip-hass), whose root HACS reads.
+name: hass-mirror
+
+on:
+  push:
+    branches: [main]
+    paths: [hass/**]
+  workflow_dispatch:
+
+concurrency:
+  group: hass-mirror
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # subtree split walks hass/'s whole history
+
+      - name: Load the mirror's deploy key
+        env:
+          MIRROR_DEPLOY_KEY: ${{ secrets.MIRROR_DEPLOY_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$MIRROR_DEPLOY_KEY" > ~/.ssh/mirror_key
+          chmod 600 ~/.ssh/mirror_key
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts
+
+      - name: Publish hass/
+        env:
+          GIT_SSH_COMMAND: ssh -i ~/.ssh/mirror_key -o IdentitiesOnly=yes
+        run: hass/scripts/publish-mirror.sh

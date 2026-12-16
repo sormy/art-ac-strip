@@ -1,6 +1,7 @@
 # Release plan
 
-Ship prebuilt firmware so people can flash a strip without installing ESP-IDF. **Not started.**
+Ship prebuilt firmware so people can flash a strip without installing ESP-IDF. **Not started**, apart
+from the HACS mirror, which runs.
 Tracked in [TODO.md](TODO.md).
 
 ## The idea
@@ -157,8 +158,8 @@ pointing at its factory image.
 
 **5. HACS mirror**
 
-- [ ] Deploy key on the mirror (write), private key as the `MIRROR_DEPLOY_KEY` secret.
-- [ ] `hass-mirror.yml`: sync on push to `main` under `hass/`, manual trigger, one run at a time.
+- [x] Deploy key on the mirror (write), private key as the `MIRROR_DEPLOY_KEY` secret.
+- [x] `hass-mirror.yml`: sync on push to `main` under `hass/`, manual trigger, one run at a time.
 - [ ] With versioning: a fine-grained token, and a release in the mirror at each tag.
 
 **6. Docs**
