@@ -171,8 +171,8 @@ def flash(variant: Variant, bench: Bench, log: TextIO) -> bool:
     if over_usb:
         ok = run([*make, "flash"], log, FIRMWARE) and run(["make", "boot"], log, FIRMWARE)
     else:   # the running image gates OTA: unsigned on open, the suite's key on hmac, the host bond on bonded
-        ok = run([*make, "ota", f"ADDRESS={bench.strip}"], log, FIRMWARE) or \
-            run([*make, "ota", f"ADDRESS={bench.strip}", f"KEY={SECRET.hex()}"], log, FIRMWARE)
+        ota = [*make, "ota", f"ADDRESS={bench.strip}", "CHANGE=1"]
+        ok = run(ota, log, FIRMWARE) or run([*ota, f"KEY={SECRET.hex()}"], log, FIRMWARE)
     time.sleep(BOOT_SETTLE_S)
     return ok
 

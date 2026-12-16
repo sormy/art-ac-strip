@@ -86,13 +86,15 @@ Wi-Fi builds with nothing saved raise the setup network at boot without a button
 
 ## Updating over the air
 
-Give `ota` the same settings as the build, plus `HOST=` for Wi-Fi. Leave them at the defaults and a
-BLE-only strip comes back as BLE + Wi-Fi:
+Give `ota` the same settings as the build, plus `HOST=` for Wi-Fi. It refuses an image that would
+change the strip's radios or modes — as the advert shows them over BLE, or the LAN mode over Wi-Fi —
+until you pass `CHANGE=1`:
 
 ```sh
 make ota                                          # over BLE (bonded: pair once first)
 make ota HOST=art-ac-strip-a1b2c3.local           # over Wi-Fi
 make ota TRANSPORT=ble BLE_AUTH=hmac KEY=<hex>    # a BLE-only hmac strip
+make ota CHANGE=1                                 # turn a BLE-only strip into BLE + Wi-Fi
 ```
 
 On an `hmac` radio the upload is signed with the enrolled key, from `KEY=<64 hex>` or a gitignored

@@ -26,17 +26,23 @@ ifneq (,$(filter release,$(MAKECMDGOALS)))
 PROFILE := release
 endif
 
-# The build variant, one setting per axis; each non-default value layers its sdkconfig.<axis>-<value>.
-TRANSPORT ?= ble-wifi
-BLE_AUTH  ?= bonded
-WIFI_AUTH ?= open
-BOARD     ?= strip
+# The build variant, one setting per axis, default first; each other value layers its
+# sdkconfig.<axis>-<value>.
+TRANSPORTS := ble-wifi ble wifi
+BLE_AUTHS  := bonded open hmac
+WIFI_AUTHS := open hmac
+BOARDS     := strip bare
+SETTINGS   := TRANSPORT BLE_AUTH WIFI_AUTH BOARD
+TRANSPORT ?= $(firstword $(TRANSPORTS))
+BLE_AUTH  ?= $(firstword $(BLE_AUTHS))
+WIFI_AUTH ?= $(firstword $(WIFI_AUTHS))
+BOARD     ?= $(firstword $(BOARDS))
 
 check = $(if $(filter-out 1,$(words $(2)))$(filter-out $(3),$(2)),$(error $(1)=$(2): expected one of $(3)))
-$(call check,TRANSPORT,$(TRANSPORT),ble-wifi ble wifi)
-$(call check,BLE_AUTH,$(BLE_AUTH),bonded open hmac)
-$(call check,WIFI_AUTH,$(WIFI_AUTH),open hmac)
-$(call check,BOARD,$(BOARD),strip bare)
+$(call check,TRANSPORT,$(TRANSPORT),$(TRANSPORTS))
+$(call check,BLE_AUTH,$(BLE_AUTH),$(BLE_AUTHS))
+$(call check,WIFI_AUTH,$(WIFI_AUTH),$(WIFI_AUTHS))
+$(call check,BOARD,$(BOARD),$(BOARDS))
 ifeq ($(TRANSPORT)-$(BLE_AUTH),$(filter-out wifi-bonded,wifi-$(BLE_AUTH)))
 $(error BLE_AUTH=$(BLE_AUTH) needs BLE: TRANSPORT=ble or ble-wifi)
 endif
@@ -101,10 +107,11 @@ openocd: ## start openocd against PROFILE's build dir
 erase: ## erase flash
 	$(call idf,idf.py -B $(BUILD_DIR) erase-flash)
 
-ota: $(BUILD_DIR)/sdkconfig ## flash over the air instead of USB — same profile rules as `flash` (BLE: ADDRESS=; Wi-Fi: HOST=; KEY=)
+ota: $(BUILD_DIR)/sdkconfig ## flash over the air (BLE: ADDRESS=; Wi-Fi: HOST=; KEY=; CHANGE=1 to switch the strip's setup)
 	@echo ">>> ota $(PROFILE) → build + push over $(if $(HOST),Wi-Fi to $(HOST),BLE)"
 	$(call idf,idf.py -B $(BUILD_DIR) -D SDKCONFIG=$(BUILD_DIR)/sdkconfig -D SDKCONFIG_DEFAULTS="$(SDKCFG)" build)
-	@uv run --script tools/ota.py $(if $(ADDRESS),-a $(ADDRESS),) $(if $(HOST),-H $(HOST),) $(if $(KEY),--key $(KEY),) $(IMAGE)
+	@uv run --script tools/ota.py $(if $(ADDRESS),-a $(ADDRESS),) $(if $(HOST),-H $(HOST),) $(if $(KEY),--key $(KEY),) \
+	  --transport $(TRANSPORT) --ble-auth $(BLE_AUTH) --wifi-auth $(WIFI_AUTH) $(if $(CHANGE),--change,) $(IMAGE)
 
 image: ## print the build's firmware image path (for scripts)
 	@echo $(abspath $(IMAGE))
@@ -151,5 +158,7 @@ coverage-open: ## open the last coverage HTML report (run `make coverage` first)
 	@test -f .build/host/coverage_html/coverage.html || { echo "no report — run 'make coverage' first" >&2; exit 1; }
 	@command -v open >/dev/null 2>&1 && open .build/host/coverage_html/coverage.html || xdg-open .build/host/coverage_html/coverage.html
 
-help: ## list targets
+help: ## list targets and build settings
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  %-16s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@echo; echo "Build settings (default first; see README.md#build-variants):"
+	@$(foreach s,$(SETTINGS),printf "  %-16s %s\n" "$(s)=" "$($(s)S)";)
