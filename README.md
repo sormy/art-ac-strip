@@ -91,22 +91,25 @@ past ~8 relays you'll want a GPIO expander. Details: [`docs/HARDWARE.md`](docs/H
    cd firmware && make bootstrap && make release flash
    ```
 
-3. **Pair** — hold the button until the LED breathes (about 2 s; not 10, that's factory reset), then
-   bond from your OS. On an `open+hmac-cmd` build, enroll a key instead:
-   `cd cli && make sync && uv run art-ac-strip enroll`.
-4. **Join Wi-Fi** — find the strip with `uv run art-ac-strip scan`, then hand it your network over
-   BLE: `uv run art-ac-strip -a <address> wifi station home-wifi`. No Bluetooth nearby? Hold the
-   button and set it from the strip's setup network ([`docs/WIFI.md`](docs/WIFI.md#setting-it-up)).
-   Install the Home Assistant integration through HACS ([`hass/`](hass/README.md#hacs-recommended))
-   and it finds the strip on the LAN; a BLE-only build it adds over Bluetooth.
-5. **Use it:**
+3. **Get the CLI** (needs [uv](https://docs.astral.sh/uv/)):
 
    ```sh
-   uv run art-ac-strip ui     # arrow-key control
+   uv tool install "git+https://github.com/sormy/art-ac-strip#subdirectory=cli"
    ```
 
+4. **Pair** — hold the button until the LED breathes (about 2 s; not 10, that's factory reset), then
+   run any command and let your OS pair. On an `open+hmac-cmd` build, `art-ac-strip enroll` instead.
+5. **Join Wi-Fi** — `art-ac-strip scan` finds the strip, then
+   `art-ac-strip -a <address> wifi station home-wifi` hands it your network over BLE. No Bluetooth
+   nearby? Hold the button and use the strip's setup network
+   ([`docs/WIFI.md`](docs/WIFI.md#setting-it-up)).
+6. **Home Assistant** — in HACS, **⋮ → Custom repositories**, add
+   `https://github.com/sormy/art-ac-strip-hass` as an _Integration_, download **art-ac-strip**, and
+   restart. The strip shows up under _Settings → Devices & services_: over the LAN, or over Bluetooth
+   for a BLE-only build. More in [`hass/`](hass/README.md#install).
+7. **Use it:** `art-ac-strip ui` for arrow-key control; everything else is in [`cli/`](cli/README.md).
    Writing your own client? [`docs/BLE.md`](docs/BLE.md) and [`docs/WIFI.md`](docs/WIFI.md).
-6. **Update later** with `cd firmware && make ota`. The USB cable can stay in the drawer.
+8. **Update later** with `cd firmware && make ota`. The USB cable can stay in the drawer.
 
 ## Which security mode?
 

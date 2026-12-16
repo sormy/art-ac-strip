@@ -6,31 +6,34 @@ default, or the LAN API of a Wi-Fi build with `-H` ([`WIFI.md`](../docs/WIFI.md)
 
 ## Install
 
-Python ≥ 3.11 and [uv](https://docs.astral.sh/uv/) (it fetches a matching interpreter):
+With [uv](https://docs.astral.sh/uv/) (it fetches a matching Python):
 
 ```sh
-cd cli && make sync
+uv tool install "git+https://github.com/sormy/art-ac-strip#subdirectory=cli"   # art-ac-strip on PATH
+uv tool upgrade art-ac-strip-cli                                                # later, to update
 ```
+
+Working on the CLI itself? `cd cli && make sync`, then run it as `uv run art-ac-strip`.
 
 ## Use
 
 ```sh
-uv run art-ac-strip scan                # list strips over BLE and the LAN, without connecting
-uv run art-ac-strip status              # outlets and power-on policies (the default command)
-uv run art-ac-strip ui                  # live arrow-key control
+art-ac-strip scan                # list strips over BLE and the LAN, without connecting
+art-ac-strip status              # outlets and power-on policies (the default command)
+art-ac-strip ui                  # live arrow-key control
 
-uv run art-ac-strip on 2                # also: off 2, toggle 2, all-on, all-off
-uv run art-ac-strip mask 0x05           # set every outlet from a bitmask
-uv run art-ac-strip port-policy 3 last  # outlet 3 at power-on: off | on | last | inherit
-uv run art-ac-strip system-policy on    # what `inherit` outlets follow: off | on | last
+art-ac-strip on 2                # also: off 2, toggle 2, all-on, all-off
+art-ac-strip mask 0x05           # set every outlet from a bitmask
+art-ac-strip port-policy 3 last  # outlet 3 at power-on: off | on | last | inherit
+art-ac-strip system-policy on    # what `inherit` outlets follow: off | on | last
 
-uv run art-ac-strip name "Grow lights"  # 1–32 bytes of UTF-8; `name` alone prints it, `--clear` drops it
-uv run art-ac-strip version             # firmware version and contract
-uv run art-ac-strip logs                # stream the firmware log (debug builds; Ctrl-C to stop)
-uv run art-ac-strip ota fw.bin          # push firmware, then reboot into it
+art-ac-strip name "Grow lights"  # 1–32 bytes of UTF-8; `name` alone prints it, `--clear` drops it
+art-ac-strip version             # firmware version and contract
+art-ac-strip logs                # stream the firmware log (debug builds; Ctrl-C to stop)
+art-ac-strip ota fw.bin          # push firmware, then reboot into it
 
-uv run art-ac-strip -a AA:BB:CC:DD:EE:FF status   # a fixed BLE address, no scan
-uv run art-ac-strip -t 10 status                  # a longer scan
+art-ac-strip -a AA:BB:CC:DD:EE:FF status   # a fixed BLE address, no scan
+art-ac-strip -t 10 status                  # a longer scan
 ```
 
 The same commands work through make: `make status`, `make ui`, `make logs HOST=<host>`
@@ -70,8 +73,8 @@ It depends on the strip's security mode ([`SECURITY.md`](../docs/SECURITY.md)):
 - **`open+hmac-cmd`** — enroll a secret once, with the button window open:
 
   ```sh
-  uv run art-ac-strip enroll                 # generate a secret, enroll it, save it
-  uv run art-ac-strip enroll --key <64-hex>  # or enroll your own (to share with Home Assistant)
+  art-ac-strip enroll                 # generate a secret, enroll it, save it
+  art-ac-strip enroll --key <64-hex>  # or enroll your own (to share with Home Assistant)
   ```
 
   Secrets are saved per strip in `~/.config/art-ac-strip/secrets.json`; `--key <hex>` or
@@ -84,14 +87,14 @@ the saved secret; `wifi station` or `wifi ap` during the button window enrolls o
 `-H <host> enroll` does it on its own.
 
 ```sh
-uv run art-ac-strip -H art-ac-strip-a1b2c3.local status
-uv run art-ac-strip -H 192.168.1.10 ui              # live, from the strip's event stream
+art-ac-strip -H art-ac-strip-a1b2c3.local status
+art-ac-strip -H 192.168.1.10 ui              # live, from the strip's event stream
 
-uv run art-ac-strip -a <address> wifi station home-wifi   # over BLE; waits for the lease
-uv run art-ac-strip wifi station home-wifi          # from the strip's setup network; prompts for the password
-uv run art-ac-strip wifi ap --ssid barn --password  # run the strip's own network instead
-uv run art-ac-strip wifi status
-uv run art-ac-strip -H 192.168.1.10 wifi forget     # Wi-Fi off, settings dropped
+art-ac-strip -a <address> wifi station home-wifi   # over BLE; waits for the lease
+art-ac-strip wifi station home-wifi          # from the strip's setup network; prompts for the password
+art-ac-strip wifi ap --ssid barn --password  # run the strip's own network instead
+art-ac-strip wifi status
+art-ac-strip -H 192.168.1.10 wifi forget     # Wi-Fi off, settings dropped
 ```
 
 Without `-H`, `wifi` goes over BLE when you give `-a`, and to the setup network (`192.168.4.1`)
@@ -107,7 +110,7 @@ secret.
 From `../firmware`, `make ota` builds and pushes in one go. From here,
 `make ota FW=../firmware/.build/release/art-ac-strip.bin` pushes an image you already built.
 
-On a shaky link, run `uv run art-ac-strip hold` in a second terminal during the push: a second client
+On a shaky link, run `art-ac-strip hold` in a second terminal during the push: a second client
 keeps the link up. `hold` only reads the standard firmware-revision characteristic, so it connects even
 when the strip's contract version doesn't match the CLI's.
 
