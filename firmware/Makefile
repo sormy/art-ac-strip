@@ -1,6 +1,8 @@
 .DEFAULT_GOAL := help
 .NOTPARALLEL:                # serialise goals on cmdline — no -j2 race on .build/
-.PHONY: help bootstrap debug release build flash boot monitor openocd erase clean test test-coverage-check coverage coverage-open ota image
+.PHONY: help bootstrap debug release build flash boot monitor openocd erase clean test test-coverage-check coverage coverage-open ota image factory variants
+# ESP-IDF's export.sh needs bash; Debian and Ubuntu's /bin/sh is dash.
+SHELL := /bin/bash
 
 # Run from firmware/. VS Code tasks set cwd; from a shell use `cd firmware && make ...`.
 
@@ -72,7 +74,7 @@ COV_BRANCH_MIN := 85
 TEST_EXEMPT := app.c
 
 define idf
-	@export IDF_SKIP_CHECK_SUBMODULES=1 PATH="$(TOOLCHAIN)/bin:$$PATH"; IDF_TOOLS_PATH=$(IDF_TOOLS_PATH) . $(IDF_PATH)/export.sh >/dev/null && $(1)
+	@export IDF_SKIP_CHECK_SUBMODULES=1 IDF_TOOLS_PATH=$(IDF_TOOLS_PATH) PATH="$(TOOLCHAIN)/bin:$$PATH"; . $(IDF_PATH)/export.sh >/dev/null && $(1)
 endef
 
 bootstrap: ## install pinned ESP-IDF + tools into .toolchain/
