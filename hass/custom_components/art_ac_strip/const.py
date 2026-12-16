@@ -16,6 +16,7 @@ NAME_SUFFIX_OCTETS: Final = 3  # the device id ends in the identity address's la
 CONF_PORT_COUNT: Final = "port_count"
 # open+hmac-cmd secret as hex; empty/unset for bonding/open strips (no handshake).
 CONF_KEY: Final = "key"
+CONF_SSID: Final = "ssid"  # the Wi-Fi network a Wi-Fi build joins at setup
 
 
 # Custom service: base d05e0000-..., the slot byte at offset 12 selects the characteristic.
@@ -27,6 +28,7 @@ CHR_COUNTER: Final = "d05e0006-d055-4d05-e000-d055e6d055e6"  # open+hmac-cmd: re
 CHR_ENROLL: Final = "d05e0007-d055-4d05-e000-d055e6d055e6"  # open+hmac-cmd: write secret (window only)
 CHR_INFO: Final = "d05e0008-d055-4d05-e000-d055e6d055e6"  # read: [version][port_count]
 CHR_NAME: Final = "d05e000b-d055-4d05-e000-d055e6d055e6"  # read: UTF-8, empty = unset
+CHR_WIFI: Final = "d05e000c-d055-4d05-e000-d055e6d055e6"  # write: station join; read: Wi-Fi state + address
 
 AUTH_SECRET_LEN: Final = 32
 AUTH_TAG_LEN: Final = 16  # truncated HMAC-SHA256
@@ -36,7 +38,7 @@ COUNTER_LEN: Final = 8  # u64 little-endian
 ADV_COMPANY_ID: Final = 0xFFFF
 ADV_SETTINGS_BONDED: Final = 0x01  # advert settings byte (manufacturer data byte 0): bonded firmware
 ADV_SETTINGS_HMAC: Final = 0x04  # advert settings byte: open+hmac-cmd firmware
-ADV_SETTINGS_WIFI: Final = 0x08  # advert settings byte: a Wi-Fi build, set up over the LAN
+ADV_SETTINGS_WIFI: Final = 0x08  # advert settings byte: a Wi-Fi build — joined over BLE, run over the LAN
 
 # BLE connection tuning: seconds, except the counts
 CONNECT_TIMEOUT: Final = 12  # connecting is the slow, flaky step (discovery + encryption)
@@ -65,6 +67,20 @@ WIFI_EVENT_IDLE: Final = 45  # three missed keepalives → the stream is dead
 WIFI_BACKOFF_MIN: Final = 5
 WIFI_BACKOFF_MAX: Final = 60
 WIFI_BACKOFF_GROWTH: Final = 2
+
+# BLE `wifi` characteristic (docs/BLE.md#wifi)
+SSID_MAX_LEN: Final = 32
+PSK_MIN_LEN: Final = 8
+PSK_MAX_LEN: Final = 63
+WIFI_STATUS_LEN: Final = 7  # [mode][state][error][ipv4]
+WIFI_IP_OFFSET: Final = 3
+WIFI_MODES: Final = ("none", "station", "ap")
+WIFI_JOINING: Final = "joining"
+WIFI_CONNECTED: Final = "connected"
+WIFI_STATES: Final = ("idle", WIFI_JOINING, WIFI_CONNECTED, "retrying", "serving")
+WIFI_ERRORS: Final = (None, "auth_failed", "ssid_not_found", "join_failed", "storage_failed")
+WIFI_JOIN_TIMEOUT: Final = 45  # a scan, the handshake, and DHCP, with room for a slow router
+WIFI_JOIN_POLL: Final = 1
 
 # ports write op codes (op | port | _): HA sets ports one at a time.
 OP_PORT_ON: Final = 0x02

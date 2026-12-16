@@ -1,5 +1,6 @@
-"""Home Assistant end to end: a live HA adds the strip from its LAN announcement, switches it, follows it, and
-removes it — the integration from this checkout (deployed first when E2E_HASS_SSH is set)."""
+"""Home Assistant end to end: a live HA adds the strip — from its LAN announcement, or over its own Bluetooth
+adapter, handing a Wi-Fi build its network — switches it, follows it, and removes it. The integration is this
+checkout's (deployed first when E2E_HASS_SSH is set)."""
 
 import asyncio
 import os
@@ -10,6 +11,7 @@ import pytest
 import pytest_asyncio
 
 import wire as proto
+from conftest import WIFI_PSK_ENV, WIFI_SSID_ENV
 from harness import PAIRING_HOLD_MS, eventually, find, scan_adv_settings
 from hass_client import DOMAIN, SSH_ENV, URL_ENV, Hass, deploy, refresh_ble_table, token
 from wifi_client import WifiClient
@@ -117,6 +119,7 @@ async def _state_is(hass: Hass, entity_id: str, state: str) -> bool:
 
 
 BLE_KEY_STEP, BOND_STEP = "key", "confirm"   # the hmac and bonded branches of HA's Bluetooth setup
+WIFI_NETWORK_STEP = "wifi_network"
 
 
 async def _add_over_bluetooth(hass: Hass, device_id: str) -> tuple[str, dict]:
@@ -145,16 +148,14 @@ async def test_hass_over_bluetooth(hass: Hass, strip, strip_addr):
     switches it, and follows a change made from here."""
     settings = await scan_adv_settings(strip_addr)
     if settings is None or settings & proto.ADV_SETTINGS_WIFI:
-        pytest.skip("a Wi-Fi build: HA adds it over the LAN only" if settings else "advert not observed")
+        pytest.skip("a Wi-Fi build: test_hass_sets_up_wifi_over_bluetooth adds it" if settings else "advert not observed")
     device_id = (await find(strip_addr)).name
     await _remove_entries(hass, device_id)
     if ssh_host := os.environ.get(SSH_ENV):   # the build under test is fresh: so must be what HA's BlueZ holds
         vendor = [c for s in strip.client.services for c in s.characteristics if c.uuid.startswith(proto.UUID_VENDOR_PREFIX)]
         refresh_ble_table(ssh_host, device_id, len(vendor))
     flow_id, result = await _add_over_bluetooth(hass, device_id)
-    if result.get("step_id") in (BLE_KEY_STEP, BOND_STEP):     # hmac enrolls, bonded pairs: both need the window
-        await strip.debug.open_window()
-        result = await hass.step(flow_id, {"key": ""} if result["step_id"] == BLE_KEY_STEP else {})
+    result = await _pair(hass, strip, flow_id, result)
     assert result["type"] == CREATED, result
     entry_id = result["result"]["entry_id"]
     try:
@@ -165,6 +166,49 @@ async def test_hass_over_bluetooth(hass: Hass, strip, strip_addr):
         await eventually(lambda: _state_is(hass, switch, "off"), "HA to follow a change made over BLE", FOLLOW_TIMEOUT_S)
     finally:
         await hass.remove_entry(entry_id)
+
+
+async def _pair(hass: Hass, strip, flow_id: str, result: dict) -> dict:
+    """hmac enrolls, bonded pairs: both need the window."""
+    if result.get("step_id") not in (BLE_KEY_STEP, BOND_STEP):
+        return result
+    await strip.debug.open_window()
+    return await hass.step(flow_id, {"key": ""} if result["step_id"] == BLE_KEY_STEP else {})
+
+
+@pytest.mark.wifi
+async def test_hass_sets_up_wifi_over_bluetooth(hass: Hass, strip, strip_addr, wifi: WifiClient):
+    """A Wi-Fi build off any network: HA's adapter pairs it as the build asks, hands it the bench network over
+    BLE, and adds it over the LAN — no CLI. Then it switches it."""
+    device_id = wifi.get("/v1/info").json()["id"]
+    await _remove_entries(hass, device_id)
+    assert wifi.write("DELETE", "/v1/wifi").status == 200
+    await eventually(lambda: _off_network(strip), "the strip to leave the network", FOLLOW_TIMEOUT_S)
+    if ssh_host := os.environ.get(SSH_ENV):
+        vendor = [c for s in strip.client.services for c in s.characteristics if c.uuid.startswith(proto.UUID_VENDOR_PREFIX)]
+        refresh_ble_table(ssh_host, device_id, len(vendor))
+    flow_id, result = await _add_over_bluetooth(hass, device_id)
+    result = await _pair(hass, strip, flow_id, result)
+    assert result.get("step_id") == WIFI_NETWORK_STEP, result
+    network = {"ssid": os.environ[WIFI_SSID_ENV], "password": os.environ[WIFI_PSK_ENV]}
+    result = await hass.step(flow_id, network)
+    if result.get("step_id") == WIFI_KEY_STEP:     # a bonded BLE with an hmac LAN: the LAN needs its own key
+        await strip.debug.open_window()
+        result = await hass.step(flow_id, {"key": ""})
+    assert result["type"] == CREATED, result
+    entry_id = result["result"]["entry_id"]
+    try:
+        switch = await _outlet(hass, result["title"], 0)
+        await hass.service("switch", "turn_on", entity_id=switch)
+        await eventually(lambda: _ble_port(strip, 0), "HA's turn_on over the LAN to reach the strip", FOLLOW_TIMEOUT_S)
+        await strip.set_mask(0)
+    finally:
+        await hass.remove_entry(entry_id)
+
+
+async def _off_network(strip) -> bool:
+    _, state, _, _ = await strip.read_wifi()
+    return state != proto.WIFI_CONNECTED
 
 
 async def _ble_port(strip, port: int) -> bool:

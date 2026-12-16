@@ -513,3 +513,72 @@ async def test_bond_times_out_instead_of_hanging(dev, monkeypatch) -> None:
     with pytest.raises(TimeoutError):
         await dev.async_bond()
     assert client.disconnected
+
+
+JOINING = bytes([1, 1, 0, 0, 0, 0, 0])
+CONNECTED = bytes([1, 2, 0, 192, 168, 1, 208])
+REFUSED = bytes([0, 0, 1, 0, 0, 0, 0])  # back to no network, auth_failed
+
+
+class WifiClient(FakeClient):
+    """A Wi-Fi build: CHR_WIFI reads replay `readings`, the last one repeating."""
+
+    def __init__(self, readings: list[bytes], counter: int | None = None) -> None:
+        super().__init__(0, counter=counter)
+        self._readings = readings
+
+    async def read_gatt_char(self, uuid: str) -> bytes:
+        if uuid == const.CHR_WIFI:
+            return self._readings.pop(0) if len(self._readings) > 1 else self._readings[0]
+        return await super().read_gatt_char(uuid)
+
+
+@pytest.fixture
+def setup_dev() -> StripDevice:
+    return StripDevice(FakeBLEDevice(), "art-ac-strip-abc123")  # at setup: outlet count not read yet
+
+
+async def test_read_wifi(setup_dev: StripDevice, monkeypatch) -> None:
+    patch_connect(monkeypatch, WifiClient([CONNECTED]))
+    assert await setup_dev.async_read_wifi() == device.WifiLink("station", "connected", None, "192.168.1.208")
+
+
+async def test_join_wifi_waits_for_the_lease(setup_dev: StripDevice, monkeypatch) -> None:
+    client = WifiClient([JOINING, JOINING, CONNECTED])
+    patch_connect(monkeypatch, client)
+    monkeypatch.setattr(device, "WIFI_JOIN_POLL", 0)
+    link = await setup_dev.async_join_wifi("home", "hunter22")
+    assert link.state == const.WIFI_CONNECTED and link.ip == "192.168.1.208"
+    assert client.written == [(const.CHR_WIFI, bytes([4]) + b"home" + b"hunter22")]
+
+
+async def test_join_wifi_returns_the_failure(setup_dev: StripDevice, monkeypatch) -> None:
+    patch_connect(monkeypatch, WifiClient([JOINING, REFUSED]))
+    monkeypatch.setattr(device, "WIFI_JOIN_POLL", 0)
+    link = await setup_dev.async_join_wifi("home", "wrongpass")
+    assert link.state == "idle" and link.error == "auth_failed"
+
+
+async def test_join_wifi_gives_up_still_joining(setup_dev: StripDevice, monkeypatch) -> None:
+    patch_connect(monkeypatch, WifiClient([JOINING]))
+    monkeypatch.setattr(device, "WIFI_JOIN_TIMEOUT", 0)
+    assert (await setup_dev.async_join_wifi("home", "hunter22")).state == const.WIFI_JOINING
+
+
+async def test_join_wifi_rejects_bad_lengths_before_sending(setup_dev: StripDevice, monkeypatch) -> None:
+    client = WifiClient([CONNECTED])
+    patch_connect(monkeypatch, client)
+    with pytest.raises(ValueError):
+        await setup_dev.async_join_wifi("home", "short")
+    assert client.written == []
+
+
+async def test_join_wifi_is_signed_once_a_key_is_set(setup_dev: StripDevice, monkeypatch) -> None:
+    secret = bytes(range(32))
+    client = WifiClient([CONNECTED], counter=41)
+    patch_connect(monkeypatch, client)
+    await setup_dev.async_read_wifi()  # a link held from before the key (the enroll step)
+    await setup_dev.async_set_secret(secret)
+    await setup_dev.async_join_wifi("home", "hunter22")
+    join = bytes([4]) + b"home" + b"hunter22"
+    assert (const.CHR_WIFI, device.sign_command(secret, 42, join)) in client.written

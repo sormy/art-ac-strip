@@ -1,6 +1,7 @@
 """Config flow for art-ac-strip: Bluetooth discovery by name, or LAN discovery over zeroconf.
 
-A strip is set up over one transport: whichever is configured first claims it.
+A strip is set up over one transport: whichever is configured first claims it. A Wi-Fi build found over
+Bluetooth is paired as its BLE mode asks, handed a network over BLE, then added over the LAN.
 """
 
 from __future__ import annotations
@@ -14,9 +15,17 @@ import voluptuous as vol
 
 from homeassistant.components import bluetooth
 from homeassistant.components.bluetooth import BluetoothServiceInfoBleak
-from homeassistant.config_entries import SOURCE_REAUTH, SOURCE_RECONFIGURE, ConfigEntry, ConfigFlow, ConfigFlowResult
-from homeassistant.const import CONF_ADDRESS, CONF_HOST
+from homeassistant.config_entries import (
+    SOURCE_BLUETOOTH,
+    SOURCE_REAUTH,
+    SOURCE_RECONFIGURE,
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+)
+from homeassistant.const import CONF_ADDRESS, CONF_HOST, CONF_PASSWORD
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
+from homeassistant.helpers.selector import TextSelector, TextSelectorConfig, TextSelectorType
 from homeassistant.helpers.service_info.zeroconf import ZeroconfServiceInfo
 
 from .const import (
@@ -24,15 +33,19 @@ from .const import (
     CONF_DEVICE_ID,
     CONF_KEY,
     CONF_PORT_COUNT,
+    CONF_SSID,
     DOMAIN,
     NAME_PREFIX,
+    WIFI_CONNECTED,
     WIFI_HTTP_PORT,
+    WIFI_JOINING,
     WIFI_SECURITY_HMAC,
     WIFI_SECURITY_OPEN,
     WIFI_TXT_NAME,
 )
 from .device import StripDevice, advert_requires_bonding, advert_says_hmac, advert_says_wifi
 from .pairing_agent import is_bonded, remove_bond
+from .protocol import WifiLink
 from .strip import StripInfo, device_id_for_address
 from .wifi_device import TABLE_FULL, WINDOW_CLOSED, WifiError, async_enroll, async_read_info
 
@@ -40,7 +53,17 @@ _LOGGER = logging.getLogger(__name__)
 
 ALREADY_CONFIGURED: Final = "already_configured"
 ALREADY_IN_PROGRESS: Final = "already_in_progress"
-USE_WIFI: Final = "use_wifi"
+NO_DEVICE_ID: Final = "no_device_id"
+WIFI_NETWORK_STEP: Final = "wifi_network"
+INVALID_NETWORK: Final = "invalid_network"
+JOIN_FAILED: Final = "join_failed"
+JOIN_TIMEOUT: Final = "join_timeout"
+WIFI_NETWORK_SCHEMA: Final = vol.Schema(
+    {
+        vol.Required(CONF_SSID): str,
+        vol.Optional(CONF_PASSWORD, default=""): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+    }
+)
 ENROLL_FAILED: Final = "enroll_failed"
 CANNOT_CONNECT: Final = "cannot_connect"
 CANNOT_REACH: Final = "cannot_reach"
@@ -90,7 +113,22 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         self._wifi_host: str | None = None
         self._wifi_port_count: int | None = None
         self._wifi_name: str | None = None
+        self._lan_key = ""  # a Wi-Fi build's open+hmac-cmd key: it signs the BLE join and keys an hmac LAN
         self._strip: StripDevice | None = None
+
+    def _take_over_bluetooth_flows(self, device_id: str) -> None:
+        """A strip on the network is added over the LAN: drop its Bluetooth setups, except one already
+        handing it a network, whose join is this very announcement."""
+        for flow in self._async_in_progress(include_uninitialized=True):
+            unique_id = flow.get("context", {}).get("unique_id")
+            if (
+                flow.get("context", {}).get("source") == SOURCE_BLUETOOTH
+                and unique_id
+                and device_id_for_address(unique_id) == device_id
+                and flow.get("step_id") != WIFI_NETWORK_STEP
+            ):
+                _LOGGER.info("%s: on the LAN — Bluetooth setup %s gives way", device_id, flow["flow_id"])
+                self.hass.config_entries.flow.async_abort(flow["flow_id"])
 
     def _claim(self, device_id: str | None) -> str | None:
         """Abort reason when another entry (ignored ones aside) or a flow under way holds this strip."""
@@ -135,9 +173,6 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         if claim := self._claim(device_id_for_address(discovery_info.address)):
             _LOGGER.debug("%s: Bluetooth discovery dropped: %s", discovery_info.address, claim)
             return self.async_abort(reason=claim)
-        if advert_says_wifi(discovery_info.manufacturer_data):
-            _LOGGER.debug("%s: Bluetooth discovery dropped: a Wi-Fi build, set up over the LAN", discovery_info.address)
-            return self.async_abort(reason=USE_WIFI)
         self._info = discovery_info
         self.context["title_placeholders"] = {"name": discovery_info.name}
         _LOGGER.info("%s: discovered '%s' — starting setup", discovery_info.address, discovery_info.name)
@@ -174,6 +209,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         host = f"{discovery_info.host}:{discovery_info.port or WIFI_HTTP_PORT}"
         await self.async_set_unique_id(device_id)
         self._abort_if_unique_id_configured(updates={CONF_HOST: host})  # follow a new DHCP lease
+        self._take_over_bluetooth_flows(device_id)
         if claim := self._claim(device_id):
             _LOGGER.debug("%s: LAN discovery dropped: %s", device_id, claim)
             return self.async_abort(reason=claim)
@@ -188,25 +224,97 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         """Confirm, then read the strip's info: its outlet count and LAN security."""
         assert self._wifi_host is not None and self.unique_id is not None
         errors: dict[str, str] = {}
-        if user_input is not None:
-            try:
-                info = await async_read_info(async_get_clientsession(self.hass), self._wifi_host)
-            except (aiohttp.ClientError, TimeoutError, WifiError) as err:
-                _LOGGER.warning("%s: info read failed: %r", self.unique_id, err)
-                errors["base"] = CANNOT_REACH
-            else:
-                self._wifi_port_count = info.port_count
-                self._wifi_name = info.name
-                if info.security == WIFI_SECURITY_OPEN:
-                    return self._create_wifi_entry("")
-                if info.security == WIFI_SECURITY_HMAC:
-                    return await self.async_step_wifi_key()
-                return self.async_abort(reason=UNSUPPORTED_SECURITY)
+        if user_input is not None and (result := await self._add_lan(errors)) is not None:
+            return result
         return self.async_show_form(
             step_id="zeroconf_confirm",
             data_schema=vol.Schema({}),
             errors=errors,
             description_placeholders={"name": _label(self.unique_id, self._wifi_name)},
+        )
+
+    async def _add_lan(self, errors: dict[str, str]) -> ConfigFlowResult | None:
+        """Read the strip's info — its outlet count and LAN security — and add it. None (errors set) to retry."""
+        assert self._wifi_host is not None
+        try:
+            info = await async_read_info(async_get_clientsession(self.hass), self._wifi_host)
+        except (aiohttp.ClientError, TimeoutError, WifiError) as err:
+            _LOGGER.warning("%s: info read failed: %r", self.unique_id, err)
+            errors["base"] = CANNOT_REACH
+            return None
+        self._wifi_port_count = info.port_count
+        self._wifi_name = info.name
+        if info.security == WIFI_SECURITY_OPEN:
+            return self._create_wifi_entry("")
+        if info.security == WIFI_SECURITY_HMAC:
+            if self._lan_key:  # the BLE key keys the LAN too: one secret table serves both radios
+                return self._create_wifi_entry(self._lan_key)
+            return await self.async_step_wifi_key()
+        return self.async_abort(reason=UNSUPPORTED_SECURITY)
+
+    async def async_step_wifi_network(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """A Wi-Fi build found over Bluetooth, paired or enrolled: hand it a network over BLE, then add it
+        over the LAN. One already on a network skips straight to the LAN."""
+        assert self._info is not None
+        device = self._device()
+        if device is None:
+            return self.async_abort(reason=CANNOT_CONNECT)
+        errors: dict[str, str] = {}
+        if user_input is None:
+            link = await self._read_wifi(device)
+            if link is not None and link.state == WIFI_CONNECTED and link.ip:
+                _LOGGER.info("%s: already on Wi-Fi at %s", self._info.address, link.ip)
+                return await self._add_joined(link.ip)
+        else:
+            try:
+                link = await device.async_join_wifi(user_input[CONF_SSID], user_input.get(CONF_PASSWORD, ""))
+            except ValueError as err:
+                _LOGGER.warning("%s: Wi-Fi network refused: %s", self._info.address, err)
+                errors["base"] = INVALID_NETWORK
+            except Exception as err:  # noqa: BLE001 — out of range / busy adapter / refused write
+                _LOGGER.warning("%s: Wi-Fi join failed: %r", self._info.address, err)
+                errors["base"] = CANNOT_CONNECT
+            else:
+                if link.state == WIFI_CONNECTED and link.ip:
+                    return await self._add_joined(link.ip)
+                errors["base"] = link.error or (JOIN_TIMEOUT if link.state == WIFI_JOINING else JOIN_FAILED)
+        return self.async_show_form(
+            step_id=WIFI_NETWORK_STEP,
+            data_schema=self.add_suggested_values_to_schema(
+                WIFI_NETWORK_SCHEMA, {CONF_SSID: (user_input or {}).get(CONF_SSID)}
+            ),
+            errors=errors,
+            description_placeholders={"name": self._info.name},
+        )
+
+    async def _read_wifi(self, device: StripDevice) -> WifiLink | None:
+        """The strip's Wi-Fi state, or None when it can't be read (the form then asks for a network)."""
+        try:
+            return await device.async_read_wifi()
+        except Exception as err:  # noqa: BLE001 — out of range / busy adapter
+            _LOGGER.warning("%s: Wi-Fi read failed: %r", device.address, err)
+            return None
+
+    async def _add_joined(self, ip: str) -> ConfigFlowResult:
+        """Joined: from here on it's a LAN strip, keyed by its device id at its new address."""
+        assert self._info is not None
+        device_id = device_id_for_address(self._info.address)
+        if device_id is None:
+            return self.async_abort(reason=NO_DEVICE_ID)
+        if self._strip is not None:
+            await self._strip.async_shutdown()  # Bluetooth's part is done
+        self._wifi_host = f"{ip}:{WIFI_HTTP_PORT}"
+        await self.async_set_unique_id(device_id, raise_on_progress=False)
+        self._abort_if_unique_id_configured(updates={CONF_HOST: self._wifi_host})
+        _LOGGER.info("%s: on Wi-Fi as %s at %s — adding it over the LAN", self._info.address, device_id, ip)
+        errors: dict[str, str] = {}
+        if (result := await self._add_lan(errors)) is not None:
+            return result
+        return self.async_show_form(
+            step_id="zeroconf_confirm",
+            data_schema=vol.Schema({}),
+            errors=errors,
+            description_placeholders={"name": _label(device_id, self._wifi_name)},
         )
 
     async def async_step_wifi_key(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -285,7 +393,6 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
             if (
                 info.address not in current
                 and info.name.startswith(NAME_PREFIX)
-                and not advert_says_wifi(info.manufacturer_data)
                 and not self._claim(device_id_for_address(info.address))
             ):
                 self._discovered[info.address] = info
@@ -307,7 +414,7 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
             if await is_bonded(address):
                 if (info := await self._read_info()) is not None:
                     _LOGGER.info("%s: already bonded, skipping pairing", address)
-                    return self._entry(info, "")
+                    return await self._entry(info, "")
                 _LOGGER.info("%s: the host's bond doesn't open the strip (reset since?) — pairing afresh", address)
                 await remove_bond(address)
             return await self.async_step_confirm()  # bond now (HA registers a JW agent)
@@ -497,10 +604,16 @@ class ArtAcStripConfigFlow(ConfigFlow, domain=DOMAIN):
         info = await self._read_info()  # any bonding is done by now, so the info read is authorised
         if info is None:
             return self.async_abort(reason=CANNOT_READ_INFO)  # never guess the outlet count
-        return self._entry(info, key)
+        return await self._entry(info, key)
 
-    def _entry(self, info: StripInfo, key: str) -> ConfigFlowResult:
+    async def _entry(self, info: StripInfo, key: str) -> ConfigFlowResult:
+        """Paired or enrolled: add a BLE strip, or move a Wi-Fi build on to its network."""
         assert self._info is not None
+        if advert_says_wifi(self._info.manufacturer_data):
+            self._lan_key = key
+            if key and (device := self._device()) is not None:
+                await device.async_set_secret(bytes.fromhex(key))  # its join write is signed
+            return await self.async_step_wifi_network()
         return self.async_create_entry(
             title=info.name or self._info.name,
             data={

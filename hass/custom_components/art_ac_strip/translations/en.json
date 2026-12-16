@@ -43,6 +43,14 @@
         "data": {
           "key": "Key (hex, optional)"
         }
+      },
+      "wifi_network": {
+        "title": "Wi-Fi for {name}",
+        "description": "This strip has Wi-Fi: Home Assistant hands it your network over Bluetooth, then controls it over the network. Pick the network Home Assistant is on (2.4 GHz). Joining takes up to a minute.",
+        "data": {
+          "ssid": "Network name",
+          "password": "Password (blank for an open network)"
+        }
       }
     },
     "error": {
@@ -52,7 +60,13 @@
       "cannot_connect": "Couldn't connect. Submit to retry; if it persists, try another adapter or an ESPHome proxy.",
       "bond_failed": "Couldn't bond. Make sure the LED is breathing (hold the button ~2 s) and you're on a single local adapter, then submit again.",
       "cannot_reach": "Couldn't reach the strip on the network. Submit to retry.",
-      "window_closed": "The strip isn't accepting a new key. Hold its button until the LED breathes (~2 s), then submit while it breathes."
+      "window_closed": "The strip isn't accepting a new key. Hold its button until the LED breathes (~2 s), then submit while it breathes.",
+      "auth_failed": "Wrong password: the network refused the strip. Check it and submit again.",
+      "ssid_not_found": "The strip can't see that network. Check the name, and that it's 2.4 GHz and in range.",
+      "join_failed": "The strip couldn't join the network. Submit to try again.",
+      "storage_failed": "The strip joined but couldn't save the network. Submit to try again.",
+      "join_timeout": "The strip is still joining after a minute. Submit to check again or try another network.",
+      "invalid_network": "The network name must be 1–32 bytes, and a password 8–63 characters (or blank for an open network)."
     },
     "abort": {
       "already_configured": "This art-ac-strip is already configured.",
@@ -66,8 +80,8 @@
       "not_ipv4_address": "The strip announced no IPv4 address, and the integration reaches strips over IPv4 only.",
       "unsupported_security": "This strip uses a LAN security mode this integration doesn't support yet. Update the integration.",
       "cannot_reach": "Couldn't reach the strip on the network.",
-      "use_wifi": "This strip has Wi-Fi: Home Assistant adds it over the network. Join it to Wi-Fi (`art-ac-strip wifi`) and it's discovered there.",
-      "cannot_connect": "Couldn't connect to the strip over Bluetooth. Bring it closer and try again."
+      "cannot_connect": "Couldn't connect to the strip over Bluetooth. Bring it closer and try again.",
+      "no_device_id": "Couldn't tell this strip's network id from its Bluetooth address. Set it up from the network instead: it's discovered there once it's on your Wi-Fi."
     }
   }
 }

@@ -51,7 +51,10 @@ the spec, this page never repeats it.
 The suite adds, drives and removes strips through HA's API; these are the screens a person sees.
 
 - [ ] **Discovery** — a strip in range (Bluetooth) or on the network (Wi-Fi) surfaces under
-      *Settings → Devices*; a Wi-Fi strip shows once, over the LAN, never over Bluetooth
+      *Settings → Devices*, once, even when heard both ways
+- [ ] **Wi-Fi screen** — after pairing, a Wi-Fi strip asks for a network; the password is masked; a
+      wrong password → "Wrong password", a 5 GHz-only or unknown name → "can't see that network",
+      both with the name kept; a right one adds the strip with the LAN address
 - [ ] **hmac key screen** — blank enrolls a fresh key (button held); a pasted 64-hex key is stored as
       is; non-hex or wrong length re-prompts; window shut → "Couldn't enroll"; table full → says so
 - [ ] **Bond dialog** — hold the button, submit → paired in one step; LED dark → "Couldn't bond"

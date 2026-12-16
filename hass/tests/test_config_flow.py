@@ -8,19 +8,23 @@ import voluptuous as vol
 import voluptuous_serialize
 
 from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_USER
-from homeassistant.const import CONF_ADDRESS
+from homeassistant.const import CONF_ADDRESS, CONF_HOST
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import config_validation as cv
 
 from custom_components.art_ac_strip import config_flow
 from custom_components.art_ac_strip.const import (
+    CONF_DEVICE_ID,
     CONF_KEY,
     CONF_PORT_COUNT,
     DOMAIN,
 )
+from custom_components.art_ac_strip.protocol import WifiLink
 from custom_components.art_ac_strip.strip import StripInfo
+from custom_components.art_ac_strip.wifi_device import WifiInfo
 from tests.helpers import ADDRESS, NAME, service_info
+from tests.test_wifi_setup import discover
 
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
@@ -280,20 +284,185 @@ async def test_hmac_advert_skips_the_gatt_probe(hass: HomeAssistant, enable_blue
     probe.assert_not_awaited()
 
 
-async def test_wifi_build_is_left_to_its_wifi_discovery(hass: HomeAssistant, enable_bluetooth) -> None:
-    result = await hass.config_entries.flow.async_init(
+LAN_HOST = "192.168.1.208:80"
+DEVICE_ID = "art-ac-strip-f4e5a2"
+JOINED = WifiLink("station", "connected", None, "192.168.1.208")
+UNJOINED = WifiLink("none", "idle", None, None)
+NETWORK = {"ssid": "home", "password": "hunter22"}
+
+
+@pytest.fixture
+def _no_lan_setup():
+    """A LAN entry's setup would open a socket: the flow is under test here, not the entry."""
+    with patch("custom_components.art_ac_strip.async_setup_entry", AsyncMock(return_value=True)):
+        yield
+
+
+def _returns(value: WifiLink | Exception) -> AsyncMock:
+    return AsyncMock(side_effect=value) if isinstance(value, Exception) else AsyncMock(return_value=value)
+
+
+def _lan_info(security: str = "open"):
+    return patch.object(
+        config_flow, "async_read_info", AsyncMock(return_value=WifiInfo(port_count=6, name=None, security=security))
+    )
+
+
+async def _wifi_network_form(hass, *, mode: str = "open", read: WifiLink | Exception = UNJOINED, key: str = ""):
+    """Discover a Wi-Fi build over Bluetooth and get through pairing to the "Wi-Fi network" form."""
+    with (
+        _ble(),
+        _mode(mode),
+        patch("custom_components.art_ac_strip.config_flow.is_bonded", AsyncMock(return_value=mode == "bonding")),
+        patch.object(config_flow.StripDevice, "async_read_wifi", _returns(read)),
+        patch.object(config_flow.StripDevice, "async_enroll", AsyncMock()),
+    ):
+        init = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info(wifi=True, bonding=mode == "bonding")
+        )
+        result = await hass.config_entries.flow.async_configure(init["flow_id"], {})
+        if mode == "hmac":
+            assert result["step_id"] == "key"
+            result = await hass.config_entries.flow.async_configure(init["flow_id"], {CONF_KEY: key})
+    return result
+
+
+async def _join(hass, flow_id: str, link: WifiLink | Exception, *, security: str = "open"):
+    with (
+        _ble(),
+        _lan_info(security),
+        patch.object(config_flow.StripDevice, "async_join_wifi", _returns(link)),
+        patch.object(config_flow.StripDevice, "async_shutdown", AsyncMock()),
+    ):
+        return await hass.config_entries.flow.async_configure(flow_id, NETWORK)
+
+
+async def test_wifi_build_asks_for_a_network_after_pairing(hass: HomeAssistant, enable_bluetooth) -> None:
+    result = await _wifi_network_form(hass, mode="bonding")
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "wifi_network"
+    assert result["description_placeholders"] == {"name": NAME}
+
+
+async def test_wifi_build_joins_then_is_added_over_the_lan(
+    hass: HomeAssistant, enable_bluetooth, _no_lan_setup
+) -> None:
+    form = await _wifi_network_form(hass)
+    result = await _join(hass, form["flow_id"], JOINED)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].unique_id == DEVICE_ID
+    assert result["data"] == {CONF_HOST: LAN_HOST, CONF_DEVICE_ID: DEVICE_ID, CONF_PORT_COUNT: 6, CONF_KEY: ""}
+
+
+async def test_wifi_build_already_on_a_network_skips_the_form(
+    hass: HomeAssistant, enable_bluetooth, _no_lan_setup
+) -> None:
+    with _lan_info(), patch.object(config_flow.StripDevice, "async_shutdown", AsyncMock()):
+        result = await _wifi_network_form(hass, read=JOINED)
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_HOST] == LAN_HOST
+
+
+async def test_wifi_build_unreadable_state_still_asks(hass: HomeAssistant, enable_bluetooth) -> None:
+    result = await _wifi_network_form(hass, read=TimeoutError())
+    assert result["step_id"] == "wifi_network"
+
+
+@pytest.mark.parametrize(
+    ("link", "error"),
+    [
+        (WifiLink("none", "idle", "auth_failed", None), "auth_failed"),
+        (WifiLink("none", "idle", "ssid_not_found", None), "ssid_not_found"),
+        (WifiLink("station", "joining", None, None), "join_timeout"),
+        (WifiLink("station", "retrying", None, None), "join_failed"),
+        (ValueError("password must be 8..63 bytes"), "invalid_network"),
+        (TimeoutError(), "cannot_connect"),
+    ],
+)
+async def test_wifi_join_failure_asks_again(
+    hass: HomeAssistant, enable_bluetooth, link: WifiLink | Exception, error: str
+) -> None:
+    form = await _wifi_network_form(hass)
+    result = await _join(hass, form["flow_id"], link)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "wifi_network"
+    assert result["errors"] == {"base": error}
+
+
+async def test_hmac_wifi_build_signs_the_join_and_reuses_its_key_on_the_lan(
+    hass: HomeAssistant, enable_bluetooth, _no_lan_setup
+) -> None:
+    key = "ab" * 32
+    with patch.object(config_flow.StripDevice, "async_set_secret", AsyncMock()) as set_secret:
+        form = await _wifi_network_form(hass, mode="hmac", key=key)
+    set_secret.assert_awaited_once_with(bytes.fromhex(key))
+    result = await _join(hass, form["flow_id"], JOINED, security="hmac")
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["data"][CONF_KEY] == key  # one secret table serves both radios: no second enroll
+
+
+async def test_bonded_wifi_build_with_hmac_lan_enrolls_a_lan_key(hass: HomeAssistant, enable_bluetooth) -> None:
+    form = await _wifi_network_form(hass, mode="bonding")
+    result = await _join(hass, form["flow_id"], JOINED, security="hmac")
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "wifi_key"
+
+
+async def test_lan_unreachable_after_join_offers_a_retry(hass: HomeAssistant, enable_bluetooth, _no_lan_setup) -> None:
+    form = await _wifi_network_form(hass)
+    with (
+        _ble(),
+        patch.object(config_flow, "async_read_info", AsyncMock(side_effect=TimeoutError)),
+        patch.object(config_flow.StripDevice, "async_join_wifi", AsyncMock(return_value=JOINED)),
+        patch.object(config_flow.StripDevice, "async_shutdown", AsyncMock()),
+    ):
+        result = await hass.config_entries.flow.async_configure(form["flow_id"], NETWORK)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "zeroconf_confirm"
+    assert result["errors"] == {"base": "cannot_reach"}
+    with _lan_info():
+        result = await hass.config_entries.flow.async_configure(form["flow_id"], {})
+    assert result["type"] is FlowResultType.CREATE_ENTRY and result["data"][CONF_HOST] == LAN_HOST
+
+
+async def test_wifi_build_without_a_mac_address_aborts(hass: HomeAssistant, enable_bluetooth) -> None:
+    flow = config_flow.ArtAcStripConfigFlow()
+    flow.hass = hass
+    flow._info = service_info(address="5A1E6E2A-0000-4000-8000-00000000F4E5", wifi=True)
+    result = await flow._add_joined("192.168.1.208")
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "no_device_id"
+
+
+async def test_wifi_network_step_without_the_device_aborts(hass: HomeAssistant, enable_bluetooth) -> None:
+    flow = config_flow.ArtAcStripConfigFlow()
+    flow.hass = hass
+    flow._info = service_info(wifi=True)
+    with _ble(present=False):
+        result = await flow.async_step_wifi_network()
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "cannot_connect"
+
+
+async def test_lan_announcement_takes_over_an_untouched_bluetooth_card(hass: HomeAssistant, enable_bluetooth) -> None:
+    card = await hass.config_entries.flow.async_init(
         DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info(wifi=True)
     )
-    assert result["type"] is FlowResultType.ABORT and result["reason"] == "use_wifi"
+    result = await discover(hass)
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "zeroconf_confirm"
+    assert card["flow_id"] not in {f["flow_id"] for f in hass.config_entries.flow.async_progress()}
 
 
-async def test_user_flow_lists_no_wifi_build(hass: HomeAssistant, enable_bluetooth) -> None:
+async def test_lan_announcement_leaves_a_bluetooth_setup_handing_over_wifi(
+    hass: HomeAssistant, enable_bluetooth
+) -> None:
+    form = await _wifi_network_form(hass)
+    result = await discover(hass)  # the strip joined mid-step and announced itself
+    assert result["type"] is FlowResultType.ABORT and result["reason"] == "already_in_progress"
+    assert form["flow_id"] in {f["flow_id"] for f in hass.config_entries.flow.async_progress()}
+
+
+async def test_user_flow_lists_a_wifi_build(hass: HomeAssistant, enable_bluetooth) -> None:
     with patch(
         "custom_components.art_ac_strip.config_flow.bluetooth.async_discovered_service_info",
         return_value=[service_info(wifi=True)],
     ):
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    assert result["type"] is FlowResultType.ABORT and result["reason"] == "no_devices_found"
+    assert result["type"] is FlowResultType.FORM and result["step_id"] == "user"
 
 
 async def test_unbonded_build_clears_a_stale_host_bond(hass: HomeAssistant, enable_bluetooth) -> None:

@@ -321,15 +321,6 @@ async def test_strip_mid_setup_over_wifi_is_not_offered_on_ble(hass: HomeAssista
     assert result["type"] is FlowResultType.ABORT and result["reason"] == "already_in_progress"
 
 
-async def test_strip_mid_setup_on_ble_is_not_offered_over_wifi(hass: HomeAssistant, mock_ble) -> None:
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": SOURCE_BLUETOOTH}, data=service_info()
-    )
-    assert result["type"] is FlowResultType.FORM
-    result = await discover(hass)
-    assert result["type"] is FlowResultType.ABORT and result["reason"] == "already_in_progress"
-
-
 async def test_ignored_ble_strip_can_be_set_up_over_wifi(hass: HomeAssistant) -> None:
     MockConfigEntry(domain=DOMAIN, unique_id=ADDRESS, source=SOURCE_IGNORE, data={}).add_to_hass(hass)
     result = await discover(hass)

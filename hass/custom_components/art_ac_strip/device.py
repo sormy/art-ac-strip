@@ -36,6 +36,7 @@ from .const import (
     CHR_NAME,
     CHR_POLICY,
     CHR_PORTS,
+    CHR_WIFI,
     CONNECT_TIMEOUT,
     COUNTER_LEN,
     DISCONNECT_DELAY,
@@ -44,9 +45,12 @@ from .const import (
     OP_PORT_ON,
     OP_TIMEOUT,
     READ_TIMEOUT,
+    WIFI_JOIN_POLL,
+    WIFI_JOIN_TIMEOUT,
+    WIFI_JOINING,
 )
 from .pairing_agent import is_bonded, just_works_agent, remove_bond
-from .protocol import decode_policy, decode_status, encode_policy
+from .protocol import WifiLink, decode_policy, decode_status, decode_wifi_link, encode_policy, encode_wifi_join
 from .strip import PowerOnPolicy, Strip, StripInfo
 
 _LOGGER = logging.getLogger(__name__)
@@ -355,6 +359,37 @@ class StripDevice(Strip):
         """
         _LOGGER.debug("%s: enrolling secret (button window must be open)", self.address)
         await self._execute(lambda c: c.write_gatt_char(CHR_ENROLL, secret, response=True))
+
+    async def async_set_secret(self, secret: bytes) -> None:
+        """Sign with this open+hmac-cmd key from now on. Drops the link: signing starts on the next connect."""
+        self._secret = secret
+        await self._async_disconnect()
+
+    async def async_read_wifi(self) -> WifiLink:
+        """How the strip's Wi-Fi stands: mode, state, the last join error, and its address."""
+        read: list[WifiLink] = []
+
+        async def read_wifi(client: BleakClientWithServiceCache) -> None:
+            read.append(decode_wifi_link(bytes(await client.read_gatt_char(CHR_WIFI))))
+
+        await self._execute(read_wifi, op_timeout=READ_TIMEOUT)
+        return read[-1]
+
+    async def async_join_wifi(self, ssid: str, psk: str) -> WifiLink:
+        """Hand the strip a network over BLE, then wait for the join to settle: a lease, the reason it
+        failed, or — after WIFI_JOIN_TIMEOUT — the last reading. Bad lengths raise before anything is sent.
+        """
+        payload = encode_wifi_join(ssid, psk)
+        _LOGGER.info("%s: joining Wi-Fi network %r", self.address, ssid)
+        await self._execute(lambda c: c.write_gatt_char(CHR_WIFI, self._signed(payload), response=True))
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + WIFI_JOIN_TIMEOUT
+        link = await self.async_read_wifi()
+        while link.state == WIFI_JOINING and loop.time() < deadline:
+            await asyncio.sleep(WIFI_JOIN_POLL)
+            link = await self.async_read_wifi()
+        _LOGGER.info("%s: Wi-Fi %s, error %s, address %s", self.address, link.state, link.error, link.ip)
+        return link
 
     def _on_policy_notify(self, _sender: object, data: bytearray) -> None:
         """CHR_POLICY change notify (while the connection is held)."""

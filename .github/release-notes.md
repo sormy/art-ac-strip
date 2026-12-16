@@ -81,25 +81,28 @@ solid once something connects.
 
 ### ☐ 6. Connect it
 
-**Home Assistant, Wi-Fi strip** (the "most people" file):
+**Home Assistant** (the "most people" file) — it needs Bluetooth: a built-in adapter, a USB dongle,
+or an ESPHome proxy within range of the strip.
 
-1. Install the CLI once: `uv tool install "git+https://github.com/${REPO}#subdirectory=cli"`
-2. Hold the strip's button **~2 s**, until the LED breathes (not 10 s — that's a factory reset).
-3. Run `art-ac-strip scan`, then `art-ac-strip -a <address> wifi station "<your Wi-Fi name>"`. It asks
-   for the Wi-Fi password, your computer asks to pair — accept — and it prints the strip's address
-   once it's on your network.
-4. In Home Assistant, install the integration through HACS:
+1. Install the integration through HACS:
    [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=sormy&repository=art-ac-strip-hass&category=integration)
    — or **HACS → ⋮ → Custom repositories**, add `https://github.com/sormy/art-ac-strip-hass` as an
    _Integration_, then **Download** — and restart Home Assistant.
-5. **Settings → Devices & services** shows the strip as discovered: **Add**. You get a switch per
-   outlet and a power-on policy (off, on, last state) per outlet.
+2. **Settings → Devices & services** shows the strip as discovered: **Add**.
+3. When it asks, hold the strip's button **~2 s**, until the LED breathes (not 10 s — that's a factory
+   reset), and **Submit**. An `hmac` strip asks for a key: leave it blank to enroll a new one.
+4. A Wi-Fi strip then asks for your Wi-Fi name and password. It joins, and Home Assistant runs it over
+   your network from then on.
 
-**Home Assistant, Bluetooth-only strip:** skip 1–3. Home Assistant finds the strip over its own
-Bluetooth; when it asks, hold the button ~2 s and **Submit**. An `hmac` strip asks for a key: hold the
-button and submit the field blank to enroll a new one.
+You get a switch per outlet and a power-on policy (off, on, last state) per outlet.
 
-**No Home Assistant:** steps 1–2, then `art-ac-strip ui` gives you arrow-key control.
+**Home Assistant without Bluetooth:** join the strip to Wi-Fi with the CLI (below):
+`art-ac-strip -a <address> wifi station "<your Wi-Fi name>"`. Home Assistant then finds it on your
+network.
+
+**No Home Assistant:** install the CLI with
+`uv tool install "git+https://github.com/${REPO}#subdirectory=cli"`, hold the button ~2 s, and
+`art-ac-strip ui` gives you arrow-key control (`art-ac-strip scan` lists strips in range).
 
 ## Living with it
 
@@ -153,8 +156,6 @@ the same `<name>` over the air ([Updating](#updating)).
 
 ## When it doesn't work
 
-- **Home Assistant doesn't find a Wi-Fi strip** — it reaches Wi-Fi strips over the network only, so
-  join it first (step 6.3); HA and the strip must be on the same network.
 - **Home Assistant doesn't find a Bluetooth strip** — the HA host needs Bluetooth (or an ESPHome
   proxy) within a few metres.
 - **"Couldn't bond" or a new phone can't connect** — hold the button ~2 s first; a bonded strip only

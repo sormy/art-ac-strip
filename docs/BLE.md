@@ -245,7 +245,7 @@ encrypted characteristic before the bond completes (that combination hangs `Read
 table, whose discovery can come back cut short. Firmware from before bit 2 leaves it clear: a `counter`
 characteristic still means hmac. Bit 1 is set while the pairing window is open, so a client picks out
 the strip whose button was just held. Bit 3 marks a Wi-Fi build: a hub on the network (Home Assistant)
-reaches it over the LAN, never over Bluetooth — join it to Wi-Fi first (`art-ac-strip wifi`). The
+joins it to Wi-Fi over [`wifi`](#wifi), then runs it over the LAN, never over Bluetooth. The
 remaining bits are reserved. The status byte appears only with `CONFIG_APP_ADV_STATUS_BYTE` — on by default because it delivers outlet-change
 notifications passively, with no persistent connection. It's a convenience/privacy trade the operator
 owns: turn it off and outlet state stays off the air, read only over a connection. (Above 8 outlets the

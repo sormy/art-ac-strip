@@ -2,7 +2,14 @@
 
 import pytest
 
-from custom_components.art_ac_strip.protocol import decode_policy, decode_status, encode_policy
+from custom_components.art_ac_strip.protocol import (
+    WifiLink,
+    decode_policy,
+    decode_status,
+    decode_wifi_link,
+    encode_policy,
+    encode_wifi_join,
+)
 from custom_components.art_ac_strip.strip import PowerOnPolicy
 
 # system=LAST(2); ports 0..5 = ON,OFF,INHERIT,LAST,ON,INHERIT
@@ -57,3 +64,42 @@ def test_encode_policy_sizes_to_port_count(port_count: int, length: int) -> None
 def test_encode_policy_rejects_what_it_cannot_pack(system: int, per_port: list[int]) -> None:
     with pytest.raises(ValueError, match="policy"):
         encode_policy(PowerOnPolicy(system=system, per_port=per_port), 6)
+
+
+@pytest.mark.parametrize(
+    ("ssid", "psk", "wire"),
+    [
+        ("home", "hunter22", bytes([4]) + b"home" + b"hunter22"),
+        ("cafe", "", bytes([4]) + b"cafe"),  # open network: no password bytes
+        ("x" * 32, "p" * 63, bytes([32]) + b"x" * 32 + b"p" * 63),  # both at their limits
+    ],
+)
+def test_encode_wifi_join(ssid: str, psk: str, wire: bytes) -> None:
+    assert encode_wifi_join(ssid, psk) == wire
+
+
+@pytest.mark.parametrize(
+    ("ssid", "psk"),
+    [("", "hunter22"), ("x" * 33, ""), ("home", "short"), ("home", "p" * 64)],
+)
+def test_encode_wifi_join_rejects_bad_lengths(ssid: str, psk: str) -> None:
+    with pytest.raises(ValueError):
+        encode_wifi_join(ssid, psk)
+
+
+@pytest.mark.parametrize(
+    ("data", "link"),
+    [
+        (bytes([1, 2, 0, 192, 168, 1, 208]), WifiLink("station", "connected", None, "192.168.1.208")),
+        (bytes([1, 1, 0, 0, 0, 0, 0]), WifiLink("station", "joining", None, None)),
+        (bytes([0, 0, 1, 0, 0, 0, 0, 9]), WifiLink("none", "idle", "auth_failed", None)),  # trailing byte ignored
+    ],
+)
+def test_decode_wifi_link(data: bytes, link: WifiLink) -> None:
+    assert decode_wifi_link(data) == link
+
+
+@pytest.mark.parametrize("data", [bytes(6), bytes([3, 0, 0, 0, 0, 0, 0]), bytes([0, 5, 0, 0, 0, 0, 0])])
+def test_decode_wifi_link_rejects_short_or_unknown(data: bytes) -> None:
+    with pytest.raises(ValueError):
+        decode_wifi_link(data)

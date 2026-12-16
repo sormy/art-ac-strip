@@ -89,7 +89,7 @@ which keeps the saved network (a USB flash leaves NVS alone). Pytest then runs w
 | `bonded`, `hmac`, `open` | mode-specific: pairing, signing, the open contract                                            |
 | `wifi`                   | the REST API, Wi-Fi over BLE, both radios on one state, a failed join, an update              |
 | `cli`                    | the shipped `art-ac-strip` command, over BLE and the LAN                                      |
-| `hass`                   | HA adds the strip (Wi-Fi over mDNS, BLE-only over its adapter), switches, follows, removes it |
+| `hass`                   | HA adds the strip over mDNS or its adapter, joining a Wi-Fi build; switches, follows, removes |
 | `destructive`            | factory resets and forgets; ordered last                                                      |
 
 ## Reading results
