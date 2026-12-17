@@ -8,22 +8,20 @@ import contextlib
 import getpass
 import os
 import sys
+from collections.abc import AsyncGenerator
 
 import aiohttp
 
 from . import ble_client, finder, keystore, protocol as proto, tui, wifi_client
 from .protocol import PortPowerOnPolicy
-from .strip import Strip, set_port_policy, set_system_policy
+from .strip import WIFI_JOIN_TIMEOUT_S, Strip, join_and_wait, set_port_policy, set_system_policy
 
 # Commands that only read (status is the default) — they don't need the open+hmac-cmd handshake.
 _READONLY = frozenset({"status", "version", "hold", "logs"})
 _BLE_ONLY = frozenset({"hold"})
 _PREFERS_BLE = frozenset({"hold", "enroll"})  # enroll: the BLE secret, which signs the LAN too
-_SWITCH = -1  # a run that ended asking for another strip; never an exit code
 _WIFI_FORGET = "forget"
 _BLE_WIFI_CMDS = frozenset({"status", "station"})
-_WIFI_JOIN_TIMEOUT_SEC = 45.0  # a scan, the handshake, and DHCP, with room for a slow router
-_WIFI_POLL_SEC = 1.0
 _TABLE_FULL_HINT = "factory-reset the strip (hold the button 10 s) to clear the keys, or pass --key"
 _WIFI_ERROR_HINTS = {
     wifi_client.WINDOW_CLOSED: "hold the button until the LED breathes, then retry",
@@ -74,7 +72,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
 
     sub.add_parser("scan", help="list strips over BLE and on the LAN (no connect)")
     sub.add_parser("status", help="show outlet states + power-on policies (default command)")
-    sub.add_parser("ui", help="interactive arrow-key control (live)")
+    sub.add_parser("ui", help="full-screen app: every strip in range, outlets live")
     for name, helptext in (("on", "turn an outlet on"), ("off", "turn an outlet off"), ("toggle", "flip an outlet")):
         sp = sub.add_parser(name, help=helptext)
         sp.add_argument("port", type=int, help="outlet index (0-based)")
@@ -199,14 +197,11 @@ async def _dispatch(args: argparse.Namespace) -> int:
     if cmd == "ota" and not os.path.isfile(args.file):
         print(f"error: no such file: {args.file}", file=sys.stderr)
         return 1
+    if cmd == "ui":
+        return await _ui(args)
     if not (args.host or args.address) and not await _aim(cmd, args, force=args.pick):
         return 2
-    rc = await _run(cmd, args)
-    while rc == _SWITCH:
-        if not await _aim(cmd, args, force=True):
-            return 2
-        rc = await _run(cmd, args)
-    return rc
+    return await _run(cmd, args)
 
 
 async def _aim(cmd: str, args: argparse.Namespace, *, force: bool) -> bool:
@@ -224,19 +219,64 @@ async def _aim(cmd: str, args: argparse.Namespace, *, force: bool) -> bool:
 
 
 async def _reachable_last() -> finder.Target | None:
-    """The last pick, if it still answers where it was; over BLE the connect does its own finding."""
     last = finder.load_last()
-    if last is None or last.host is None:
-        return last
+    if last is None:
+        return None
+    route = await _route(last)
+    if route is None:
+        print(f"{label(last.id, last.name)} isn't at {last.host} any more; scanning", file=sys.stderr)
+    return route
+
+
+async def _route(target: finder.Target) -> finder.Target | None:
+    """The target as it can be reached now: as is if it answers on the LAN, else over BLE alone; None
+    when neither. Over BLE the connect does its own finding."""
+    if target.host is None:
+        return target
     try:
-        if (await wifi_client.get_info(last.host)).id == last.id:
-            return last
+        if (await wifi_client.get_info(target.host)).id == target.id:
+            return target
     except (aiohttp.ClientError, TimeoutError, OSError, wifi_client.WifiError):
         pass
-    if last.address is not None:
-        return finder.Target(last.id, last.name, last.address, None)
-    print(f"{label(last.id, last.name)} isn't at {last.host} any more; scanning", file=sys.stderr)
-    return None
+    return None if target.address is None else finder.Target(target.id, target.name, target.address, None)
+
+
+def _connector(args: argparse.Namespace) -> tui.Connector:
+    @contextlib.asynccontextmanager
+    async def connect(target: finder.Target) -> AsyncGenerator[Strip]:
+        route = await _route(target)
+        if route is None:
+            raise ConnectionError(f"{target.id} isn't at {target.host} any more")
+        if route.host is not None:
+            async with wifi_client.connect(route.host) as lan:
+                if lan.info.security == wifi_client.SECURITY_HMAC:
+                    lan.use_secret(_resolve_secret(args, lan.info.id))
+                yield lan
+            return
+        assert route.address is not None  # a target has at least one way in
+        async with ble_client.connect(route.address, _resolve_secret(args, route.address), require_auth=True) as ble:
+            yield ble
+
+    return connect
+
+
+async def _ui(args: argparse.Namespace) -> int:
+    if not sys.stdin.isatty():
+        print("error: ui needs a terminal", file=sys.stderr)
+        return 2
+    initial = None if args.pick else finder.load_last()
+    if args.host:
+        try:
+            info = await wifi_client.get_info(args.host)
+        except (aiohttp.ClientError, TimeoutError, OSError, wifi_client.WifiError) as e:
+            print(f"error: {describe_error(e)}", file=sys.stderr)
+            return 1
+        initial = finder.Target(info.id, info.name, None, args.host)
+    elif args.address:
+        initial = finder.Target(args.address, None, args.address, None)  # its id shows once connected
+    app = tui.StripApp(initial, _connector(args), lambda: finder.discover(args.scan_timeout), finder.save_last)
+    await app.run_async()
+    return 0
 
 
 async def _run(cmd: str, args: argparse.Namespace) -> int:
@@ -262,10 +302,6 @@ async def _run(cmd: str, args: argparse.Namespace) -> int:
                 await _hold(strip)
             elif cmd == "logs":
                 await _logs(strip)
-            elif cmd == "ui":
-                await strip.ensure_controllable()  # refuse to enter the TUI if we can't control
-                if await tui.run(strip):
-                    return _SWITCH
             else:
                 await _apply(cmd, args, strip)
                 await _show_status(strip)
@@ -479,10 +515,6 @@ async def _over_wifi(cmd: str, args: argparse.Namespace) -> int:
                 await _print_name(strip)
             elif cmd == "logs":
                 await _wifi_logs(strip)
-            elif cmd == "ui":
-                await strip.ensure_controllable()
-                if await tui.run(strip):
-                    return _SWITCH
             else:
                 await _apply(cmd, args, strip)
                 await _show_status(strip)
@@ -537,17 +569,6 @@ async def _wifi_credentials(host: str, args: argparse.Namespace) -> tuple[str, w
     return info.id, None, secret
 
 
-async def _await_join(strip: ble_client.StripClient) -> proto.WifiLink:
-    """Poll until the join settles: a lease, or the reason it failed. The last reading on timeout."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + _WIFI_JOIN_TIMEOUT_SEC
-    link = await strip.read_wifi()
-    while link.state == proto.WIFI_JOINING and loop.time() < deadline:
-        await asyncio.sleep(_WIFI_POLL_SEC)
-        link = await strip.read_wifi()
-    return link
-
-
 async def _ble_wifi(address: str, args: argparse.Namespace) -> int:
     if args.wifi_cmd not in _BLE_WIFI_CMDS:
         print(f"error: `wifi {args.wifi_cmd}` runs over the LAN only — use -H", file=sys.stderr)
@@ -560,14 +581,13 @@ async def _ble_wifi(address: str, args: argparse.Namespace) -> int:
             if not station:
                 print(render_wifi_link(await strip.read_wifi()))
                 return 0
-            await strip.join_wifi(args.ssid, psk)
-            link = await _await_join(strip)
+            link = await join_and_wait(strip, args.ssid, psk)
     except Exception as e:  # noqa: BLE001 — bleak/value errors
         print(f"error: {describe_error(e)}", file=sys.stderr)
         return 1
     print(render_wifi_link(link))
     if link.state == proto.WIFI_JOINING:
-        print(f"still joining after {_WIFI_JOIN_TIMEOUT_SEC:.0f} s; `wifi status` tells how it ends", file=sys.stderr)
+        print(f"still joining after {WIFI_JOIN_TIMEOUT_S:.0f} s; `wifi status` tells how it ends", file=sys.stderr)
         return 1
     if link.state != proto.WIFI_CONNECTED:
         print("the join failed; the strip kept its old setting", file=sys.stderr)

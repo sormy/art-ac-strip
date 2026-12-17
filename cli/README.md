@@ -20,7 +20,7 @@ Working on the CLI itself? `cd cli && make sync`, then run it as `uv run art-ac-
 ```sh
 art-ac-strip scan                # list strips over BLE and the LAN, without connecting
 art-ac-strip status              # outlets and power-on policies (the default command)
-art-ac-strip ui                  # live arrow-key control
+art-ac-strip ui                  # full-screen app: every strip, live
 
 art-ac-strip on 2                # also: off 2, toggle 2, all-on, all-off
 art-ac-strip mask 0x05           # set every outlet from a bitmask
@@ -39,9 +39,9 @@ art-ac-strip -t 10 status                  # a longer scan
 ```
 
 Without `-a` or `-H`, the first run scans BLE and the LAN together, one entry per strip, and asks
-which when there are several. The pick is remembered (`~/.config/art-ac-strip/last.json`): later runs
-go straight to it, over Wi-Fi when it has it, else BLE; one that left the LAN falls back to BLE or a
-new scan. `hold` and `enroll` stay on BLE.
+which when there are several (`ui` lists them instead). The pick is remembered
+(`~/.config/art-ac-strip/last.json`): later runs go straight to it, over Wi-Fi when it has it, else
+BLE; one that left the LAN falls back to BLE or a new scan. `hold` and `enroll` stay on BLE.
 
 The same commands work through make: `make status`, `make ui`, `make logs HOST=<host>`
 (`ADDRESS=<address>` for a fixed BLE strip).
@@ -123,22 +123,28 @@ when the strip's contract version doesn't match the CLI's.
 
 ## Interactive mode
 
-`ui` is a live one-screen view:
+`ui` is a full-screen app: every strip in range on the left, the chosen one's outlets on the right.
 
 ```
-Grow lights (art-ac-strip-f4dc42)   2/6 on
- [0:off]  [1:off] >[2:ON ]<  [3:off]  [4:off]  [5:off]
-port 2 power-on: off   (system policy: off)
-←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  c strip  q quit
+╭─ strips ───────────────╮╭─ Grow lights (art-ac-strip-f4e5a2) ───────────────╮
+│ Grow lights            ││ outlet  state   power-on                          │
+│   wifi + ble           ││ 0       ● ON    inherit → on                      │
+│ art-ac-strip-fb79be    ││ 1       ○ off   last                              │
+│   ble                  ││ …                                                 │
+│                        ││ 5/6 on   system power-on: on                      │
+│                        ││ wifi: station, connected, 192.168.1.197           │
+│                        ││ live over wifi 192.168.1.197:80                   │
+╰──────────── 2 found ───╯╰───────────────────────────────────────────────────╯
+ q quit  r rescan  space toggle  a all on  o all off  p port policy  s system policy  w wifi
 ```
 
-- **←/→** (`h`/`l`) select, **↑/↓** (`k`/`j`) switch, **space** toggles, **a**/**o** all on/off,
-  **c** picks another strip, **q**/**Esc** quits.
-- **p** cycles the outlet's power-on policy (off → on → last → inherit); **s** cycles the system
-  policy (off → on → last).
-- It follows the strip live, so another client's switch shows up at once.
-
-Unix terminals only (the standard library's raw-terminal API, no extra dependency).
+- It opens the last strip you picked (or the one `-a`/`-H` names; `-p` opens none) and scans both
+  radios in the background. Pick another with **Enter** or a click; it's remembered. **r** scans again.
+- **Tab** moves between the list and the outlets. **↑/↓** select an outlet, **space** toggles, **a**/**o**
+  all on/off, **p** cycles its power-on policy (off → on → last → inherit), **s** the system policy
+  (off → on → last), **w** joins a Wi-Fi network (over either radio), **q** quits.
+- Over Wi-Fi where the strip has it, else BLE. It follows the strip live: another client's switch shows
+  up at once. A strip that drops or refuses says so in place; pick another.
 
 ## Tests
 

@@ -653,3 +653,16 @@ async def test_wifi_strip_signs_the_name(strip) -> None:
         await wifi.set_name(None)
     assert fake.counter == 9
     assert fake.name is None
+
+
+async def test_wifi_strip_reads_and_joins_signed(strip) -> None:
+    fake, host = strip
+    fake.secret, fake.counter = SECRET, 3
+    async with wifi_client.connect(host) as wifi:
+        assert await wifi.read_wifi() == proto.WifiLink("none", "joining", None, None)
+        with pytest.raises(wifi_client.WifiError, match="bad_signature"):
+            await wifi.join_wifi("home", "hunter22")
+        wifi.use_secret(SECRET)
+        await wifi.join_wifi("home", "hunter22")
+    assert fake.joins == [{"mode": "station", "ssid": "home", "psk": "hunter22"}]
+    assert fake.counter == 4

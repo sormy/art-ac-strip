@@ -5,7 +5,7 @@ import contextlib
 import aiohttp
 import pytest
 
-from art_ac_strip_cli import ble_client, cli, finder, protocol as proto, tui, wifi_client
+from art_ac_strip_cli import ble_client, cli, finder, protocol as proto, strip as strip_module, tui, wifi_client
 from art_ac_strip_cli.protocol import PortPowerOnPolicy
 
 
@@ -465,26 +465,6 @@ def test_hold_stops_on_read_error(strip) -> None:
 
     strip.read_version = boom
     assert cli.main(["-a", "AA", "hold"]) == 0
-
-
-def test_ui_command_dispatches(strip, monkeypatch) -> None:
-    seen = []
-
-    async def fake_run(s):
-        seen.append(s)
-
-    monkeypatch.setattr(tui, "run", fake_run)
-    assert cli.main(["-a", "AA", "ui"]) == 0
-    assert seen == [strip]
-
-
-def test_ui_refuses_to_start_when_not_authorized(strip, monkeypatch, capsys) -> None:
-    started = []
-    monkeypatch.setattr(tui, "run", lambda s: started.append(s))  # must never run
-    strip.controllable = False
-    assert cli.main(["-a", "AA", "ui"]) == 1
-    assert started == []
-    assert "control refused" in capsys.readouterr().err
 
 
 # ---- open+hmac-cmd: secret resolution + enroll ---------------------------------
@@ -953,19 +933,6 @@ def test_host_reports_strip_errors(monkeypatch, capsys, error, shown) -> None:
     assert shown in capsys.readouterr().err
 
 
-def test_host_ui_checks_control_first(fake_wifi, monkeypatch) -> None:
-    fake, _ = fake_wifi
-    ran: list[object] = []
-
-    async def run(strip) -> None:
-        ran.append(strip)
-
-    monkeypatch.setattr(tui, "run", run)
-    assert cli.main(["--host", "10.0.0.7", "ui"]) == 0
-    assert fake.calls == [("ensure_controllable", None)]
-    assert ran == [fake]
-
-
 def test_host_names_the_strip(fake_wifi, capsys) -> None:
     fake, _ = fake_wifi
     assert cli.main(["--host", "10.0.0.7", "name", "Grow lights"]) == 0
@@ -1005,8 +972,8 @@ def test_ble_wifi_status(strip, capsys) -> None:
     ],
 )
 def test_ble_wifi_station_waits_for_the_join(monkeypatch, strip, capsys, links, rc, out, err) -> None:
-    monkeypatch.setattr(cli, "_WIFI_POLL_SEC", 0)
-    monkeypatch.setattr(cli, "_WIFI_JOIN_TIMEOUT_SEC", 0.05)
+    monkeypatch.setattr(strip_module, "WIFI_POLL_S", 0)
+    monkeypatch.setattr(strip_module, "WIFI_JOIN_TIMEOUT_S", 0.05)
     monkeypatch.setattr(cli.getpass, "getpass", lambda prompt: "hunter22")
     strip.wifi_links = links
     assert cli.main(["-a", "AA", "wifi", "station", "home"]) == rc
@@ -1111,30 +1078,93 @@ def test_hold_stays_on_ble_for_a_strip_with_both(monkeypatch, strip, fake_wifi) 
     assert hosts == []
 
 
-def test_ui_switches_strips(monkeypatch, strip, fake_wifi) -> None:
-    fake, hosts = fake_wifi
-    patch_scan(
-        monkeypatch, [BOTH_BLE, ble_client.Found("art-ac-strip-x", "XX", None, False, "open", False)], [BOTH_LAN]
-    )
-    picks = iter(["0", "1"])
-    monkeypatch.setattr("builtins.input", lambda _: next(picks))
-    seen = []
+# ---- ui: the full-screen app, its first strip, and how it connects -----------
 
-    async def fake_run(s) -> bool:
-        seen.append(s)
-        return len(seen) == 1  # the first session asks for another strip
 
-    monkeypatch.setattr(tui, "run", fake_run)
+class RecordedApp:
+    """Stands in for tui.StripApp: keeps what the CLI handed it."""
+
+    made: list["RecordedApp"] = []
+
+    def __init__(self, initial, connect, discover, remember) -> None:
+        self.initial, self.connect, self.discover, self.remember = initial, connect, discover, remember
+        RecordedApp.made.append(self)
+
+    async def run_async(self) -> None:
+        pass
+
+
+@pytest.fixture
+def ui_app(monkeypatch) -> list[RecordedApp]:
+    RecordedApp.made = []
+    monkeypatch.setattr(tui, "StripApp", RecordedApp)
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: True)
+    return RecordedApp.made
+
+
+def test_ui_needs_a_terminal(monkeypatch, capsys) -> None:
+    monkeypatch.setattr(cli.sys.stdin, "isatty", lambda: False)
+    assert cli.main(["ui"]) == 2
+    assert "needs a terminal" in capsys.readouterr().err
+
+
+def test_ui_opens_the_last_pick_unless_told_otherwise(ui_app) -> None:
+    last = finder.Target(BOTH_ID, None, "AA", "10.0.0.7:80")
+    finder.save_last(last)
     assert cli.main(["ui"]) == 0
-    assert seen == [fake, strip]
+    assert cli.main(["--pick", "ui"]) == 0
+    assert [app.initial for app in ui_app] == [last, None]
+    assert ui_app[0].remember is finder.save_last
+
+
+def test_ui_with_flags_opens_that_strip(ui_app, monkeypatch) -> None:
+    patch_info(monkeypatch, {"10.0.0.7": BOTH_ID})
+    assert cli.main(["-H", "10.0.0.7", "ui"]) == 0
+    assert cli.main(["-a", "AA", "ui"]) == 0
+    assert [app.initial for app in ui_app] == [
+        finder.Target(BOTH_ID, None, None, "10.0.0.7"),
+        finder.Target("AA", None, "AA", None),
+    ]
+
+
+def test_ui_host_that_doesnt_answer(ui_app, monkeypatch, capsys) -> None:
+    patch_info(monkeypatch, {})
+    assert cli.main(["-H", "10.0.0.7", "ui"]) == 1
+    assert "unreachable" in capsys.readouterr().err
+    assert ui_app == []
+
+
+def test_ui_discovers_both_radios(ui_app, monkeypatch) -> None:
+    patch_scan(monkeypatch, [BOTH_BLE], [BOTH_LAN])
+    assert cli.main(["ui"]) == 0
+    assert asyncio.run(ui_app[0].discover()) == [finder.Target(BOTH_ID, None, "AA", "10.0.0.7:80")]
+
+
+@pytest.mark.parametrize("security", ["open", "hmac"])
+async def test_connector_prefers_wifi_and_signs_for_hmac(fake_wifi, monkeypatch, security) -> None:
+    fake, hosts = fake_wifi
+    fake.info = wifi_client.Info(1, 6, BOTH_ID, "v1", security, None)
+    monkeypatch.setattr(cli.keystore, "load", lambda key: b"\x22" * 32 if key == BOTH_ID else None)
+    patch_info(monkeypatch, {"10.0.0.7:80": BOTH_ID})
+    connect = cli._connector(cli._parse_args([]))
+    async with connect(finder.Target(BOTH_ID, None, "AA", "10.0.0.7:80")) as strip:
+        assert strip is fake
     assert hosts == ["10.0.0.7:80"]
-    assert finder.load_last() == finder.Target("art-ac-strip-x", None, "XX", None)
+    assert fake.secret == (b"\x22" * 32 if security == "hmac" else None)
 
 
-def test_ui_switch_with_nothing_to_pick_returns_2(monkeypatch, strip) -> None:
-    async def fake_run(s) -> bool:
-        return True
+async def test_connector_falls_back_to_ble(strip, fake_wifi, monkeypatch) -> None:
+    _, hosts = fake_wifi
+    patch_info(monkeypatch, {})
+    connect = cli._connector(cli._parse_args([]))
+    async with connect(finder.Target(BOTH_ID, None, "AA", "10.0.0.7:80")) as linked:
+        assert linked is strip
+    assert hosts == []
 
-    monkeypatch.setattr(tui, "run", fake_run)
-    patch_scan(monkeypatch, [])
-    assert cli.main(["-a", "AA", "ui"]) == 2
+
+async def test_connector_with_no_way_in(monkeypatch) -> None:
+    patch_info(monkeypatch, {})
+    connect = cli._connector(cli._parse_args([]))
+    with pytest.raises(ConnectionError, match="isn't at 10.0.0.7:80"):
+        async with connect(finder.Target(BOTH_ID, None, None, "10.0.0.7:80")):
+            pass

@@ -1,68 +1,30 @@
-"""Tiny interactive terminal UI: arrow-key control over the outlets, live.
-
-`render` and `decode_key` are pure and tested. `run` drives a raw terminal +
-bleak and is IO — excluded from the coverage gate. Unix terminals only.
-"""
+"""`art-ac-strip ui`: strips on the left, the chosen one's outlets on the right, live over either radio."""
 
 from __future__ import annotations
 
-import asyncio
-import os
-import sys
-import termios
-import tty
-from enum import Enum, auto
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
+
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.screen import ModalScreen
+from textual.widgets import Button, DataTable, Footer, Input, Label, ListItem, ListView, Static
 
 from . import protocol as proto
+from .finder import Target
 from .protocol import PortPowerOnPolicy
-from .strip import Strip
+from .strip import WIFI_JOIN_TIMEOUT_S, Strip, join_and_wait
 
-
-class Action(Enum):
-    NONE = auto()
-    LEFT = auto()
-    RIGHT = auto()
-    ON = auto()
-    OFF = auto()
-    TOGGLE = auto()
-    ALL_ON = auto()
-    ALL_OFF = auto()
-    CYCLE_POLICY = auto()  # cycle the selected port's power-on policy
-    CYCLE_SYSTEM = auto()  # cycle the system policy
-    SWITCH = auto()  # leave for another strip
-    QUIT = auto()
-
-
-_KEYS = {
-    b"\x1b[D": Action.LEFT,
-    b"h": Action.LEFT,
-    b"\x1b[C": Action.RIGHT,
-    b"l": Action.RIGHT,
-    b"\x1b[A": Action.ON,
-    b"k": Action.ON,
-    b"\x1b[B": Action.OFF,
-    b"j": Action.OFF,
-    b" ": Action.TOGGLE,
-    b"\r": Action.TOGGLE,
-    b"\n": Action.TOGGLE,
-    b"a": Action.ALL_ON,
-    b"o": Action.ALL_OFF,
-    b"p": Action.CYCLE_POLICY,
-    b"s": Action.CYCLE_SYSTEM,
-    b"c": Action.SWITCH,
-    b"q": Action.QUIT,
-    b"\x1b": Action.QUIT,
-    b"\x03": Action.QUIT,
-}
-
+Connector = Callable[[Target], AbstractAsyncContextManager[Strip]]
+Discover = Callable[[], Awaitable[list[Target]]]
+Remember = Callable[[Target], None]
 
 # A port cycles through all four policies; the system policy can't itself be INHERIT.
 _PORT_POLICY_CYCLE = (PortPowerOnPolicy.OFF, PortPowerOnPolicy.ON, PortPowerOnPolicy.LAST, PortPowerOnPolicy.INHERIT)
 _SYSTEM_POLICY_CYCLE = (PortPowerOnPolicy.OFF, PortPowerOnPolicy.ON, PortPowerOnPolicy.LAST)
-
-
-def decode_key(data: bytes) -> Action:
-    return _KEYS.get(data, Action.NONE)
+ON_MARK, OFF_MARK = "● ON", "○ off"
+SESSION, SCAN, WIFI = "session", "scan", "wifi"  # worker groups: one live strip, one scan, one join at a time
 
 
 def _next_in(cycle: tuple[PortPowerOnPolicy, ...], current: PortPowerOnPolicy) -> PortPowerOnPolicy:
@@ -77,122 +39,276 @@ def next_system_policy(current: PortPowerOnPolicy) -> PortPowerOnPolicy:
     return _next_in(_SYSTEM_POLICY_CYCLE, current)
 
 
-def _port_policy_label(policy: PortPowerOnPolicy, system: PortPowerOnPolicy) -> str:
+def port_policy_label(policy: PortPowerOnPolicy, system: PortPowerOnPolicy) -> str:
     if policy is PortPowerOnPolicy.INHERIT:
         return f"inherit → {system.name.lower()}"  # follows the system policy
     return policy.name.lower()
 
 
-def render(serial: str, mask: int, policy: proto.PowerOnPolicy, selected: int, port_count: int) -> str:
-    states = proto.port_states(mask, port_count)
-    cells = []
-    for i in range(port_count):
-        cell = f"[{i}:{'ON ' if states[i] else 'off'}]"
-        cells.append(f">{cell}<" if i == selected else f" {cell} ")
-    return "\n".join(
-        [
-            f"{serial or 'art-ac-strip'}   {sum(states)}/{port_count} on",
-            "".join(cells),
-            f"port {selected} power-on: {_port_policy_label(policy.per_port[selected], policy.system)}"
-            f"   (system policy: {policy.system.name.lower()})",
-            "←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  c strip  q quit",
-        ]
-    )
+def strip_title(target: Target) -> str:
+    return f"{target.name} ({target.id})" if target.name else target.id
 
 
-async def run(strip: Strip) -> bool:  # pragma: no cover
-    """Until quit or a dropped link; True when the user asked for another strip."""
-    if not sys.stdin.isatty():
-        raise RuntimeError("interactive mode needs a terminal")
+def strip_label(target: Target) -> str:
+    ways = " + ".join(way for way, present in (("wifi", target.host), ("ble", target.address)) if present)
+    return f"{target.name or target.id}\n  {ways}"
 
-    serial = ""
-    try:
-        serial = await strip.read_serial()
-    except Exception:  # noqa: BLE001 — DIS optional
-        serial = ""
-    policy = await strip.read_policy()
-    state = {"mask": await strip.read_status(), "selected": 0}
 
-    loop = asyncio.get_running_loop()
-    fd = sys.stdin.fileno()
-    old_attrs = termios.tcgetattr(fd)
-    quit_evt = asyncio.Event()
-    switch = False
-    failure: list[BaseException] = []  # a write that fails ends the session, surfaced once
-
-    def draw() -> None:
-        sys.stdout.write(
-            "\x1b[H\x1b[J" + render(serial, state["mask"], policy, state["selected"], strip.port_count) + "\n"
+def merge_targets(known: list[Target], found: list[Target]) -> list[Target]:
+    """The scan's view, filled in from what was known: a strip or a radio the scan didn't hear (a weak
+    advert, a busy link) stays reachable. What the scan heard is fresher, so it wins."""
+    by_id = {t.id: t for t in known}
+    for t in found:
+        old = by_id.get(t.id)
+        by_id[t.id] = (
+            t if old is None else Target(t.id, t.name or old.name, t.address or old.address, t.host or old.host)
         )
-        sys.stdout.flush()
+    return sorted(by_id.values(), key=lambda t: t.id)
 
-    def on_status(mask: int) -> None:
-        state["mask"] = mask
-        draw()
 
-    def on_policy(new: proto.PowerOnPolicy) -> None:
-        policy.per_port[:] = new.per_port  # update in place so draw()/apply() keep the same object
-        policy.system = new.system
-        draw()
+def error_text(e: BaseException) -> str:
+    return f"error: {str(e).strip() or type(e).__name__}"
 
-    async def apply(action: Action) -> None:
-        sel = state["selected"]
+
+def wifi_line(link: proto.WifiLink) -> str:
+    line = f"wifi: {link.mode}, {link.state}"
+    if link.ip:
+        line += f", {link.ip}"
+    if link.error:
+        line += f" (last join: {link.error})"
+    return line
+
+
+def join_outcome(ssid: str, link: proto.WifiLink) -> str:
+    if link.state == proto.WIFI_CONNECTED:
+        return f"joined {ssid}: {link.ip}"
+    if link.state == proto.WIFI_JOINING:
+        return f"still joining {ssid} after {WIFI_JOIN_TIMEOUT_S:.0f} s"
+    return f"couldn't join {ssid} ({link.error}); the strip kept its old network"
+
+
+Credentials = tuple[str, str]
+
+
+class WifiForm(ModalScreen[Credentials | None]):
+    """Network name and password; Enter joins, Esc cancels."""
+
+    CSS = """
+    WifiForm { align: center middle; }
+    #form { width: 50; height: auto; border: round $accent; padding: 1 2; background: $surface; }
+    #form Input { margin-bottom: 1; }
+    """
+    BINDINGS = [Binding("escape", "cancel", "cancel")]
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="form"):
+            yield Label("join a Wi-Fi network")
+            yield Input(placeholder="network name", id="ssid", max_length=proto.SSID_MAX_LEN)
+            yield Input(placeholder="password (empty: open network)", id="psk", password=True)
+            yield Button("join", variant="primary", id="join")
+
+    def on_input_submitted(self) -> None:
+        self._submit()
+
+    def on_button_pressed(self) -> None:
+        self._submit()
+
+    def _submit(self) -> None:
+        ssid = self.query_one("#ssid", Input).value
+        if ssid:
+            self.dismiss((ssid, self.query_one("#psk", Input).value))
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class StripApp(App[None]):
+    TITLE = "art-ac-strip"
+    CSS = """
+    #strips { width: 30; border: round $primary; }
+    #strip { border: round $secondary; padding: 0 1; }
+    #outlets { height: auto; }
+    #system, #status { margin-top: 1; }
+    """
+    BINDINGS = [
+        Binding("q", "quit", "quit"),
+        Binding("r", "rescan", "rescan"),
+        Binding("space", "toggle_outlet", "toggle"),
+        Binding("a", "all_on", "all on"),
+        Binding("o", "all_off", "all off"),
+        Binding("p", "port_policy", "port policy"),
+        Binding("s", "system_policy", "system policy"),
+        Binding("w", "wifi", "wifi"),
+    ]
+
+    def __init__(self, initial: Target | None, connect: Connector, discover: Discover, remember: Remember) -> None:
+        super().__init__()
+        self._initial = initial
+        self._targets = [initial] if initial else []
+        self._connect, self._discover, self._remember = connect, discover, remember
+        self._strip: Strip | None = None
+        self._open_id: str | None = None
+        self._mask = 0
+        self._policy: proto.PowerOnPolicy | None = None
+
+    def compose(self) -> ComposeResult:
+        with Horizontal():
+            yield ListView(id="strips")
+            with Vertical(id="strip"):
+                yield DataTable[str](id="outlets", cursor_type="row", zebra_stripes=True)
+                yield Static(id="system")
+                yield Static(id="wifi")
+                yield Static("pick a strip on the left", id="status")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.query_one("#strips", ListView).border_title = "strips"
+        self.query_one("#outlets", DataTable).add_columns("outlet", "state", "power-on")
+        if self._initial:
+            self._open(self._initial)
+            self.query_one("#outlets", DataTable).focus()
+        else:
+            self.query_one("#strips", ListView).focus()
+        self._show_targets()
+        self.action_rescan()
+
+    def _show_targets(self) -> None:
+        strips = self.query_one("#strips", ListView)
+        strips.clear()
+        strips.extend(ListItem(Label(strip_label(t))) for t in self._targets)
+        ids = [t.id for t in self._targets]
+        strips.index = ids.index(self._open_id) if self._open_id in ids else 0
+
+    def action_rescan(self) -> None:
+        self.query_one("#strips", ListView).border_subtitle = "scanning…"
+        self.run_worker(self._rescan(), group=SCAN, exclusive=True)
+
+    async def _rescan(self) -> None:
+        found = await self._discover()
+        self._targets = merge_targets(self._targets, found)
+        self._show_targets()
+        self.query_one("#strips", ListView).border_subtitle = f"{len(found)} found"
+
+    def on_list_view_selected(self, event: ListView.Selected) -> None:
+        target = self._targets[event.list_view.index or 0]
+        self._remember(target)
+        self._open(target)
+        self.query_one("#outlets", DataTable).focus()
+
+    def _open(self, target: Target) -> None:
+        self._strip = None
+        self._open_id = target.id
+        self.run_worker(self._session(target), group=SESSION, exclusive=True)
+
+    def _say(self, text: str) -> None:
+        self.query_one("#status", Static).update(text)
+
+    async def _session(self, target: Target) -> None:
+        self.query_one("#strip", Vertical).border_title = strip_title(target)
+        self.query_one("#outlets", DataTable).clear()
+        self.query_one("#system", Static).update("")
+        self.query_one("#wifi", Static).update("")
+        self._say(f"connecting to {target.id}…")
         try:
-            if action is Action.ON:
-                await strip.set_port(sel, True)
-            elif action is Action.OFF:
-                await strip.set_port(sel, False)
-            elif action is Action.TOGGLE:
-                await strip.toggle(sel)
-            elif action is Action.ALL_ON:
-                await strip.all_on()
-            elif action is Action.ALL_OFF:
-                await strip.all_off()
-            elif action is Action.CYCLE_POLICY:  # power-on policy only — doesn't switch the outlet
-                policy.per_port[sel] = next_port_policy(policy.per_port[sel])
-                await strip.write_policy(policy)
-            elif action is Action.CYCLE_SYSTEM:
-                policy.system = next_system_policy(policy.system)
-                await strip.write_policy(policy)
-            state["mask"] = await strip.read_status()  # notify also refreshes; this covers no-ops
-            draw()
-        except Exception as e:  # noqa: BLE001 — end the UI, cli prints the reason
-            failure.append(e)
-            quit_evt.set()
+            async with self._connect(target) as strip:
+                await strip.ensure_controllable()
+                self._policy = await strip.read_policy()
+                self._mask = await strip.read_status()
+                await strip.subscribe_status(self._on_status)
+                await strip.subscribe_policy(self._on_policy)
+                self._strip = strip
+                self._draw()
+                await self._show_wifi(strip)
+                self._say(f"live over wifi {target.host}" if target.host else "live over ble")
+                await strip.disconnected.wait()
+                self._strip = None
+                self._say(f"connection lost: {strip.link_error}" if strip.link_error else "connection lost")
+        except Exception as e:  # noqa: BLE001 — shown in place; another strip is a click away
+            self._strip = None
+            self._say(error_text(e))
 
-    def on_key() -> None:
-        nonlocal switch
-        action = decode_key(os.read(fd, 8))
-        if action in (Action.QUIT, Action.SWITCH):
-            switch = action is Action.SWITCH
-            quit_evt.set()
-        elif action is Action.LEFT:
-            state["selected"] = (state["selected"] - 1) % strip.port_count
-            draw()
-        elif action is Action.RIGHT:
-            state["selected"] = (state["selected"] + 1) % strip.port_count
-            draw()
-        elif action is not Action.NONE:
-            asyncio.create_task(apply(action))
+    def _on_status(self, mask: int) -> None:
+        self._mask = mask
+        self._draw()
 
-    await strip.subscribe_status(on_status)
-    await strip.subscribe_policy(on_policy)  # reflect power-on-policy changes made from another client
-    tty.setcbreak(fd)
-    sys.stdout.write("\x1b[?25l")  # hide cursor
-    loop.add_reader(fd, on_key)
-    waiters = [asyncio.ensure_future(quit_evt.wait()), asyncio.ensure_future(strip.disconnected.wait())]
-    try:
-        draw()
-        await asyncio.wait(waiters, return_when=asyncio.FIRST_COMPLETED)  # quit key or link drop
-    finally:
-        for w in waiters:
-            w.cancel()
-        loop.remove_reader(fd)
-        termios.tcsetattr(fd, termios.TCSADRAIN, old_attrs)
-        sys.stdout.write("\x1b[?25h\n")  # show cursor
-        sys.stdout.flush()
-    if failure:
-        raise failure[0]
-    if strip.disconnected.is_set() and not quit_evt.is_set():
-        raise ConnectionError(f"connection lost: {strip.link_error}" if strip.link_error else "connection lost")
-    return switch
+    def _on_policy(self, policy: proto.PowerOnPolicy) -> None:
+        self._policy = policy
+        self._draw()
+
+    def _draw(self) -> None:
+        if self._strip is None or self._policy is None:
+            return
+        table = self.query_one("#outlets", DataTable)
+        row = table.cursor_row
+        table.clear()
+        states = proto.port_states(self._mask, self._strip.port_count)
+        for i, on in enumerate(states):
+            policy = port_policy_label(self._policy.per_port[i], self._policy.system)
+            table.add_row(str(i), ON_MARK if on else OFF_MARK, policy)
+        table.move_cursor(row=row)
+        system = self._policy.system.name.lower()
+        self.query_one("#system", Static).update(f"{sum(states)}/{len(states)} on   system power-on: {system}")
+
+    async def _write(self, change: Callable[[Strip, int], Awaitable[None]]) -> None:
+        strip = self._strip
+        if strip is None:
+            return
+        try:
+            await change(strip, self.query_one("#outlets", DataTable).cursor_row)
+            self._mask = await strip.read_status()  # notify also refreshes; this covers no-ops
+            self._draw()
+        except Exception as e:  # noqa: BLE001 — the strip said no; the session goes on
+            self._say(error_text(e))
+
+    async def _show_wifi(self, strip: Strip) -> None:
+        try:
+            line = wifi_line(await strip.read_wifi())
+        except proto.WifiSetupUnsupported:
+            line = "wifi: not in this build"
+        self.query_one("#wifi", Static).update(line)
+
+    def action_wifi(self) -> None:
+        strip = self._strip
+        if strip is None:
+            return
+
+        def join(credentials: Credentials | None) -> None:
+            if credentials is not None:
+                self.run_worker(self._join(strip, *credentials), group=WIFI, exclusive=True)
+
+        self.push_screen(WifiForm(), join)
+
+    async def _join(self, strip: Strip, ssid: str, psk: str) -> None:
+        self._say(f"joining {ssid}…")
+        try:
+            self._say(join_outcome(ssid, await join_and_wait(strip, ssid, psk)))
+            await self._show_wifi(strip)
+        except Exception as e:  # noqa: BLE001 — over the LAN, a strip moving networks leaves this one
+            self._say(error_text(e))
+
+    async def action_toggle_outlet(self) -> None:
+        await self._write(lambda strip, port: strip.toggle(port))
+
+    async def action_all_on(self) -> None:
+        await self._write(lambda strip, _: strip.all_on())
+
+    async def action_all_off(self) -> None:
+        await self._write(lambda strip, _: strip.all_off())
+
+    async def action_port_policy(self) -> None:
+        async def cycle(strip: Strip, port: int) -> None:
+            policy = await strip.read_policy()
+            policy.per_port[port] = next_port_policy(policy.per_port[port])
+            await strip.write_policy(policy)
+            self._policy = policy
+
+        await self._write(cycle)
+
+    async def action_system_policy(self) -> None:
+        async def cycle(strip: Strip, _: int) -> None:
+            policy = await strip.read_policy()
+            policy.system = next_system_policy(policy.system)
+            await strip.write_policy(policy)
+            self._policy = policy
+
+        await self._write(cycle)

@@ -301,6 +301,15 @@ class WifiStrip:
     async def _call(self, method: str, path: str, body: object = None) -> object:
         return await _call(self._session, method, self._host, path, body, None if method == "GET" else self._signer)
 
+    async def read_wifi(self) -> proto.WifiLink:
+        st = decode_wifi_status(await self._call("GET", "/wifi"))
+        return proto.WifiLink(st.mode, st.state, st.error, st.ip)
+
+    async def join_wifi(self, ssid: str, psk: str) -> None:
+        """Hand the strip a network to join; read_wifi tells how it went. Joining another network takes the
+        strip off this one."""
+        await self._call("PUT", "/wifi", _wifi_body("station", ssid, psk, None))
+
     async def enroll(self, secret: bytes) -> None:
         """Hand the strip a new secret; it takes one per button window."""
         await _call(self._session, "POST", self._host, "/auth/secrets", {"secret": secret.hex()})

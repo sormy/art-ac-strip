@@ -28,6 +28,24 @@ class Strip(Protocol):
     async def write_policy(self, policy: proto.PowerOnPolicy) -> None: ...
     async def subscribe_status(self, callback: Callable[[int], None]) -> None: ...
     async def subscribe_policy(self, callback: Callable[[proto.PowerOnPolicy], None]) -> None: ...
+    async def read_wifi(self) -> proto.WifiLink: ...  # WifiSetupUnsupported on a build without Wi-Fi
+    async def join_wifi(self, ssid: str, psk: str) -> None: ...
+
+
+WIFI_JOIN_TIMEOUT_S = 45.0  # a scan, the handshake, and DHCP, with room for a slow router
+WIFI_POLL_S = 1.0
+
+
+async def join_and_wait(strip: Strip, ssid: str, psk: str) -> proto.WifiLink:
+    """Join, then poll until it settles: a lease, or the reason it failed. The last reading on timeout."""
+    await strip.join_wifi(ssid, psk)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + WIFI_JOIN_TIMEOUT_S
+    link = await strip.read_wifi()
+    while link.state == proto.WIFI_JOINING and loop.time() < deadline:
+        await asyncio.sleep(WIFI_POLL_S)
+        link = await strip.read_wifi()
+    return link
 
 
 async def set_port_policy(strip: Strip, port: int, value: proto.PortPowerOnPolicy) -> None:

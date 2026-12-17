@@ -8,6 +8,7 @@ license = { text = "MIT" }
 dependencies = [
     "aiohttp>=3.14.5",
     "bleak>=3.1.0",
+    "textual>=8.2.8",
     "zeroconf>=0.154.1",
 ]
 
