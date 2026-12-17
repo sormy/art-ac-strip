@@ -7,10 +7,12 @@ import asyncio
 import contextlib
 import getpass
 import os
+import re
 import sys
 from collections.abc import AsyncGenerator
 
 import aiohttp
+from bleak.exc import BleakDeviceNotFoundError
 
 from . import ble_client, finder, keystore, protocol as proto, tui, wifi_client
 from .protocol import PortPowerOnPolicy
@@ -26,7 +28,7 @@ _TABLE_FULL_HINT = "factory-reset the strip (hold the button 10 s) to clear the 
 _WIFI_ERROR_HINTS = {
     wifi_client.WINDOW_CLOSED: "hold the button until the LED breathes, then retry",
     wifi_client.TABLE_FULL: _TABLE_FULL_HINT,
-    wifi_client.BAD_SIGNATURE: "the strip refused the key — `enroll` (with -H for the LAN) or pass --key",
+    wifi_client.BAD_SIGNATURE: "the strip refused the key — `enroll` (with -a its LAN host) or pass --key",
 }
 
 # The system policy is what an INHERIT port resolves to, so it can't itself be INHERIT.
@@ -57,8 +59,13 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="art-ac-strip", description="Control an art-ac-strip smart power strip over BLE or the LAN."
     )
-    p.add_argument("-a", "--address", help="BLE address (skip scan)")
-    p.add_argument("-H", "--host", help="LAN address: talk to the strip over Wi-Fi instead of BLE")
+    p.add_argument(
+        "-a",
+        "--at",
+        metavar="STRIP",
+        help="the strip: a BLE address (MAC, or a macOS UUID), a LAN host (name.local, IP[:port]), or its id or "
+        "name (looked up on both radios); default: the last one picked",
+    )
     p.add_argument(
         "-t",
         "--scan-timeout",
@@ -95,7 +102,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     sub.add_parser("version", help="print the running firmware version")
     sub.add_parser("hold", help="connect and keep the link open (Ctrl-C to release); no reads/writes")
     sub.add_parser("logs", help="stream the firmware log (debug builds; Ctrl-C to stop)")
-    sp = sub.add_parser("ota", help="push a firmware .bin (over BLE, or the LAN with --host), then reboot")
+    sp = sub.add_parser("ota", help="push a firmware .bin (over Wi-Fi where the strip has it, else BLE), then reboot")
     sp.add_argument("file", help="path to firmware/.build/release/art-ac-strip.bin")
     wifi = sub.add_parser("wifi", help="Wi-Fi: join a network or run the strip's own, show status, forget")
     wsub = wifi.add_subparsers(dest="wifi_cmd", required=True)
@@ -153,31 +160,42 @@ def render_wifi(st: wifi_client.WifiStatus) -> str:
     return line
 
 
+_DEFAULT_HTTP_PORT = ":80"
+
+
 def render_scan(found: list[ble_client.Found], wifi_found: list[wifi_client.WifiFound]) -> str:
+    """A head line per strip, then a line per radio with what `-a` takes to reach it there."""
     if not found and not wifi_found:
         return "no art-ac-strip devices found"
-    # One entry per strip, a line per way to reach it: the advertised name and the LAN id are the same id.
-    links: dict[str, list[str]] = {}
-    names: dict[str, str | None] = {}
-    for f in found:
-        # The advert carries no outlet count, so a no-connect scan reports the mask, not per-outlet bullets.
-        if f.status_mask is None:
-            badge = "status not advertised"  # >16 outlets or ADV_STATUS_BYTE=n — connect to read it
-        else:
-            badge = f"{bin(f.status_mask).count('1')} on (0x{f.status_mask:02x})"
-        window = "   window open" if f.window_open else ""
-        wifi = ", has wifi" if f.wifi else ""
-        links.setdefault(f.name, []).append(f"ble   @{f.address}   {f.security}{wifi}, {badge}{window}")
-    for f in wifi_found:
-        detail = ", ".join(x for x in (f"{f.ports} ports" if f.ports else None, f.security, f.firmware) if x)
-        names[f.id] = f.name
-        links.setdefault(f.id, []).append(f"wifi  http://{f.host}   {detail}")
+    ble = {f.name: f for f in found}  # the advertised name is the strip's id
+    lan = {f.id: f for f in wifi_found}
     rows: list[str] = []
-    for strip_id, ways in links.items():
-        head = label(strip_id, names.get(strip_id))
-        rows.append(f"{head}  {ways[0]}")
-        rows.extend(f"{'':{len(head)}}  {way}" for way in ways[1:])
-    return "\n".join(row.rstrip() for row in rows)
+    for strip_id in sorted(ble.keys() | lan.keys()):
+        b, w = ble.get(strip_id), lan.get(strip_id)
+        rows.append(_scan_head(strip_id, b, w))
+        ways: list[tuple[str, ...]] = []
+        if w is not None:
+            ways.append(("wifi", w.host.removesuffix(_DEFAULT_HTTP_PORT), w.ip or "", w.security or ""))
+        elif b is not None and b.wifi:
+            ways.append(("wifi", "not on this network", "", ""))
+        if b is not None:
+            ways.append(("ble", b.address, "", b.security + ("  window open" if b.window_open else "")))
+        widths = [max(len(way[col]) for way in ways) for col in range(len(ways[0]))]
+        rows.extend(
+            "  " + "  ".join(f"{cell:<{w}}" for cell, w in zip(way, widths, strict=True) if w).rstrip() for way in ways
+        )
+    return "\n".join(rows)
+
+
+def _scan_head(strip_id: str, b: ble_client.Found | None, w: wifi_client.WifiFound | None) -> str:
+    ports = w.ports if w is not None else None
+    mask = b.status_mask if b is not None else None
+    if mask is None:
+        state = f"{ports} outlets" if ports else None  # the advert carries no state past 16 outlets
+    else:
+        state = f"{mask.bit_count()}/{ports} on" if ports else f"{mask.bit_count()} on (0x{mask:02x})"
+    facts = [x for x in (state, w.firmware if w is not None else None) if x]
+    return f"{label(strip_id, w.name if w is not None else None)}  {'  '.join(facts)}".rstrip()
 
 
 def _parse_mask(text: str) -> int:
@@ -192,30 +210,60 @@ async def _dispatch(args: argparse.Namespace) -> int:
         )
         print(render_scan(found, wifi_found))
         return 0
-    if cmd == "wifi":
-        return await _wifi(args)
     if cmd == "ota" and not os.path.isfile(args.file):
         print(f"error: no such file: {args.file}", file=sys.stderr)
         return 1
     if cmd == "ui":
         return await _ui(args)
-    if not (args.host or args.address) and not await _aim(cmd, args, force=args.pick):
-        return 2
-    return await _run(cmd, args)
-
-
-async def _aim(cmd: str, args: argparse.Namespace, *, force: bool) -> bool:
-    """Point args at a strip: the last one picked, else a scan of both radios. Wi-Fi wins where the
-    strip has it and the command runs there. False when there's none to talk to."""
-    target = None if force else await _reachable_last()
+    args.host = args.address = None
+    if cmd == "wifi" and args.at is None:
+        return await _wifi(args)  # the setup network's strip
+    target = await _named(args) if args.at is not None else await _last_or_pick(args)
     if target is None:
-        target = await _pick(args.scan_timeout)
-        if target is None:
-            return False
-        finder.save_last(target)
+        return 2 if args.at is None else 1
     lan = target.host is not None and not (cmd in _PREFERS_BLE and target.address is not None)
     args.host, args.address = (target.host, None) if lan else (None, target.address)
-    return True
+    return await (_wifi(args) if cmd == "wifi" else _run(cmd, args))
+
+
+_BLE_ADDRESS = re.compile(r"[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}|[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}")
+
+
+async def _named(args: argparse.Namespace) -> finder.Target | None:
+    """-a's strip. A BLE address or a LAN host is used as given. An id or a name is the last pick's, reached
+    as that is, or else looked up on both radios and becomes the last pick."""
+    at: str = args.at
+    if _BLE_ADDRESS.fullmatch(at):
+        return finder.Target(at, None, at, None)  # its id shows once connected
+    if "." in at and not any(c.isspace() for c in at):
+        try:
+            info = await wifi_client.get_info(at)
+        except (aiohttp.ClientError, TimeoutError, OSError, wifi_client.WifiError) as e:
+            print(f"error: {at}: {describe_error(e)}", file=sys.stderr)
+            return None
+        return finder.Target(info.id, info.name, None, at)
+    last = finder.load_last()
+    if last is not None and at in (last.id, last.name):
+        route = await _route(last)
+        if route is not None:
+            return route
+    matches = [t for t in await finder.discover(args.scan_timeout) if at in (t.id, t.name)]
+    if len(matches) != 1:
+        problem = "no strip in range" if not matches else "several strips"
+        print(f"error: {problem} called {at!r}; `art-ac-strip scan` lists them", file=sys.stderr)
+        return None
+    finder.save_last(matches[0])
+    return matches[0]
+
+
+async def _last_or_pick(args: argparse.Namespace) -> finder.Target | None:
+    """The last strip picked if it's still around, else a scan of both radios (and a question if several)."""
+    target = None if args.pick else await _reachable_last()
+    if target is None:
+        target = await _pick(args.scan_timeout)
+        if target is not None:
+            finder.save_last(target)
+    return target
 
 
 async def _reachable_last() -> finder.Target | None:
@@ -264,16 +312,12 @@ async def _ui(args: argparse.Namespace) -> int:
     if not sys.stdin.isatty():
         print("error: ui needs a terminal", file=sys.stderr)
         return 2
-    initial = None if args.pick else finder.load_last()
-    if args.host:
-        try:
-            info = await wifi_client.get_info(args.host)
-        except (aiohttp.ClientError, TimeoutError, OSError, wifi_client.WifiError) as e:
-            print(f"error: {describe_error(e)}", file=sys.stderr)
+    if args.at is not None:
+        initial = await _named(args)
+        if initial is None:
             return 1
-        initial = finder.Target(info.id, info.name, None, args.host)
-    elif args.address:
-        initial = finder.Target(args.address, None, args.address, None)  # its id shows once connected
+    else:
+        initial = None if args.pick else finder.load_last()
     app = tui.StripApp(initial, _connector(args), lambda: finder.discover(args.scan_timeout), finder.save_last)
     await app.run_async()
     return 0
@@ -295,7 +339,7 @@ async def _run(cmd: str, args: argparse.Namespace) -> int:
                 print(await strip.read_version())
                 with contextlib.suppress(Exception):
                     version, port_count = await strip.read_info()
-                    print(f"contract v{version}, {port_count} ports", file=sys.stderr)
+                    print(f"contract v{version}  {port_count} ports", file=sys.stderr)
             elif _reads_name(cmd, args):
                 await _print_name(strip)
             elif cmd == "hold":
@@ -307,6 +351,8 @@ async def _run(cmd: str, args: argparse.Namespace) -> int:
                 await _show_status(strip)
     except Exception as e:  # noqa: BLE001 — bleak/value errors
         print(f"error: {describe_error(e)}", file=sys.stderr)
+        if isinstance(e, BleakDeviceNotFoundError) and args.at is None:
+            print("the last strip picked is out of range; -p picks another", file=sys.stderr)
         return 1
     return 0
 
@@ -361,7 +407,7 @@ async def _enroll(address: str, args: argparse.Namespace) -> int:
         else:
             print(f"error: {describe_error(e)} (is the pairing window open? hold the button)", file=sys.stderr)
         return 1
-    for key in (address, device_id):  # the same secret signs -H requests, looked up by the strip's id
+    for key in (address, device_id):  # the same secret signs LAN requests, looked up by the strip's id
         keystore.save(key, secret)
     print(f"enrolled — secret saved for {address} and {device_id}", file=sys.stderr)
     return 0
@@ -497,7 +543,7 @@ def render_target(target: finder.Target) -> str:
 
 async def _over_wifi(cmd: str, args: argparse.Namespace) -> int:
     if cmd in _BLE_ONLY:
-        print(f"error: {cmd} works over BLE only — drop --host", file=sys.stderr)
+        print(f"error: {cmd} works over BLE only — give -a its BLE address", file=sys.stderr)
         return 2
     try:
         async with wifi_client.connect(args.host) as strip:
@@ -571,7 +617,7 @@ async def _wifi_credentials(host: str, args: argparse.Namespace) -> tuple[str, w
 
 async def _ble_wifi(address: str, args: argparse.Namespace) -> int:
     if args.wifi_cmd not in _BLE_WIFI_CMDS:
-        print(f"error: `wifi {args.wifi_cmd}` runs over the LAN only — use -H", file=sys.stderr)
+        print(f"error: `wifi {args.wifi_cmd}` runs over the LAN only — give -a its LAN host", file=sys.stderr)
         return 1
     station = args.wifi_cmd == "station"
     psk = "" if not station or args.open else getpass.getpass(f"password for {args.ssid}: ")
@@ -592,12 +638,12 @@ async def _ble_wifi(address: str, args: argparse.Namespace) -> int:
     if link.state != proto.WIFI_CONNECTED:
         print("the join failed; the strip kept its old setting", file=sys.stderr)
         return 1
-    print(f"joined — reach it with -H {link.ip}", file=sys.stderr)
+    print(f"joined — reach it with -a {link.ip}", file=sys.stderr)
     return 0
 
 
 async def _wifi(args: argparse.Namespace) -> int:
-    if args.address and not args.host:
+    if args.address:
         return await _ble_wifi(args.address, args)
     host: str = args.host or wifi_client.AP_HOST
     try:

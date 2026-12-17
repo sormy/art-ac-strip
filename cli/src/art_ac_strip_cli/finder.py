@@ -17,7 +17,7 @@ class Target:
     id: str
     name: str | None  # the strip's label, as the LAN announces it
     address: str | None  # BLE
-    host: str | None  # LAN, "ip:port"
+    host: str | None  # LAN, "name.local:port"
 
 
 def merge(ble: list[ble_client.Found], lan: list[wifi_client.WifiFound]) -> list[Target]:

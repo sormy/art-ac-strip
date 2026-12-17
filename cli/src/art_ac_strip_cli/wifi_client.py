@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import hmac
 import json
+import socket
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from typing import TypeVar, cast
@@ -82,11 +83,12 @@ class Info:
 @dataclass(frozen=True, slots=True)
 class WifiFound:
     id: str
-    host: str  # "ip:port"
+    host: str  # "name.local:port": the mDNS name follows the strip to a new lease
     ports: int | None
     security: str | None
     firmware: str | None
     name: str | None
+    ip: str | None = None  # what the name resolved to at discovery, for people; connect by the name
 
 
 def _field(doc: dict[str, object], key: str, kind: type[T]) -> T:
@@ -273,8 +275,14 @@ async def _call(
     return await _send(session, method, host, path, data, headers, signer, data, session.timeout)
 
 
+def _session() -> aiohttp.ClientSession:
+    # IPv4 only: a strip has no IPv6 address, and macOS waits seconds on the AAAA query a .local name gets.
+    connector = aiohttp.TCPConnector(family=socket.AF_INET)
+    return aiohttp.ClientSession(connector=connector, timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_S))
+
+
 async def _request(method: str, host: str, path: str, body: object = None, signer: Signer | None = None) -> object:
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_S)) as session:
+    async with _session() as session:
         return await _call(session, method, host, path, body, signer)
 
 
@@ -443,7 +451,7 @@ class WifiStrip:
 @contextlib.asynccontextmanager
 async def connect(host: str) -> AsyncGenerator[WifiStrip]:
     """A strip at host; call use_secret before writing to one with LAN `hmac`."""
-    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=REQUEST_TIMEOUT_S)) as session:
+    async with _session() as session:
         strip = WifiStrip(session, host, decode_info(await _call(session, "GET", host, "/info")))
         try:
             yield strip
@@ -487,20 +495,20 @@ async def wifi_forget(host: str, *, signer: Signer | None = None) -> WifiStatus:
 
 
 def decode_service(info: AsyncServiceInfo) -> WifiFound | None:
-    """A discovered strip from its mDNS record, or None if the record has no address yet."""
-    addresses = info.parsed_addresses()
-    if not addresses or info.port is None:
+    """A discovered strip from its mDNS record, or None if the record isn't resolved yet."""
+    if info.server is None or info.port is None:
         return None
     # Relax on input: a foreign record's bytes needn't be UTF-8.
     txt = {k.decode(errors="replace"): v.decode(errors="replace") for k, v in info.properties.items() if v is not None}
     ports = txt.get(TXT_PORTS)
     return WifiFound(
         id=info.name.removesuffix("." + MDNS_SERVICE),
-        host=f"{addresses[0]}:{info.port}",
+        host=f"{info.server.removesuffix('.')}:{info.port}",
         ports=int(ports) if ports and ports.isdigit() else None,
         security=txt.get(TXT_SECURITY),
         firmware=txt.get(TXT_FIRMWARE),
         name=txt.get(TXT_NAME),
+        ip=next(iter(info.parsed_addresses()), None),
     )
 
 

@@ -247,10 +247,10 @@ async def test_shows_how_the_strip_is_on_wifi() -> None:
     app = bench.app(LAN)
     async with app.run_test() as pilot:
         await pilot.pause()
-        assert text(app, "#wifi") == "wifi: station, connected, 10.0.0.1"
+        assert text(app, "#wifi") == "wifi  station: connected  ip 10.0.0.1"
         app._open(BLE)
         await pilot.pause()
-        assert text(app, "#wifi") == "wifi: not in this build"
+        assert text(app, "#wifi") == "wifi  not in this build"
 
 
 @pytest.mark.parametrize(

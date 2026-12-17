@@ -3,8 +3,8 @@ UV ?= uv
 
 # Firmware image pushed by `make ota`; override with `make ota FW=/path/to.bin`.
 FW ?= ../firmware/.build/release/art-ac-strip.bin
-# Which strip, and over which link: ADDRESS=<BLE address>, or HOST=<host> for Wi-Fi; neither: the last pick.
-STRIP := $(if $(ADDRESS),-a $(ADDRESS)) $(if $(HOST),-H $(HOST))
+# Which strip: AT=<anything -a takes>; none: the last pick.
+STRIP := $(if $(AT),-a "$(AT)")
 
 help:
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "} {printf "  %-12s %s\n", $$1, $$2}'

@@ -32,19 +32,21 @@ art-ac-strip version             # firmware version and contract
 art-ac-strip logs                # stream the firmware log (debug builds; Ctrl-C to stop)
 art-ac-strip ota fw.bin          # push firmware, then reboot into it
 
-art-ac-strip -p status                     # pick the strip again
-art-ac-strip -a AA:BB:CC:DD:EE:FF status   # this BLE address, no scan
-art-ac-strip -H 192.168.1.10 status        # this LAN host, no scan
-art-ac-strip -t 10 status                  # a longer scan
+art-ac-strip -p status                           # pick the strip again
+art-ac-strip -a "Grow lights" status             # by name or id: the last pick's, else a scan
+art-ac-strip -a art-ac-strip-a1b2c3.local status # a LAN host (or an IP), no scan
+art-ac-strip -a AA:BB:CC:DD:EE:FF status         # a BLE address (a UUID on macOS), no scan
+art-ac-strip -t 10 status                        # a longer scan
 ```
 
-Without `-a` or `-H`, the first run scans BLE and the LAN together, one entry per strip, and asks
+`-a` takes whatever `scan` shows. A name or id goes over Wi-Fi when the strip answers there, else BLE.
+Without `-a`, the first run scans BLE and the LAN together, one entry per strip, and asks
 which when there are several (`ui` lists them instead). The pick is remembered
 (`~/.config/art-ac-strip/last.json`): later runs go straight to it, over Wi-Fi when it has it, else
 BLE; one that left the LAN falls back to BLE or a new scan. `hold` and `enroll` stay on BLE.
 
-The same commands work through make: `make status`, `make ui`, `make logs HOST=<host>`
-(`ADDRESS=<address>` for a fixed BLE strip).
+The same commands work through make: `make status`, `make ui`, `make logs AT=<strip>` (anything
+`-a` takes).
 
 Every command except `scan` ends with the strip's state:
 
@@ -61,13 +63,16 @@ port  state  policy
 system policy: OFF
 ```
 
-`scan` reads the security mode and outlet state from the advertisement, so it needs no pairing. A strip
-reachable both ways gets a line for each:
+`scan` reads the security mode and outlet state from the advertisement, so it needs no pairing. Each
+strip gets a line, then one per radio that reaches it, with what `-a` takes and that radio's security:
 
 ```
-art-ac-strip-f4dc42                ble   @F4:DC:42:11:22:33        bonded, 2 on (0x05)
-Grow lights (art-ac-strip-a1b2c3)  ble   @A1:B2:C3:44:55:66        hmac, has wifi, 1 on (0x01)
-                                   wifi  http://192.168.1.40:80   6 ports, hmac, 1.0.0
+Grow lights (art-ac-strip-a1b2c3)  1/6 on  1.0.0
+  wifi  art-ac-strip-a1b2c3.local  192.168.1.40  hmac
+  ble   A1:B2:C3:44:55:66                        hmac
+art-ac-strip-f4dc42  2 on (0x05)
+  wifi  not on this network
+  ble   F4:DC:42:11:22:33    bonded
 ```
 
 ## Pairing
@@ -89,23 +94,22 @@ It depends on the strip's security mode ([`SECURITY.md`](../docs/SECURITY.md)):
 
 ## Wi-Fi
 
-`-H <host>` sends any command over the LAN instead of BLE. On an `hmac` LAN, writes are signed with
-the saved secret; `wifi station` or `wifi ap` during the button window enrolls one for you, and
-`-H <host> enroll` does it on its own.
+A strip on the LAN is reached by its mDNS name, so a new lease doesn't lose it; `-a <host>` sends any
+command there. On an `hmac` LAN, writes are signed with the saved secret; `wifi station` or `wifi ap`
+during the button window enrolls one for you, and `-a <host> enroll` does it on its own.
 
 ```sh
-art-ac-strip -H art-ac-strip-a1b2c3.local status
-art-ac-strip -H 192.168.1.10 ui              # live, from the strip's event stream
+art-ac-strip -a art-ac-strip-a1b2c3.local status
+art-ac-strip -a 192.168.1.10 ui              # live, from the strip's event stream
 
 art-ac-strip -a <address> wifi station home-wifi   # over BLE; waits for the lease
 art-ac-strip wifi station home-wifi          # from the strip's setup network; prompts for the password
 art-ac-strip wifi ap --ssid barn --password  # run the strip's own network instead
 art-ac-strip wifi status
-art-ac-strip -H 192.168.1.10 wifi forget     # Wi-Fi off, settings dropped
+art-ac-strip -a 192.168.1.10 wifi forget     # Wi-Fi off, settings dropped
 ```
 
-Without `-H`, `wifi` goes over BLE when you give `-a`, and to the setup network (`192.168.4.1`)
-otherwise. Modes and setup: [`WIFI.md`](../docs/WIFI.md#setting-it-up).
+Without `-a`, `wifi` goes to the setup network (`192.168.4.1`). Modes and setup: [`WIFI.md`](../docs/WIFI.md#setting-it-up).
 
 ## Firmware updates
 
@@ -132,7 +136,7 @@ when the strip's contract version doesn't match the CLI's.
 │ art-ac-strip-fb79be    ││ 1       ○ off   last                              │
 │   ble                  ││ …                                                 │
 │                        ││ 5/6 on   system power-on: on                      │
-│                        ││ wifi: station, connected, 192.168.1.197           │
+│                        ││ wifi  station: connected  ip 192.168.1.197        │
 │                        ││ live over wifi 192.168.1.197:80                   │
 ╰──────────── 2 found ───╯╰───────────────────────────────────────────────────╯
  q quit  r rescan  space toggle  a all on  o all off  p port policy  s system policy  w wifi

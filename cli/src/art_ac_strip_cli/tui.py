@@ -71,11 +71,11 @@ def error_text(e: BaseException) -> str:
 
 
 def wifi_line(link: proto.WifiLink) -> str:
-    line = f"wifi: {link.mode}, {link.state}"
+    line = f"wifi  {link.mode}: {link.state}"
     if link.ip:
-        line += f", {link.ip}"
+        line += f"  ip {link.ip}"
     if link.error:
-        line += f" (last join: {link.error})"
+        line += f"  last error: {link.error}"
     return line
 
 
@@ -264,7 +264,7 @@ class StripApp(App[None]):
         try:
             line = wifi_line(await strip.read_wifi())
         except proto.WifiSetupUnsupported:
-            line = "wifi: not in this build"
+            line = "wifi  not in this build"
         self.query_one("#wifi", Static).update(line)
 
     def action_wifi(self) -> None:

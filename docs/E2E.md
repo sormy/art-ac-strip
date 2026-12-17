@@ -11,7 +11,7 @@ the spec, this page never repeats it.
 - Flash the variant under test (`make release flash TRANSPORT=… BLE_AUTH=… WIFI_AUTH=…`, see
   [firmware/README.md](../firmware/README.md#build-variants)).
 - Open window = hold the button ~2 s (LED breathes). Factory reset = hold ~10 s.
-- Client = CLI (`art-ac-strip -a <ADDR> …` or `-H <host> …`) or Home Assistant.
+- Client = CLI (`art-ac-strip -a <strip> …`) or Home Assistant.
 
 ## Real strip
 

@@ -48,7 +48,7 @@ art-ac-strip -a <address> wifi station home-wifi   # prompts; waits for the leas
 This is only as private as the BLE mode: `bonded` encrypts the password on the way, `open+hmac-cmd`
 signs it but sends it in the clear, `open` lets anyone in range set it. For an `hmac` LAN, an
 `open+hmac-cmd` strip already has its key (one secret signs both radios); a `bonded` strip enrolls one
-afterwards: hold the button, then `art-ac-strip -H <ip> enroll` from your own network.
+afterwards: hold the button, then `art-ac-strip -a <host> enroll` from your own network.
 
 **Over the setup network** (any Wi-Fi build; AP mode too):
 

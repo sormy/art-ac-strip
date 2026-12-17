@@ -252,15 +252,23 @@ def test_decode_error_needs_error_string() -> None:
 
 
 class FakeInfo:
-    def __init__(self, name: str, addresses: list[str], port: int | None, props: dict[bytes, bytes | None]) -> None:
+    def __init__(
+        self,
+        name: str,
+        server: str | None,
+        port: int | None,
+        props: dict[bytes, bytes | None],
+        addresses: tuple[str, ...] = (),
+    ) -> None:
         self.name = name
-        self._addresses = addresses
+        self.server = server
+        self.addresses = addresses
         self.port = port
         self.properties = props
         self.requested = False
 
     def parsed_addresses(self) -> list[str]:
-        return self._addresses
+        return list(self.addresses)
 
     async def async_request(self, zc: object, timeout_ms: int) -> bool:
         self.requested = True
@@ -270,39 +278,48 @@ class FakeInfo:
 SERVICE = "art-ac-strip-a1b2c3." + wifi_client.MDNS_SERVICE
 TXT = {b"v": b"1", b"n": b"6", b"sec": b"open", b"fw": b"1.2.3", b"flag": None}
 NAME = "Grow lights"
+HOSTNAME = "art-ac-strip-a1b2c3.local."
 
 
 def test_decode_service() -> None:
-    found = wifi_client.decode_service(FakeInfo(SERVICE, ["192.168.1.10"], 80, TXT))
-    assert found == wifi_client.WifiFound("art-ac-strip-a1b2c3", "192.168.1.10:80", 6, "open", "1.2.3", None)
+    found = wifi_client.decode_service(FakeInfo(SERVICE, HOSTNAME, 80, TXT))
+    assert found == wifi_client.WifiFound(
+        "art-ac-strip-a1b2c3", "art-ac-strip-a1b2c3.local:80", 6, "open", "1.2.3", None
+    )
+
+
+def test_decode_service_keeps_the_ip_for_show() -> None:
+    found = wifi_client.decode_service(FakeInfo(SERVICE, HOSTNAME, 80, TXT, ("192.168.1.10", "fe80::1")))
+    assert found is not None
+    assert (found.host, found.ip) == ("art-ac-strip-a1b2c3.local:80", "192.168.1.10")
 
 
 def test_decode_service_reads_the_name() -> None:
-    found = wifi_client.decode_service(FakeInfo(SERVICE, ["192.168.1.10"], 80, {**TXT, b"name": NAME.encode()}))
+    found = wifi_client.decode_service(FakeInfo(SERVICE, HOSTNAME, 80, {**TXT, b"name": NAME.encode()}))
     assert found is not None and found.name == NAME
 
 
 def test_decode_service_survives_non_utf8_txt() -> None:
-    found = wifi_client.decode_service(FakeInfo(SERVICE, ["192.168.1.10"], 80, {**TXT, b"name": b"\xff"}))
+    found = wifi_client.decode_service(FakeInfo(SERVICE, HOSTNAME, 80, {**TXT, b"name": b"\xff"}))
     assert found is not None and found.name == "\ufffd"
 
 
 def test_decode_service_tolerates_sparse_txt() -> None:
-    found = wifi_client.decode_service(FakeInfo(SERVICE, ["10.0.0.2"], 80, {b"n": b"six"}))
-    assert found == wifi_client.WifiFound("art-ac-strip-a1b2c3", "10.0.0.2:80", None, None, None, None)
+    found = wifi_client.decode_service(FakeInfo(SERVICE, HOSTNAME, 80, {b"n": b"six"}))
+    assert found == wifi_client.WifiFound("art-ac-strip-a1b2c3", "art-ac-strip-a1b2c3.local:80", None, None, None, None)
 
 
-@pytest.mark.parametrize(("addresses", "port"), [([], 80), (["10.0.0.2"], None)])
-def test_decode_service_without_address(addresses, port) -> None:
-    assert wifi_client.decode_service(FakeInfo(SERVICE, addresses, port, TXT)) is None
+@pytest.mark.parametrize(("server", "port"), [(None, 80), (HOSTNAME, None)])
+def test_decode_service_unresolved(server, port) -> None:
+    assert wifi_client.decode_service(FakeInfo(SERVICE, server, port, TXT)) is None
 
 
 async def test_discover(monkeypatch) -> None:
     other = "art-ac-strip-000000." + wifi_client.MDNS_SERVICE
     gone = "art-ac-strip-ffffff." + wifi_client.MDNS_SERVICE
     infos = {
-        SERVICE: FakeInfo(SERVICE, ["192.168.1.10"], 80, TXT),
-        other: FakeInfo(other, [], 80, TXT),  # never resolved: dropped
+        SERVICE: FakeInfo(SERVICE, HOSTNAME, 80, TXT),
+        other: FakeInfo(other, None, 80, TXT),  # never resolved: dropped
     }
 
     class FakeZeroconf:

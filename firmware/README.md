@@ -53,8 +53,8 @@ won't flash (light sleep confuses esptool), hold **BOOT**, tap **RESET**, and tr
 | Operation         | USB            | BLE                    | Wi-Fi                         |
 | ----------------- | -------------- | ---------------------- | ----------------------------- |
 | flash             | `make flash`   | `make ota [ADDRESS=…]` | `make ota HOST=<host>`        |
-| logs (debug)      | `make monitor` | `art-ac-strip logs`    | `art-ac-strip -H <host> logs` |
-| control, settings | —              | `art-ac-strip …`       | `art-ac-strip -H <host> …`    |
+| logs (debug)      | `make monitor` | `art-ac-strip logs`    | `art-ac-strip -a <host> logs` |
+| control, settings | —              | `art-ac-strip …`       | `art-ac-strip -a <host> …`    |
 
 ## Build variants
 

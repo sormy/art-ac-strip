@@ -81,21 +81,21 @@ async def test_wifi_status_over_ble(strip, strip_addr, wifi_host):
 async def test_switch_over_wifi(wifi: WifiClient):
     key = SECRET if wifi.secret is not None else None
     try:
-        rc, _, err = await cli("-H", wifi.host, "on", "1", key=key)
+        rc, _, err = await cli("-a", wifi.host, "on", "1", key=key)
         assert rc == 0, err
         assert wifi.get("/v1/ports").json()["on"][1] is True
-        rc, out, err = await cli("-H", wifi.host, "status")
+        rc, out, err = await cli("-a", wifi.host, "status")
         assert rc == 0, err
         assert "1/" in out.splitlines()[0]
     finally:
-        rc, _, err = await cli("-H", wifi.host, "all-off", key=key)
+        rc, _, err = await cli("-a", wifi.host, "all-off", key=key)
     assert rc == 0, err
 
 
 
 @pytest.mark.wifi
 async def test_last_pick_reached_over_wifi_without_a_scan(wifi: WifiClient):
-    """No -a or -H: the remembered strip, straight over the LAN (a scan would also see strips not on the bench)."""
+    """No -a: the remembered strip, straight over the LAN (a scan would also see strips not on the bench)."""
     device_id = wifi.get("/v1/info").json()["id"]
     last = Path(CLI_CONFIG) / "art-ac-strip" / "last.json"
     last.parent.mkdir(parents=True, exist_ok=True)
