@@ -47,9 +47,9 @@ Pi) per zone, or build the strip with Wi-Fi.
   inheritable strip-wide default.
 - **A name** — "Grow lights" instead of `art-ac-strip-a1b2c3`, shared by BLE, the LAN, and mDNS.
   Clients key on the fixed id, so renaming never orphans them.
-- **Local Wi-Fi** — idle until you hand it a network over BLE; then a small REST API with a live
-  event stream, found over mDNS. It can also run its own network. BLE-only and Wi-Fi-only builds are
-  one setting away. See [`docs/WIFI.md`](docs/WIFI.md).
+- **Local Wi-Fi** — idle until you hand it a network, over BLE or from a phone; then a REST API with
+  a live event stream, found over mDNS. It can also run its own network. BLE-only and Wi-Fi-only
+  builds are one setting away. See [`docs/WIFI.md`](docs/WIFI.md).
 - **Security per radio** — BLE is `bonded` (the default), `open+hmac-cmd`, or `open`; the LAN is
   `open` (the default, a trusted network) or `hmac`. See [below](#which-security-mode).
 - **OTA updates** — over BLE or Wi-Fi, into a spare app slot; a bad image rolls back on its own.
@@ -108,7 +108,8 @@ past ~8 relays you'll want a GPIO expander. Details: [`docs/HARDWARE.md`](docs/H
    ```
 
    On an `open+hmac-cmd` build, `art-ac-strip enroll` first. No Bluetooth? Hold the button and join the
-   strip's [setup network](docs/WIFI.md#setting-it-up) from a phone: it opens a page that asks for your Wi-Fi. More in [`cli/`](cli/README.md).
+   strip's [setup network](docs/WIFI.md#setting-it-up) from a phone: a page asks for your Wi-Fi. More
+   in [`cli/`](cli/README.md).
 5. **Update later** over the air: `art-ac-strip ota art-ac-strip-<name>.bin` from a release, or
    `make ota` from a checkout. The USB cable can stay in the drawer.
 

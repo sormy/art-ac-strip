@@ -20,6 +20,7 @@ app. More in the [repository](https://github.com/${REPO}).
 | No Wi-Fi: Home Assistant over Bluetooth                                    | `ble.ble-auth-bonded`                     |
 | Several Bluetooth adapters or ESPHome proxies                              | `ble.ble-auth-hmac`                       |
 | Signed writes on your LAN too                                              | `ble-wifi.ble-auth-bonded.wifi-auth-hmac` |
+| No Bluetooth: Wi-Fi only, set up from a phone                              | `wifi.wifi-auth-open`                     |
 
 All 11 combinations are attached. ⚠️ **`-debug` builds carry a test backdoor** (anyone nearby can
 reset or pair the strip): bench only.
@@ -59,7 +60,7 @@ Outlets start off. A relay that clicks on its own means a wiring slip: unplug an
 
 ### ☐ 6. Connect
 
-**Home Assistant** (needs Bluetooth near the strip: an adapter or an ESPHome proxy):
+**Home Assistant** (with Bluetooth near the strip: an adapter or an ESPHome proxy):
 
 1. Install through HACS
    [![Open in HACS](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=sormy&repository=art-ac-strip-hass&category=integration)
@@ -67,6 +68,9 @@ Outlets start off. A relay that clicks on its own means a wiring slip: unplug an
 2. **Settings → Devices & services** → the discovered strip → **Add**.
 3. Hold the button **~2 s** until the LED breathes (10 s is a factory reset), then **Submit**.
 4. A Wi-Fi strip asks for your network, joins it, and runs over the LAN from then on.
+
+**No Bluetooth near the strip:** hold the button, join `art-ac-strip-XXXXXX` from a phone (password:
+the same name). A page asks for your Wi-Fi; once the strip joins, Home Assistant discovers it there.
 
 **No Home Assistant:** `uv tool install "git+https://github.com/${REPO}#subdirectory=cli"`, hold the
 button, then `art-ac-strip ui`.

@@ -362,7 +362,7 @@ like `ap`, but it leaves the window open.
 | `400`  | `bad_request`                 | malformed JSON, wrong types, bad lengths                                     |
 | `400`  | `bad_image`                   | the uploaded firmware failed validation                                      |
 | `401`  | `bad_signature`               | `hmac`: a write without a valid signature                                    |
-| `403`  | `setup_network`               | anything but `info`, `wifi`, `auth/secrets`, over the setup network          |
+| `403`  | `setup_network`               | the API beyond `info`, `wifi`, `auth/secrets`, over the setup network        |
 | `403`  | `window_closed`               | `hmac`: enrolling outside the button window, or a second secret in one       |
 | `404`  | `ssid_not_found`              | no such network in range                                                     |
 | `404`  | `no_such_port`                | outlet index past the last, or a malformed `/v1/ports/…` path                |
@@ -378,7 +378,8 @@ like `ap`, but it leaves the window open.
 | `503`  | `too_many_streams`            | all event streams in use (3 by default)                                      |
 
 A route the build doesn't have — `/v1/auth/*` on an `open` strip, `/v1/debug` on a release one —
-gets the HTTP server's own plain `404` or `405`, not JSON.
+gets the HTTP server's own plain `404` or `405`, not JSON. On the setup network an unknown path
+redirects to the setup page instead.
 
 ## Security
 

@@ -78,11 +78,11 @@ services_; [Adding a strip](#adding-a-strip) covers what setup asks.
 A strip with Wi-Fi is run over the LAN, however it was found. Found over Bluetooth, it's paired as its
 BLE mode asks (below), then setup asks for your Wi-Fi name and password: Home Assistant hands them to
 the strip over BLE, waits for it to join, and adds it at its new address. A strip already on a network
-skips the question; a wrong password or an unseen network asks again. A Wi-Fi-only strip gets there from a phone: hold its button and join its
-setup network, and a page asks for your Wi-Fi. Already on your network
-([WIFI.md](https://github.com/sormy/art-ac-strip/blob/main/docs/WIFI.md)), it's also found over
-zeroconf: confirm, and it's added. An older Bluetooth entry for it keeps working; delete it to have the
-strip found on the LAN.
+skips the question; a wrong password or an unseen network asks again. A Wi-Fi-only strip gets there
+from a phone: hold its button and join its setup network, and a page asks for your Wi-Fi. Already on
+your network ([WIFI.md](https://github.com/sormy/art-ac-strip/blob/main/docs/WIFI.md)), it's also
+found over zeroconf: confirm, and it's added. An older Bluetooth entry for it keeps working; delete it
+to have the strip found on the LAN.
 
 - **`open` LAN** — nothing to enter. Anyone on the network can switch the outlets.
 - **`hmac` LAN** — setup asks for a key: hold the strip's button until the LED breathes and leave it
