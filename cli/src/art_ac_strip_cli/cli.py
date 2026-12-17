@@ -11,13 +11,15 @@ import sys
 
 import aiohttp
 
-from . import ble_client, keystore, protocol as proto, tui, wifi_client
+from . import ble_client, finder, keystore, protocol as proto, tui, wifi_client
 from .protocol import PortPowerOnPolicy
 from .strip import Strip, set_port_policy, set_system_policy
 
 # Commands that only read (status is the default) — they don't need the open+hmac-cmd handshake.
 _READONLY = frozenset({"status", "version", "hold", "logs"})
 _BLE_ONLY = frozenset({"hold"})
+_PREFERS_BLE = frozenset({"hold", "enroll"})  # enroll: the BLE secret, which signs the LAN too
+_SWITCH = -1  # a run that ended asking for another strip; never an exit code
 _WIFI_FORGET = "forget"
 _BLE_WIFI_CMDS = frozenset({"status", "station"})
 _WIFI_JOIN_TIMEOUT_SEC = 45.0  # a scan, the handshake, and DHCP, with room for a slow router
@@ -66,6 +68,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
         default=proto.SCAN_TIMEOUT_S,
         help="scan window in seconds (default: %(default)s)",
     )
+    p.add_argument("-p", "--pick", action="store_true", help="choose the strip again instead of the last one")
     p.add_argument("-k", "--key", help="hmac secret as hex (else $ART_AC_STRIP_KEY, else the saved one)")
     sub = p.add_subparsers(dest="cmd")
 
@@ -186,7 +189,9 @@ def _parse_mask(text: str) -> int:
 async def _dispatch(args: argparse.Namespace) -> int:
     cmd = args.cmd or "status"
     if cmd == "scan":
-        found, wifi_found = await asyncio.gather(ble_client.scan(args.scan_timeout), _discover_wifi(args.scan_timeout))
+        found, wifi_found = await asyncio.gather(
+            ble_client.scan(args.scan_timeout), finder.discover_lan(args.scan_timeout)
+        )
         print(render_scan(found, wifi_found))
         return 0
     if cmd == "wifi":
@@ -194,12 +199,50 @@ async def _dispatch(args: argparse.Namespace) -> int:
     if cmd == "ota" and not os.path.isfile(args.file):
         print(f"error: no such file: {args.file}", file=sys.stderr)
         return 1
+    if not (args.host or args.address) and not await _aim(cmd, args, force=args.pick):
+        return 2
+    rc = await _run(cmd, args)
+    while rc == _SWITCH:
+        if not await _aim(cmd, args, force=True):
+            return 2
+        rc = await _run(cmd, args)
+    return rc
+
+
+async def _aim(cmd: str, args: argparse.Namespace, *, force: bool) -> bool:
+    """Point args at a strip: the last one picked, else a scan of both radios. Wi-Fi wins where the
+    strip has it and the command runs there. False when there's none to talk to."""
+    target = None if force else await _reachable_last()
+    if target is None:
+        target = await _pick(args.scan_timeout)
+        if target is None:
+            return False
+        finder.save_last(target)
+    lan = target.host is not None and not (cmd in _PREFERS_BLE and target.address is not None)
+    args.host, args.address = (target.host, None) if lan else (None, target.address)
+    return True
+
+
+async def _reachable_last() -> finder.Target | None:
+    """The last pick, if it still answers where it was; over BLE the connect does its own finding."""
+    last = finder.load_last()
+    if last is None or last.host is None:
+        return last
+    try:
+        if (await wifi_client.get_info(last.host)).id == last.id:
+            return last
+    except (aiohttp.ClientError, TimeoutError, OSError, wifi_client.WifiError):
+        pass
+    if last.address is not None:
+        return finder.Target(last.id, last.name, last.address, None)
+    print(f"{label(last.id, last.name)} isn't at {last.host} any more; scanning", file=sys.stderr)
+    return None
+
+
+async def _run(cmd: str, args: argparse.Namespace) -> int:
     if args.host:
         return await _over_wifi(cmd, args)
-
-    address = args.address or await _pick_address(args.scan_timeout)
-    if address is None:
-        return 2
+    address: str = args.address
     if cmd == "enroll":
         return await _enroll(address, args)  # writes a secret while the window's open
     try:
@@ -221,7 +264,8 @@ async def _dispatch(args: argparse.Namespace) -> int:
                 await _logs(strip)
             elif cmd == "ui":
                 await strip.ensure_controllable()  # refuse to enter the TUI if we can't control
-                await tui.run(strip)
+                if await tui.run(strip):
+                    return _SWITCH
             else:
                 await _apply(cmd, args, strip)
                 await _show_status(strip)
@@ -392,30 +436,27 @@ async def _show_status(strip: Strip) -> None:
     print(render_status(serial, name, await strip.read_status(), await strip.read_policy(), strip.port_count))
 
 
-async def _pick_address(scan_timeout: float) -> str | None:
-    print(f"scanning {scan_timeout:.0f}s for {proto.ADV_NAME_PREFIX}* …", file=sys.stderr)
-    found = await ble_client.scan(scan_timeout)
+async def _pick(scan_timeout: float) -> finder.Target | None:
+    print(f"scanning {scan_timeout:.0f}s for {proto.ADV_NAME_PREFIX}* over BLE and the LAN …", file=sys.stderr)
+    found = await finder.discover(scan_timeout)
     if not found:
         print("no art-ac-strip devices found", file=sys.stderr)
         return None
     if len(found) == 1:
-        print(f"found {found[0].name}  @{found[0].address}", file=sys.stderr)
-        return found[0].address
-    for i, f in enumerate(found):
-        print(f"  [{i}] {f.name}  @{f.address}", file=sys.stderr)
+        print(f"found {render_target(found[0])}", file=sys.stderr)
+        return found[0]
+    for i, target in enumerate(found):
+        print(f"  [{i}] {render_target(target)}", file=sys.stderr)
     try:
-        return found[int(input("pick: "))].address
+        return found[int(input("pick: "))]
     except (ValueError, IndexError, EOFError):
         print("error: invalid selection", file=sys.stderr)
         return None
 
 
-async def _discover_wifi(timeout: float) -> list[wifi_client.WifiFound]:
-    try:
-        return await wifi_client.discover(timeout)
-    except OSError as e:  # no usable network interface: BLE results still stand
-        print(f"warning: LAN discovery failed: {describe_error(e)}", file=sys.stderr)
-        return []
+def render_target(target: finder.Target) -> str:
+    ways = [f"wifi {target.host}" if target.host else None, f"ble @{target.address}" if target.address else None]
+    return f"{label(target.id, target.name)}  {'  '.join(w for w in ways if w)}"
 
 
 async def _over_wifi(cmd: str, args: argparse.Namespace) -> int:
@@ -440,7 +481,8 @@ async def _over_wifi(cmd: str, args: argparse.Namespace) -> int:
                 await _wifi_logs(strip)
             elif cmd == "ui":
                 await strip.ensure_controllable()
-                await tui.run(strip)
+                if await tui.run(strip):
+                    return _SWITCH
             else:
                 await _apply(cmd, args, strip)
                 await _show_status(strip)

@@ -23,6 +23,7 @@ from art_ac_strip_cli.tui import Action
         (b"o", Action.ALL_OFF),
         (b"p", Action.CYCLE_POLICY),
         (b"s", Action.CYCLE_SYSTEM),
+        (b"c", Action.SWITCH),
         (b"q", Action.QUIT),
         (b"\x1b", Action.QUIT),
         (b"\x03", Action.QUIT),

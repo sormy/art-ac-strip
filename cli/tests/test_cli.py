@@ -2,9 +2,10 @@ import argparse
 import asyncio
 import contextlib
 
+import aiohttp
 import pytest
 
-from art_ac_strip_cli import ble_client, cli, protocol as proto, tui, wifi_client
+from art_ac_strip_cli import ble_client, cli, finder, protocol as proto, tui, wifi_client
 from art_ac_strip_cli.protocol import PortPowerOnPolicy
 
 
@@ -1032,3 +1033,108 @@ def test_ble_wifi_on_a_strip_without_it(strip, capsys) -> None:
     strip.wifi_unsupported = True
     assert cli.main(["-a", "AA", "wifi", "status"]) == 1
     assert "doesn't take Wi-Fi over BLE" in capsys.readouterr().err
+
+
+# ---- which strip: both radios, Wi-Fi first, the last pick remembered ---------
+
+BOTH_ID = "art-ac-strip-a1b2c3"
+BOTH_BLE = ble_client.Found(BOTH_ID, "AA", None, False, "bonded", True)
+BOTH_LAN = wifi_client.WifiFound(BOTH_ID, "10.0.0.7:80", 6, "open", "v1", None)
+
+
+def patch_info(monkeypatch, answers: dict[str, str]) -> None:
+    """wifi_client.get_info: host → the id answering there; any other host is unreachable."""
+
+    async def get_info(host: str) -> wifi_client.Info:
+        if host not in answers:
+            raise aiohttp.ClientConnectionError("unreachable")
+        return wifi_client.Info(1, 6, answers[host], "v1", "open", None)
+
+    monkeypatch.setattr(wifi_client, "get_info", get_info)
+
+
+def test_pick_prefers_wifi_and_is_remembered(monkeypatch, fake_wifi, capsys) -> None:
+    _, hosts = fake_wifi
+    patch_scan(monkeypatch, [BOTH_BLE], [BOTH_LAN])
+    assert cli.main(["on", "1"]) == 0
+    assert hosts == ["10.0.0.7:80"]
+    assert "wifi 10.0.0.7:80  ble @AA" in capsys.readouterr().err
+    assert finder.load_last() == finder.Target(BOTH_ID, None, "AA", "10.0.0.7:80")
+
+
+def test_last_pick_used_without_a_scan(monkeypatch, fake_wifi) -> None:
+    _, hosts = fake_wifi
+    finder.save_last(finder.Target(BOTH_ID, None, "AA", "10.0.0.7:80"))
+    patch_info(monkeypatch, {"10.0.0.7:80": BOTH_ID})
+    patch_scan(monkeypatch, [])  # a scan would find nothing
+    assert cli.main([]) == 0
+    assert hosts == ["10.0.0.7:80"]
+
+
+@pytest.mark.parametrize("answers", [{}, {"10.0.0.7:80": "art-ac-strip-other"}])
+def test_last_pick_off_the_lan_falls_back_to_ble(monkeypatch, strip, fake_wifi, answers) -> None:
+    _, hosts = fake_wifi
+    finder.save_last(finder.Target(BOTH_ID, None, "AA", "10.0.0.7:80"))
+    patch_info(monkeypatch, answers)
+    patch_scan(monkeypatch, [])
+    assert cli.main([]) == 0
+    assert hosts == []
+
+
+def test_last_pick_gone_from_the_lan_scans_again(monkeypatch, strip, capsys) -> None:
+    finder.save_last(finder.Target(BOTH_ID, None, None, "10.0.0.7:80"))
+    patch_info(monkeypatch, {})
+    patch_scan(monkeypatch, [ble_client.Found("art-ac-strip-x", "XX", None, False, "open", False)])
+    assert cli.main([]) == 0
+    assert "isn't at 10.0.0.7:80 any more" in capsys.readouterr().err
+    assert finder.load_last() == finder.Target("art-ac-strip-x", None, "XX", None)
+
+
+def test_last_ble_pick_connects_directly(monkeypatch, strip) -> None:
+    finder.save_last(finder.Target("art-ac-strip-x", None, "XX", None))
+    patch_scan(monkeypatch, [])
+    assert cli.main([]) == 0
+
+
+def test_pick_flag_scans_past_the_last(monkeypatch, strip) -> None:
+    finder.save_last(finder.Target("art-ac-strip-old", None, "OLD", None))
+    patch_scan(monkeypatch, [ble_client.Found("art-ac-strip-x", "XX", None, False, "open", False)])
+    assert cli.main(["--pick"]) == 0
+    assert finder.load_last() == finder.Target("art-ac-strip-x", None, "XX", None)
+
+
+def test_hold_stays_on_ble_for_a_strip_with_both(monkeypatch, strip, fake_wifi) -> None:
+    _, hosts = fake_wifi
+    patch_scan(monkeypatch, [BOTH_BLE], [BOTH_LAN])
+    strip.disconnected.set()
+    assert cli.main(["hold"]) == 0
+    assert hosts == []
+
+
+def test_ui_switches_strips(monkeypatch, strip, fake_wifi) -> None:
+    fake, hosts = fake_wifi
+    patch_scan(
+        monkeypatch, [BOTH_BLE, ble_client.Found("art-ac-strip-x", "XX", None, False, "open", False)], [BOTH_LAN]
+    )
+    picks = iter(["0", "1"])
+    monkeypatch.setattr("builtins.input", lambda _: next(picks))
+    seen = []
+
+    async def fake_run(s) -> bool:
+        seen.append(s)
+        return len(seen) == 1  # the first session asks for another strip
+
+    monkeypatch.setattr(tui, "run", fake_run)
+    assert cli.main(["ui"]) == 0
+    assert seen == [fake, strip]
+    assert hosts == ["10.0.0.7:80"]
+    assert finder.load_last() == finder.Target("art-ac-strip-x", None, "XX", None)
+
+
+def test_ui_switch_with_nothing_to_pick_returns_2(monkeypatch, strip) -> None:
+    async def fake_run(s) -> bool:
+        return True
+
+    monkeypatch.setattr(tui, "run", fake_run)
+    patch_scan(monkeypatch, [])
+    assert cli.main(["-a", "AA", "ui"]) == 2

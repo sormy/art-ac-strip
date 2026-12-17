@@ -1,8 +1,8 @@
 # art-ac-strip — CLI
 
 A small command-line client for the [art-ac-strip](../README.md): find a strip, see its outlets, switch
-them, set what they do at power-on, name it, set up its Wi-Fi, and push firmware. It talks BLE by
-default, or the LAN API of a Wi-Fi build with `-H` ([`WIFI.md`](../docs/WIFI.md)).
+them, set what they do at power-on, name it, set up its Wi-Fi, and push firmware. It talks to a strip
+over the LAN API of a Wi-Fi build where it can ([`WIFI.md`](../docs/WIFI.md)), else over BLE.
 
 ## Install
 
@@ -32,12 +32,19 @@ art-ac-strip version             # firmware version and contract
 art-ac-strip logs                # stream the firmware log (debug builds; Ctrl-C to stop)
 art-ac-strip ota fw.bin          # push firmware, then reboot into it
 
-art-ac-strip -a AA:BB:CC:DD:EE:FF status   # a fixed BLE address, no scan
+art-ac-strip -p status                     # pick the strip again
+art-ac-strip -a AA:BB:CC:DD:EE:FF status   # this BLE address, no scan
+art-ac-strip -H 192.168.1.10 status        # this LAN host, no scan
 art-ac-strip -t 10 status                  # a longer scan
 ```
 
+Without `-a` or `-H`, the first run scans BLE and the LAN together, one entry per strip, and asks
+which when there are several. The pick is remembered (`~/.config/art-ac-strip/last.json`): later runs
+go straight to it, over Wi-Fi when it has it, else BLE; one that left the LAN falls back to BLE or a
+new scan. `hold` and `enroll` stay on BLE.
+
 The same commands work through make: `make status`, `make ui`, `make logs HOST=<host>`
-(`ADDRESS=<address>` for a fixed BLE strip). With several strips in range you get a numbered prompt.
+(`ADDRESS=<address>` for a fixed BLE strip).
 
 Every command except `scan` ends with the strip's state:
 
@@ -122,11 +129,11 @@ when the strip's contract version doesn't match the CLI's.
 Grow lights (art-ac-strip-f4dc42)   2/6 on
  [0:off]  [1:off] >[2:ON ]<  [3:off]  [4:off]  [5:off]
 port 2 power-on: off   (system policy: off)
-←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  q quit
+←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  c strip  q quit
 ```
 
 - **←/→** (`h`/`l`) select, **↑/↓** (`k`/`j`) switch, **space** toggles, **a**/**o** all on/off,
-  **q**/**Esc** quits.
+  **c** picks another strip, **q**/**Esc** quits.
 - **p** cycles the outlet's power-on policy (off → on → last → inherit); **s** cycles the system
   policy (off → on → last).
 - It follows the strip live, so another client's switch shows up at once.

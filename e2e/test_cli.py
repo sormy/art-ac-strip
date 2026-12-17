@@ -1,6 +1,7 @@
 """The CLI against the real strip: the shipped `art-ac-strip` command, checked through the harness's own link."""
 
 import asyncio
+import json
 import os
 import tempfile
 from pathlib import Path
@@ -90,3 +91,19 @@ async def test_switch_over_wifi(wifi: WifiClient):
         rc, _, err = await cli("-H", wifi.host, "all-off", key=key)
     assert rc == 0, err
 
+
+
+@pytest.mark.wifi
+async def test_last_pick_reached_over_wifi_without_a_scan(wifi: WifiClient):
+    """No -a or -H: the remembered strip, straight over the LAN (a scan would also see strips not on the bench)."""
+    device_id = wifi.get("/v1/info").json()["id"]
+    last = Path(CLI_CONFIG) / "art-ac-strip" / "last.json"
+    last.parent.mkdir(parents=True, exist_ok=True)
+    last.write_text(json.dumps({"id": device_id, "name": None, "address": None, "host": wifi.host}))
+    try:
+        rc, out, err = await cli("status")
+    finally:
+        last.unlink()
+    assert rc == 0, err
+    assert device_id in out.splitlines()[0]
+    assert "scanning" not in err

@@ -3,7 +3,7 @@ UV ?= uv
 
 # Firmware image pushed by `make ota`; override with `make ota FW=/path/to.bin`.
 FW ?= ../firmware/.build/release/art-ac-strip.bin
-# Which strip, and over which link: ADDRESS=<BLE address>, or HOST=<host> for Wi-Fi; neither scans BLE.
+# Which strip, and over which link: ADDRESS=<BLE address>, or HOST=<host> for Wi-Fi; neither: the last pick.
 STRIP := $(if $(ADDRESS),-a $(ADDRESS)) $(if $(HOST),-H $(HOST))
 
 help:

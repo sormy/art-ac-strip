@@ -29,6 +29,7 @@ class Action(Enum):
     ALL_OFF = auto()
     CYCLE_POLICY = auto()  # cycle the selected port's power-on policy
     CYCLE_SYSTEM = auto()  # cycle the system policy
+    SWITCH = auto()  # leave for another strip
     QUIT = auto()
 
 
@@ -48,6 +49,7 @@ _KEYS = {
     b"o": Action.ALL_OFF,
     b"p": Action.CYCLE_POLICY,
     b"s": Action.CYCLE_SYSTEM,
+    b"c": Action.SWITCH,
     b"q": Action.QUIT,
     b"\x1b": Action.QUIT,
     b"\x03": Action.QUIT,
@@ -93,12 +95,13 @@ def render(serial: str, mask: int, policy: proto.PowerOnPolicy, selected: int, p
             "".join(cells),
             f"port {selected} power-on: {_port_policy_label(policy.per_port[selected], policy.system)}"
             f"   (system policy: {policy.system.name.lower()})",
-            "←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  q quit",
+            "←/→ select  ↑/↓ on/off  space toggle  a/o all  p port-policy  s system-policy  c strip  q quit",
         ]
     )
 
 
-async def run(strip: Strip) -> None:  # pragma: no cover
+async def run(strip: Strip) -> bool:  # pragma: no cover
+    """Until quit or a dropped link; True when the user asked for another strip."""
     if not sys.stdin.isatty():
         raise RuntimeError("interactive mode needs a terminal")
 
@@ -114,6 +117,7 @@ async def run(strip: Strip) -> None:  # pragma: no cover
     fd = sys.stdin.fileno()
     old_attrs = termios.tcgetattr(fd)
     quit_evt = asyncio.Event()
+    switch = False
     failure: list[BaseException] = []  # a write that fails ends the session, surfaced once
 
     def draw() -> None:
@@ -157,8 +161,10 @@ async def run(strip: Strip) -> None:  # pragma: no cover
             quit_evt.set()
 
     def on_key() -> None:
+        nonlocal switch
         action = decode_key(os.read(fd, 8))
-        if action is Action.QUIT:
+        if action in (Action.QUIT, Action.SWITCH):
+            switch = action is Action.SWITCH
             quit_evt.set()
         elif action is Action.LEFT:
             state["selected"] = (state["selected"] - 1) % strip.port_count
@@ -189,3 +195,4 @@ async def run(strip: Strip) -> None:  # pragma: no cover
         raise failure[0]
     if strip.disconnected.is_set() and not quit_evt.is_set():
         raise ConnectionError(f"connection lost: {strip.link_error}" if strip.link_error else "connection lost")
+    return switch
