@@ -63,7 +63,8 @@ add_tt_test_stubbed(test_pairing ../main/pairing.c fakes/fake_led.c)
 add_tt_test_stubbed(test_debug   ../main/debug.c ../main/pairing.c
                                  fakes/fake_led.c fakes/fake_button.c fakes/fake_config.c)
 target_compile_definitions(test_debug PRIVATE CONFIG_APP_SETUP_WINDOW_SEC=300)
-add_tt_test_stubbed(test_wifi    ../main/wifi.c ../main/wifi_sm.c ../main/pairing.c
+add_tt_test_stubbed(test_captive_dns ../main/captive_dns.c)
+add_tt_test_stubbed(test_wifi    ../main/wifi.c ../main/wifi_sm.c ../main/pairing.c ../main/captive_dns.c
                                  stubs/wifi_stubs.c stubs/nvs_stub.c fakes/fake_led.c fakes/fake_ota.c)
 target_compile_definitions(test_wifi PRIVATE CONFIG_APP_HAS_WIFI=1 CONFIG_APP_SETUP_WINDOW_SEC=300)
 
@@ -74,7 +75,7 @@ add_tt_test_stubbed(test_rest_auth ${rest_auth_srcs})
 foreach(t test_rest test_rest_sse test_rest_hmac)
     add_tt_test_stubbed(${t} ../main/rest.c ../main/rest_sse.c ../main/rest_json.c ../main/wifi_sm.c
                              ../main/api.c ../main/utf8.c ../main/pairing.c ../main/debug.c ../main/debug_log.c
-                             ${rest_auth_srcs} stubs/httpd_stub.c fakes/fake_wifi.c fakes/fake_ota.c
+                             ${rest_auth_srcs} stubs/httpd_stub.c stubs/setup_page_stub.c fakes/fake_wifi.c fakes/fake_ota.c
                              fakes/fake_ports.c fakes/fake_led.c fakes/fake_button.c fakes/fake_config.c)
     target_link_libraries(${t} PRIVATE cjson)
     target_compile_definitions(${t} PRIVATE CONFIG_APP_HAS_WIFI=1 CONFIG_APP_SETUP_WINDOW_SEC=300)

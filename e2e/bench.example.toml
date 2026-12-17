@@ -8,6 +8,8 @@ flash = "auto"                      # auto: USB when a port is attached, else BL
 [wifi]                              # Wi-Fi builds join it over BLE; unset → the Wi-Fi tests skip
 ssid = "My Network"
 psk = "hunter22"
+phone = "bench-laptop"              # optional: a Linux host (ssh) that plays a phone on the setup network, see phone.py
+phone_iface = "wlan0"               # its Wi-Fi interface, borrowed for the run
 
 [hass]                              # a live Home Assistant; unset → the HA tests skip
 url = "http://homeassistant.local:8123"

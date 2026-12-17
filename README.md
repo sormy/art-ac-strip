@@ -107,8 +107,8 @@ past ~8 relays you'll want a GPIO expander. Details: [`docs/HARDWARE.md`](docs/H
    art-ac-strip -a <address> wifi station home-wifi  # join your Wi-Fi over BLE
    ```
 
-   On an `open+hmac-cmd` build, `art-ac-strip enroll` first. No Bluetooth? Join the strip's
-   [setup network](docs/WIFI.md#setting-it-up) instead. More in [`cli/`](cli/README.md).
+   On an `open+hmac-cmd` build, `art-ac-strip enroll` first. No Bluetooth? Hold the button and join the
+   strip's [setup network](docs/WIFI.md#setting-it-up) from a phone: it opens a page that asks for your Wi-Fi. More in [`cli/`](cli/README.md).
 5. **Update later** over the air: `art-ac-strip ota art-ac-strip-<name>.bin` from a release, or
    `make ota` from a checkout. The USB cable can stay in the drawer.
 

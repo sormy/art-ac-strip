@@ -27,6 +27,10 @@ typedef struct {
     void          *user_ctx;
 } httpd_uri_t;
 
+typedef enum { HTTPD_404_NOT_FOUND = 404 } httpd_err_code_t;
+typedef esp_err_t (*httpd_err_handler_func_t)(httpd_req_t *r, httpd_err_code_t err);
+#define HTTPD_RESP_USE_STRLEN -1
+
 typedef void (*httpd_close_func_t)(httpd_handle_t hd, int sockfd);
 typedef void (*httpd_work_fn_t)(void *arg);
 
@@ -55,6 +59,7 @@ extern int       g_stub_httpd_recv_timeouts;   // httpd_req_recv times out this 
 extern char      g_stub_httpd_status[32];
 extern char      g_stub_httpd_type[32];
 extern char      g_stub_httpd_body[STUB_HTTPD_BODY_MAX];
+extern char      g_stub_httpd_location[64];   // the Location header sent, "" for none
 
 extern int       g_stub_httpd_local_family;   // AF_INET, AF_INET6 (v4-mapped), or other
 extern uint32_t  g_stub_httpd_local_ip;       // network order
@@ -77,6 +82,9 @@ esp_err_t stub_httpd_request_len(httpd_method_t method, const char *uri, const c
 
 esp_err_t httpd_start(httpd_handle_t *handle, const httpd_config_t *config);
 esp_err_t httpd_register_uri_handler(httpd_handle_t handle, const httpd_uri_t *uri);
+esp_err_t httpd_register_err_handler(httpd_handle_t handle, httpd_err_code_t error, httpd_err_handler_func_t fn);
+esp_err_t httpd_resp_send_err(httpd_req_t *r, httpd_err_code_t error, const char *msg);
+esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *field, const char *value);
 int       httpd_req_to_sockfd(httpd_req_t *r);
 int       httpd_send(httpd_req_t *r, const char *buf, size_t buf_len);
 int       httpd_socket_send(httpd_handle_t hd, int sockfd, const char *buf, size_t buf_len, int flags);

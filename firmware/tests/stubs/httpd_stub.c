@@ -17,6 +17,7 @@ int       g_stub_httpd_recv_err;
 char      g_stub_httpd_status[32];
 char      g_stub_httpd_type[32];
 char      g_stub_httpd_body[STUB_HTTPD_BODY_MAX];
+char      g_stub_httpd_location[64];
 int       g_stub_httpd_local_family;
 uint32_t  g_stub_httpd_local_ip;
 int       g_stub_httpd_sockname_err;
@@ -38,6 +39,7 @@ static char s_header_values[MAX_HEADERS][HEADER_MAX];
 
 static httpd_uri_t            s_routes[MAX_ROUTES];
 static httpd_uri_match_func_t s_match;
+static httpd_err_handler_func_t s_not_found;
 static int         s_route_count;
 static const char *s_body;
 static size_t      s_body_len;
@@ -58,6 +60,7 @@ void stub_httpd_reset(void) {
     memset(s_sent, 0, sizeof s_sent);
     s_route_count = 0;
     s_match = NULL;
+    s_not_found = NULL;
     memset(s_header_names, 0, sizeof s_header_names);
 }
 
@@ -110,12 +113,18 @@ esp_err_t httpd_register_uri_handler(httpd_handle_t handle, const httpd_uri_t *u
     return ESP_OK;
 }
 
+esp_err_t httpd_register_err_handler(httpd_handle_t handle, httpd_err_code_t error, httpd_err_handler_func_t fn) {
+    (void)handle;
+    if (error == HTTPD_404_NOT_FOUND) s_not_found = fn;
+    return ESP_OK;
+}
+
 esp_err_t stub_httpd_request(httpd_method_t method, const char *uri, const char *body) {
     return stub_httpd_request_len(method, uri, body ? body : "", body ? strlen(body) : 0);
 }
 
 esp_err_t stub_httpd_request_len(httpd_method_t method, const char *uri, const char *body, size_t len) {
-    g_stub_httpd_status[0] = g_stub_httpd_type[0] = g_stub_httpd_body[0] = '\0';
+    g_stub_httpd_status[0] = g_stub_httpd_type[0] = g_stub_httpd_body[0] = g_stub_httpd_location[0] = '\0';
     s_body = body;
     s_body_len = len;
     s_body_pos = 0;
@@ -128,7 +137,7 @@ esp_err_t stub_httpd_request_len(httpd_method_t method, const char *uri, const c
         bool hit = s_match ? s_match(tpl, uri, path) : strlen(tpl) == path && strncmp(tpl, uri, path) == 0;
         if (s_routes[i].method == method && hit) return s_routes[i].handler(&r);
     }
-    return ESP_ERR_NOT_FOUND;
+    return s_not_found ? s_not_found(&r, HTTPD_404_NOT_FOUND) : ESP_ERR_NOT_FOUND;
 }
 
 int httpd_req_to_sockfd(httpd_req_t *r) { return r->fd; }
@@ -237,8 +246,21 @@ esp_err_t httpd_resp_set_type(httpd_req_t *r, const char *type) {
     return ESP_OK;
 }
 
+esp_err_t httpd_resp_set_hdr(httpd_req_t *r, const char *field, const char *value) {
+    (void)r;
+    if (strcasecmp(field, "Location") == 0) strncpy(g_stub_httpd_location, value, sizeof g_stub_httpd_location - 1);
+    return ESP_OK;
+}
+
+esp_err_t httpd_resp_send_err(httpd_req_t *r, httpd_err_code_t error, const char *msg) {
+    (void)msg;
+    if (error == HTTPD_404_NOT_FOUND) httpd_resp_set_status(r, "404 Not Found");
+    return httpd_resp_send(r, "", 0);
+}
+
 esp_err_t httpd_resp_send(httpd_req_t *r, const char *buf, ssize_t buf_len) {
     (void)r;
+    if (buf_len == HTTPD_RESP_USE_STRLEN) buf_len = (ssize_t)strlen(buf);
     size_t n = (size_t)buf_len < sizeof g_stub_httpd_body - 1 ? (size_t)buf_len : sizeof g_stub_httpd_body - 1;
     memcpy(g_stub_httpd_body, buf, n);
     g_stub_httpd_body[n] = '\0';

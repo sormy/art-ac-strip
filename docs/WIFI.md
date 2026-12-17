@@ -54,7 +54,10 @@ afterwards: hold the button, then `art-ac-strip -H <ip> enroll` from your own ne
 
 1. Hold the button 2 s. The LED breathes and the strip raises a **setup network** named after itself
    (`art-ac-strip-XXXXXX`, password = the same name) for 5 minutes.
-2. Join it and pick a mode:
+2. Join it. **A phone opens the setup page by itself**: type your network and its password, Join.
+   The page shows a wrong password or an unseen network; on success the strip leaves the setup network,
+   the phone drops back to its own, and Home Assistant finds the strip there. A laptop that doesn't
+   pop it up: browse to `http://192.168.4.1/`. Or pick a mode with the CLI:
 
    ```sh
    art-ac-strip wifi station home-wifi        # prompts for the password
@@ -67,10 +70,13 @@ afterwards: hold the button, then `art-ac-strip -H <ip> enroll` from your own ne
    is saved at once and takes over half a second after the reply.
 
 On an `hmac` strip the CLI also enrolls itself in this step: it sends its secret along (a new one
-the first time) and keeps it.
+the first time) and keeps it. The page enrolls nobody: Home Assistant asks for a button hold when it
+adds the strip.
 
-The setup network serves only `info`, `wifi`, and `auth/secrets`: everything else answers
-`403 setup_network` there, since its password is no secret. From your own network, an already-joined
+The setup network serves only the page, `info`, `wifi`, and `auth/secrets`: the rest of the API
+answers `403 setup_network` there, since its password is no secret. It's a captive portal: its DNS
+answers every name with `192.168.4.1`, and any other path redirects (`302`) to the page, which is what
+makes a phone open it. From your own network, an already-joined
 strip stays fully controllable while the window is open.
 
 The window closes on the first of: a station join that gets a lease, a saved AP, an enroll, a short

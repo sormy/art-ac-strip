@@ -47,11 +47,14 @@
 #define STAGED_JSON      "{\"staged\":true}"
 #define REBOOTING_JSON   "{\"rebooting\":true}"
 #define MAX_URI_HANDLERS 20
+#define SETUP_PAGE_URL   "http://" WIFI_AP_IP "/"
+#define HTML_TYPE        "text/html"
 #define ENROLLED_JSON    "{\"enrolled\":true}"
 #define JSON_TYPE        "application/json"
 
 #define HTTP_200 "200 OK"
 #define HTTP_202 "202 Accepted"
+#define HTTP_302 "302 Found"
 #define HTTP_400 "400 Bad Request"
 #define HTTP_401 "401 Unauthorized"
 #define HTTP_403 "403 Forbidden"
@@ -309,6 +312,22 @@ static bool refused_on_setup(httpd_req_t *r, esp_err_t *reply) {
     return true;
 }
 
+extern const char SETUP_PAGE[] asm("_binary_setup_html_start");   // nul-terminated by EMBED_TXTFILES
+
+static esp_err_t get_setup_page(httpd_req_t *r) {
+    if (!wifi_is_setup_address(local_ipv4(r))) return httpd_resp_send_err(r, HTTPD_404_NOT_FOUND, NULL);
+    httpd_resp_set_type(r, HTML_TYPE);
+    return httpd_resp_send(r, SETUP_PAGE, HTTPD_RESP_USE_STRLEN);
+}
+
+// A phone's captive-portal probe lands here: sending it to the setup page makes the phone open it.
+static esp_err_t not_found(httpd_req_t *r, httpd_err_code_t err) {
+    if (!wifi_is_setup_address(local_ipv4(r))) return httpd_resp_send_err(r, err, NULL);
+    httpd_resp_set_status(r, HTTP_302);
+    httpd_resp_set_hdr(r, "Location", SETUP_PAGE_URL);
+    return httpd_resp_send(r, NULL, 0);
+}
+
 static esp_err_t get_ports(httpd_req_t *r) {
     esp_err_t reply;
     if (refused_on_setup(r, &reply)) return reply;
@@ -529,6 +548,7 @@ static void on_session_closed(httpd_handle_t server, int fd) {
 }
 
 static const httpd_uri_t ROUTES[] = {
+    { .uri = "/", .method = HTTP_GET, .handler = get_setup_page },
     { .uri = "/v1/info", .method = HTTP_GET, .handler = get_info },
     { .uri = "/v1/wifi", .method = HTTP_GET, .handler = get_wifi },
     { .uri = "/v1/wifi", .method = HTTP_PUT, .handler = put_wifi },
@@ -603,6 +623,7 @@ esp_err_t rest_init(const char *device_id) {
     httpd_handle_t server;
     ESP_RETURN_ON_ERROR(httpd_start(&server, &cfg), TAG, "httpd_start");
     ESP_RETURN_ON_ERROR(register_routes(server, ROUTES, COUNT(ROUTES)), TAG, "routes");
+    ESP_RETURN_ON_ERROR(httpd_register_err_handler(server, HTTPD_404_NOT_FOUND, not_found), TAG, "404");
     if (WIFI_SIGNED) ESP_RETURN_ON_ERROR(register_routes(server, AUTH_ROUTES, COUNT(AUTH_ROUTES)), TAG, "routes");
 #if CONFIG_APP_DEBUG_HOOKS
     ESP_RETURN_ON_ERROR(register_routes(server, DEBUG_ROUTES, COUNT(DEBUG_ROUTES)), TAG, "routes");

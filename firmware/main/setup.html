@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Strip setup</title>
+<style>
+body { font: 16px/1.4 system-ui, sans-serif; max-width: 22rem; margin: 2rem auto; padding: 0 1rem; color: #222; }
+h1 { font-size: 1.3rem; margin-bottom: 0; }
+#id { color: #666; margin-top: .2rem; }
+label { display: block; margin-top: 1rem; }
+input, button { font: inherit; width: 100%; box-sizing: border-box; padding: .6rem; margin-top: .3rem; }
+button { margin-top: 1.4rem; }
+#status { margin-top: 1rem; min-height: 3rem; }
+.error { color: #b00020; }
+</style>
+</head>
+<body>
+<h1>Join your Wi-Fi</h1>
+<p id="id"></p>
+<form id="join">
+<label>Network <input id="ssid" required maxlength="32" autocapitalize="off" autocorrect="off"></label>
+<label>Password <input id="psk" type="password" maxlength="63" placeholder="empty for an open network"></label>
+<button id="go">Join</button>
+</form>
+<p id="status"></p>
+<script>
+const POLL_MS = 1000;
+const REASONS = {
+  auth_failed: "Wrong password.",
+  ssid_not_found: "No network by that name in range. 2.4 GHz only.",
+  join_failed: "Couldn't join that network.",
+  storage_failed: "The strip couldn't save the network.",
+  bad_request: "The name is 1–32 bytes; the password is empty or 8–63 characters.",
+};
+const $ = (id) => document.getElementById(id);
+
+function show(text, error) {
+  $("status").textContent = text;
+  $("status").className = error ? "error" : "";
+  $("go").disabled = !error && text !== "";
+}
+
+function joined() {
+  show("Joined. The strip left this setup network for yours: put your phone back on it, " +
+       "and Home Assistant finds the strip there.");
+}
+
+async function poll(ssid) {
+  let wifi;
+  try {
+    wifi = await (await fetch("/v1/wifi")).json();
+  } catch {
+    return joined();   // a join that works takes the setup network down with it
+  }
+  if (wifi.state === "connected" && wifi.ssid === ssid) return joined();
+  if (wifi.state !== "joining") return show(REASONS[wifi.error] || "Couldn't join that network.", true);
+  setTimeout(() => poll(ssid), POLL_MS);
+}
+
+$("join").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const ssid = $("ssid").value;
+  show("Joining " + ssid + "…");
+  try {
+    const reply = await fetch("/v1/wifi", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ mode: "station", ssid, psk: $("psk").value }),
+    });
+    if (!reply.ok) return show(REASONS[(await reply.json()).error] || "The strip said no.", true);
+  } catch {
+    return show("Lost the strip. Is the phone still on its network?", true);
+  }
+  poll(ssid);
+});
+
+fetch("/v1/info").then((r) => r.json()).then((info) => { $("id").textContent = info.name || info.id; });
+</script>
+</body>
+</html>

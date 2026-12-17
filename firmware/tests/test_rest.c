@@ -350,6 +350,30 @@ static void test_setup_network_serves_no_control(void) {
     }
 }
 
+static void test_setup_page_only_on_setup_network(void) {
+    reset();
+    stub_httpd_request(HTTP_GET, "/", NULL);
+    TT_ASSERT(status_is("404 Not Found"));
+    g_fake_wifi_on_setup = true;
+    stub_httpd_request(HTTP_GET, "/", NULL);
+    TT_ASSERT_EQ(strcmp(g_stub_httpd_type, "text/html"), 0);
+    TT_ASSERT(body_has("<!DOCTYPE html>"));
+}
+
+static void test_unknown_path_sends_setup_network_to_the_page(void) {
+    const char *probes[] = { "/generate_204", "/hotspot-detect.html", "/connecttest.txt", "/v2/anything" };
+    for (size_t i = 0; i < sizeof probes / sizeof probes[0]; i++) {
+        reset();
+        stub_httpd_request(HTTP_GET, probes[i], NULL);
+        TT_ASSERT(status_is("404 Not Found"));
+        TT_ASSERT_EQ(g_stub_httpd_location[0], '\0');
+        g_fake_wifi_on_setup = true;
+        stub_httpd_request(HTTP_GET, probes[i], NULL);
+        TT_ASSERT(status_is("302 Found"));
+        TT_ASSERT_EQ(strcmp(g_stub_httpd_location, "http://192.168.4.1/"), 0);
+    }
+}
+
 typedef struct {
     int      family;
     int      sockname_err;
@@ -573,6 +597,8 @@ TT_MAIN({
     TT_RUN(test_policy_rejections);
     TT_RUN(test_control_bodies_checked);
     TT_RUN(test_setup_network_serves_no_control);
+    TT_RUN(test_setup_page_only_on_setup_network);
+    TT_RUN(test_unknown_path_sends_setup_network_to_the_page);
     TT_RUN(test_local_address_reported);
     TT_RUN(test_ota_streams_and_stages);
     TT_RUN(test_ota_errors_map_to_http);

@@ -122,7 +122,7 @@ What still holds:
   their own firmware, which undoes an `hmac` LAN: pair `hmac` on the LAN with `bonded` or
   `open+hmac-cmd` on BLE.
 - **The setup network is button-only.** It comes up for 5 minutes on a 2 s hold and serves just
-  `info`, `wifi`, and (`hmac`) enrollment — no outlet control. Its password is the device id, which
+  the setup page, `info`, `wifi`, and (`hmac`) enrollment — no outlet control. Its password is the device id, which
   anyone nearby can read off the air — and with it, decrypt a session whose join they caught,
   including the Wi-Fi password and any secret sent. The button and the short window are the guard.
 - **No fallback network.** A station strip that loses its router keeps retrying and never raises a

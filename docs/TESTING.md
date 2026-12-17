@@ -48,8 +48,12 @@ no rebuild: `make test`.
      **Automation → System Events** (Privacy & Security). The suite accepts the pairing alert and
      forgets bonds in System Settings by UI automation; validated on macOS 26. Check:
      `osascript -e 'tell application "System Events" to count processes'` prints a number.
-6. **Wi-Fi**: the host and the board's network must route to each other (mDNS included). The Mac
-   stays on its network: the suite provisions the board over BLE, never through its setup network.
+6. **Wi-Fi**: the host and the board's network must route to each other (mDNS included). The host
+   stays on its network: the suite provisions the board over BLE.
+7. **A phone** (optional): a Linux host that lends its Wi-Fi to play a phone on the setup network
+   ([`e2e/phone.py`](../e2e/phone.py)): ifupdown, `wpa_supplicant`, `python3`, passwordless `sudo`, and
+   2.4 GHz. Set `phone` (an ssh destination over a *wired* link — the Wi-Fi is the one it lends) and
+   `phone_iface` in `bench.toml`.
 
 ## The matrix
 
@@ -80,17 +84,17 @@ A `wifi` build has no BLE to be driven or joined over, and needs USB: the runner
 which keeps the saved network (a USB flash leaves NVS alone). Pytest then runs with `--no-ble`
 (`E2E_NO_BLE`, `STRIP_HOST`): every test that needs BLE skips, the rest run over Wi-Fi.
 
-| Marker                   | What                                                                                          |
-| ------------------------ | --------------------------------------------------------------------------------------------- |
-| `smoke`                  | liveness, first                                                                               |
-| `main`                   | control, state, policy, name                                                                  |
-| `extended`               | window, reboot persistence, notify                                                            |
-| `regression`             | one test per shipped bug                                                                      |
-| `bonded`, `hmac`, `open` | mode-specific: pairing, signing, the open contract                                            |
-| `wifi`                   | the REST API, Wi-Fi over BLE, both radios on one state, a failed join, an update              |
-| `cli`                    | the shipped `art-ac-strip` command, over BLE and the LAN                                      |
-| `hass`                   | HA adds the strip over mDNS or its adapter, joining a Wi-Fi build; switches, follows, removes |
-| `destructive`            | factory resets and forgets; ordered last                                                      |
+| Marker                   | What                                                                                             |
+| ------------------------ | ------------------------------------------------------------------------------------------------ |
+| `smoke`                  | liveness, first                                                                                  |
+| `main`                   | control, state, policy, name                                                                     |
+| `extended`               | window, reboot persistence, notify                                                               |
+| `regression`             | one test per shipped bug                                                                         |
+| `bonded`, `hmac`, `open` | mode-specific: pairing, signing, the open contract                                               |
+| `wifi`                   | the REST API, Wi-Fi over BLE, both radios on one state, a failed join, an update, the setup page |
+| `cli`                    | the shipped `art-ac-strip` command, over BLE and the LAN                                         |
+| `hass`                   | HA adds the strip over mDNS or its adapter, joining a Wi-Fi build; switches, follows, removes    |
+| `destructive`            | factory resets and forgets; ordered last                                                         |
 
 ## Reading results
 
@@ -104,8 +108,6 @@ then fix.
 
 ## Not automated
 
-- **Setup network**: joining a strip's own network takes a second device — the bench host stays on its
-  network ([E2E.md](E2E.md#wi-fi)).
 - **Release builds**: no test hooks. Flash `make release flash`, check `art-ac-strip status`, an
   outlet, and a button press by hand.
 - **Upgrades from a past release**: every flash here is fresh over USB, bootloader included, so an old

@@ -42,8 +42,8 @@ the spec, this page never repeats it.
 ## Wi-Fi
 
 - [ ] **Router drop** — power the router off and on → the strip rejoins with backoff, no button
-- [ ] **Setup from a phone** — hold the button, join the setup network from a phone, set the home
-      network with the CLI or `curl`
+- [ ] **Setup from a phone** — hold the button, join the setup network from an iPhone and an Android
+      phone → the setup page pops up by itself; join the home network through it → HA discovers the strip
 - [ ] **Light sleep** — response time, free RAM, and BLE + Wi-Fi coexistence on a release build
 
 ## Home Assistant UI

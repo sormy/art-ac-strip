@@ -108,6 +108,8 @@ class Bench:
         env = {
             "E2E_WIFI_SSID": wifi.get("ssid", ""),
             "E2E_WIFI_PSK": wifi.get("psk", ""),
+            "E2E_PHONE_SSH": wifi.get("phone", ""),
+            "E2E_PHONE_IFACE": wifi.get("phone_iface", ""),
             "E2E_HASS_URL": hass.get("url", ""),
             "E2E_HASS_SSH": hass.get("ssh", ""),
             "E2E_HASS_TOKEN": hass.get("token", ""),

@@ -64,10 +64,6 @@ Open work by area; the history lives in git. `[ ]` open · `[?]` done, needs a h
   BlueZ #21 hang into errors; still missing: detect N encryption failures in a row, `remove_bond()`, and
   raise a repair issue asking for a re-pair in the window.
 
-- [ ] **Set up a Wi-Fi-only build without the CLI.** With no BLE, its first join runs over its own setup
-  network, which HA can't reach; today that takes the CLI (or `curl`). A small setup page on the setup
-  network would let a phone do it.
-
 ## Release
 
 - [ ] **Monorepo releases beyond firmware** (weekly firmware releases ship from `release.yml`):

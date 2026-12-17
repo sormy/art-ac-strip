@@ -14,6 +14,7 @@
 #include <nvs.h>
 #include <sdkconfig.h>
 
+#include "captive_dns.h"
 #include "device_id.h"
 #include "led.h"
 #include "ota.h"
@@ -99,6 +100,7 @@ static void set_ap(wifi_sm_ap_t which) {
     s_clients = 0;
     portEXIT_CRITICAL(&s_mux);
     publish_link();
+    if (which != WIFI_SM_AP_SETUP) captive_dns_stop();
     if (which == WIFI_SM_AP_OFF) {
         esp_err_t err = esp_wifi_set_mode(WIFI_MODE_STA);
         if (err != ESP_OK) ESP_LOGE(TAG, "AP down failed err=%d", err);
@@ -123,6 +125,8 @@ static void set_ap(wifi_sm_ap_t which) {
     if (err != ESP_OK) ESP_LOGE(TAG, "AP up ssid=%s failed err=%d", creds.ssid, err);
     else ESP_LOGI(TAG, "AP up ssid=%s %s%s", creds.ssid, creds.psk[0] ? "wpa2/wpa3" : "open",
                   which == WIFI_SM_AP_SETUP ? " (setup)" : "");
+    if (err == ESP_OK && which == WIFI_SM_AP_SETUP && (err = captive_dns_start(WIFI_AP_IP)) != ESP_OK)
+        ESP_LOGE(TAG, "setup page unreachable by name: dns err=%d", err);
 }
 
 static void join_network(const creds_t *c) {

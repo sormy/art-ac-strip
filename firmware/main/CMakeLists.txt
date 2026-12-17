@@ -22,11 +22,13 @@ set(requires
 if(CONFIG_APP_HAS_BLE)
     list(APPEND srcs "ble_proto.c" "ble.c")
 endif()
+set(embed)
 if(CONFIG_APP_HAS_WIFI)
-    list(APPEND srcs "wifi_sm.c" "wifi.c" "rest_json.c" "rest.c" "rest_sse.c" "rest_auth.c")
+    list(APPEND srcs "wifi_sm.c" "wifi.c" "captive_dns.c" "rest_json.c" "rest.c" "rest_sse.c" "rest_auth.c")
+    list(APPEND embed "setup.html")
 endif()
 
-idf_component_register(SRCS ${srcs} INCLUDE_DIRS "." PRIV_REQUIRES ${requires})
+idf_component_register(SRCS ${srcs} INCLUDE_DIRS "." PRIV_REQUIRES ${requires} EMBED_TXTFILES ${embed})
 
 # ledc logs every LED-breathe PWM step via ESP_EARLY_LOGD; early logs skip the per-tag runtime filter by
 # design, so esp_log_level_set("ledc", ...) can't mute them. Lower the component's compile-time ceiling.
